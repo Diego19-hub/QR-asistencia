@@ -42,14 +42,18 @@ test("GHCR workflow publishes only an AMD64 image after enforcing the Testing pr
   assert.doesNotMatch(buildArgs, /PASSWORD|SERVICE_ROLE|RESEND|DATABASE_URL/i);
 });
 
-test("Dokploy guide documents private GHCR, immutable references, and single-instance port 3000", async () => {
-  const guide = await readFile(new URL("../DOKPLOY-GHCR-TESTING.md", import.meta.url), "utf8");
-  assert.match(guide, /GHCR.*privad/i);
+test("Testing deployment documents GHCR access and binds the app behind Caddy", async () => {
+  const guide = await readFile(new URL("../docs/DEVELOPMENT-WORKFLOW.md", import.meta.url), "utf8");
+  const workflow = await readFile(new URL("../.github/workflows/publish-ghcr-testing.yml", import.meta.url), "utf8");
+  const compose = await readFile(new URL("../compose.testing.yml", import.meta.url), "utf8");
+  const caddy = await readFile(new URL("../Caddyfile.testing", import.meta.url), "utf8");
+  assert.match(guide, /GHCR/i);
   assert.match(guide, /read:packages/);
-  assert.match(guide, /sha256:/);
-  assert.match(guide, /una sola instancia/);
-  assert.match(guide, /3000/);
-  assert.match(guide, /llxyziffgtqnzlguxhyt/);
+  assert.match(guide, /visibilidad.*privad|paquete.*privad/i);
+  assert.match(workflow, /steps\.image\.outputs\.digest/);
+  assert.match(workflow, /workflow_run\.head_sha/);
+  assert.match(compose, /127\.0\.0\.1:3000:3000/);
+  assert.match(caddy, /reverse_proxy app:3000/);
 });
 
 test("local Auth allows first-company signup without email confirmation and preserves email signups", async () => {

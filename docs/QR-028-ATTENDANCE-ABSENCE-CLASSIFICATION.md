@@ -1,0 +1,25 @@
+# QR-028 — Clasificación de jornadas y asistencia histórica
+
+**Misión:** 002-D.3 · **Rama:** `feature/attendance-record-integrity` · **Producción:** NO-GO
+
+## Implementación
+
+`GET /api/attendance/summary` conserva sus filtros y ahora invoca `public.attendance_labor_history_summary`, wrapper `SECURITY INVOKER` que combina la agregación histórica QR-016 con la clasificación set-based `private.attendance_labor_day_classifications`. El límite Histórico se obtiene con `attendance_history_first_date`, desde la asignación laboral o sesión más antigua permitida por los filtros de empresa, sucursal, empleado y estado actual.
+
+El clasificador reutiliza `schedule_assignments`, versiones vigentes de `schedule_templates`, días de plantilla, tolerancia efectiva, snapshots de `attendance_sessions` y `attendance_labor_exceptions`. Conserva zona y fecha laboral del snapshot si no hay asignación contemporánea; calcula horarios nocturnos con la zona de la asignación. No usa `service_role` para la lectura. Valida identidad, `attendance.read`, empresa y sucursal en la función interna. La llamada se hace en una sola agregación SQL; no carga jornadas en la aplicación ni ejecuta consultas N+1.
+
+Estados diarios: asistencia registrada, incompleta, en curso, futura, posible ausencia, ausencia justificada por excepción autorizada, excepción parcial, día no laborable, información insuficiente y evidencia contradictoria. La ausencia sin fichaje solo se presenta como **posible**. Incapacidad registrada no se trata automáticamente como autorización. Una sesión existente sigue contándose aunque se haya registrado en día no laborable o autorizado; ese día se excluye de obligaciones porcentuales.
+
+La respuesta añade `scheduled_verifiable_days`, `exigible_days`, `attendance_registered_days`, `incomplete_days`, `justified_absences`, `partial_exception_days`, `possible_absences`, `registered_incapacity_days`, `authorized_exception_days`, `non_working_days`, `insufficient_information_days`, `contradictory_days`, exclusiones futuras/en curso y `labor_series` con las mismas categorías por periodo. La serie separa `attendance_registered_days` de `attendance_registered` (asistencias dentro de obligaciones exigibles), para que una asistencia en día justificado/no laborable no desaparezca. `attendance_percentage` usa jornadas exigibles verificables vencidas con asistencia / jornadas exigibles verificables vencidas; devuelve denominador, numerador y exclusiones, y es `null` si el denominador es cero o hay evidencia exigible insuficiente/contradictoria. No calcula faltas confirmadas ni sanciones.
+
+Tanto sesiones como jornadas clasificadas se limitan a 100,000; el resumen responde `resource_limit` sin totales parciales. Las series aceptan hasta 5,000 grupos y entonces devuelven `labor_series.status=resource_limit` con items vacíos. El resumen y las páginas siguen usando snapshots PostgreSQL independientes.
+
+## Validación y límites
+
+`npm run test:attendance:classification:local` pasó: 21 aserciones nuevas + 43 de obligaciones + 47 de horarios. Los datos sintéticos transaccionales comprobaron grants/RPC, Histórico anterior al primer fichaje, turnos fijos/variables y descanso, ausencia posible, excepciones total/parcial, sesión conservada en día de descanso, fórmula/denominador, porcentaje nulo sin evidencia suficiente, aislamiento entre empresas, límite de más de 100,000 días sin métricas parciales y ausencia de cambios en originales. El runner eliminó su stack temporal y verificó que Docker preexistente permaneciera. `npm run test:e2e:local -- --e2e-grep 'calendario laboral recorre filtros'` pasó 1/1 con Auth, Supabase y Next.js locales reales. También pasaron `npm run typecheck`, `npm run lint` y `npm run build` (Next.js 16.4.6, 51 rutas), en secuencia.
+
+La evidencia solo puede clasificar los periodos conservados en asignaciones y snapshots; no inventa obligaciones antes de la primera vigencia. No se midió `EXPLAIN` ni el rendimiento con 100,000 sesiones. Huecos sin asignación no se modelan como obligaciones. Las excepciones describen evidencia registrada, no acreditan por sí solas validez legal. No hay acceso seguro posterior a la baja, UI de faltas, vacaciones, nómina, sanciones ni aplicación de correcciones. El resultado requiere revisión laboral/legal antes de cualquier uso operativo.
+
+## Integración de indicadores QR-029
+
+El Centro, el calendario y el resumen individual consumen las métricas del endpoint, sin recrear fórmulas. `registered_incapacity_days` queda separado de autorizaciones; `authorized_exception_days` cuenta estas de forma independiente de ausencias justificadas, y la serie añade `attendance_registered_days` para mantener visible la asistencia incluso cuando no cuenta como jornada exigible. QR-029 valida esa extensión con 23 assertions de clasificación (más 43 obligaciones y 47 horarios), E2E autenticada real 1/1, regresión UI 2/2, lint/typecheck/build aprobados. Ver alcance y evidencia en [TASKS.md](../TASKS.md#qr-029--integración-de-indicadores-laborales).

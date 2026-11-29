@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(40);
+SELECT plan(63);
 
 SELECT has_table('public', 'schedule_template_breaks', 'planned breaks are linked to schedule days');
 SELECT has_column('public', 'schedule_templates', 'workday_type', 'shift classification is configurable');
@@ -14,11 +14,18 @@ SELECT ok(EXISTS (SELECT 1 FROM pg_policy WHERE polrelid='public.schedule_templa
 SELECT ok(EXISTS (SELECT 1 FROM pg_policy WHERE polrelid='public.schedule_template_breaks'::regclass AND polname='schedule_template_breaks_delete' AND polcmd='d'), 'break deletion requires the schedule permission');
 SELECT ok(has_function_privilege('authenticated', 'public.assign_employee_schedule(uuid,uuid[],uuid,uuid,date,date)', 'EXECUTE'), 'authenticated admins can create assignments through the transaction');
 SELECT ok(has_function_privilege('authenticated', 'public.save_schedule_template(uuid,uuid,text,public.schedule_kind,text,smallint,date,date,jsonb,uuid)', 'EXECUTE'), 'authenticated admins can save versioned templates');
-SELECT ok(NOT (SELECT prosecdef FROM pg_proc WHERE oid='public.assign_employee_schedule(uuid,uuid[],uuid,uuid,date,date)'::regprocedure), 'assignment RPC uses caller privileges and RLS');
+SELECT ok((SELECT prosecdef AND 'search_path=""'=ANY(proconfig) FROM pg_proc WHERE oid='public.assign_employee_schedule(uuid,uuid[],uuid,uuid,date,date)'::regprocedure), 'assignment RPC is isolated with an empty search_path and explicit permission checks');
 SELECT ok(NOT (SELECT prosecdef FROM pg_proc WHERE oid='public.save_schedule_template(uuid,uuid,text,public.schedule_kind,text,smallint,date,date,jsonb,uuid)'::regprocedure), 'template RPC uses caller privileges and RLS');
+SELECT ok(NOT has_table_privilege('authenticated','public.schedule_assignments','INSERT') AND NOT has_table_privilege('authenticated','public.schedule_assignments','UPDATE') AND NOT has_table_privilege('authenticated','public.schedule_assignments','DELETE'), 'application roles cannot directly insert, update, or delete historical schedule assignments');
+SELECT ok(NOT has_table_privilege('anon','public.schedule_assignments','INSERT') AND NOT has_table_privilege('anon','public.schedule_assignments','UPDATE') AND NOT has_table_privilege('anon','public.schedule_assignments','DELETE'), 'anonymous clients cannot directly mutate schedule assignments');
+SELECT ok(position('private.can_manage_branch' in pg_get_functiondef('public.assign_employee_schedule(uuid,uuid[],uuid,uuid,date,date)'::regprocedure)) > 0, 'privileged assignment RPC revalidates company and branch permission from the authenticated identity');
+SELECT ok(position('schedule assignments cannot start in the past' in pg_get_functiondef('public.assign_employee_schedule(uuid,uuid[],uuid,uuid,date,date)'::regprocedure)) > 0, 'assignment RPC rejects dates before the branch-local current date');
+SELECT ok(position('a schedule already covers this date; changes must begin on a future date' in pg_get_functiondef('public.assign_employee_schedule(uuid,uuid[],uuid,uuid,date,date)'::regprocedure)) > 0, 'replacement assignment cannot rewrite the current assignment date');
 SELECT ok(position('schedule assignment overlaps an existing period' in pg_get_functiondef('private.guard_schedule_assignment_overlap()'::regprocedure)) > 0, 'assignment trigger rejects overlapping periods');
 SELECT ok(EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='public.schedule_assignments'::regclass AND tgname='schedule_assignments_no_overlap' AND NOT tgisinternal), 'assignment overlap trigger is installed');
 SELECT ok(EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='public.schedule_template_days'::regclass AND tgname='schedule_template_days_immutable_after_assignment' AND NOT tgisinternal), 'assigned schedule days cannot be edited in place');
+SELECT ok(EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid='public.break_rules'::regclass AND tgname='break_rules_immutable_after_schedule_assignment' AND NOT tgisinternal), 'break-rule details used by an assigned schedule cannot be edited in place');
+SELECT ok((SELECT count(*)=2 FROM pg_trigger WHERE tgrelid IN ('public.schedule_template_days'::regclass,'public.schedule_template_breaks'::regclass) AND tgname IN ('schedule_template_days_immutable_after_assignment','schedule_template_breaks_immutable_after_assignment') AND NOT tgisinternal AND (tgtype & 4)=4), 'assigned templates also reject new weekday and planned-break rows');
 SELECT ok(position('pg_advisory_xact_lock' in pg_get_functiondef('private.guard_labor_rule_period_overlap()'::regprocedure)) > 0, 'labor-rule validity changes are serialized');
 SELECT ok(position('extract(isodow from local.local_day)' in pg_get_functiondef('private.record_attendance_event(uuid,text,text,public.attendance_event_type,uuid,uuid)'::regprocedure)) > 0, 'attendance snapshots use the local weekday schedule');
 SELECT is(((timestamp '2026-01-01 22:00' at time zone 'America/Mexico_City') + interval '8 hours'), (timestamp '2026-01-02 06:00' at time zone 'America/Mexico_City'), 'overnight schedule end resolves on the next local date');
@@ -42,6 +49,23 @@ SELECT ok((SELECT polname='overtime_authorizations_manage' AND polcmd='*' AND po
 SELECT ok(EXISTS (SELECT 1 FROM pg_policy WHERE polrelid='public.overtime_authorizations'::regclass AND polname='employee_own_overtime_authorizations_read' AND polcmd='r') AND NOT EXISTS (SELECT 1 FROM pg_policy WHERE polrelid='public.overtime_authorizations'::regclass AND polname='employee_own_overtime_authorizations_read' AND polcmd<>'r'), 'employee overtime policy is read-only and does not add a write path');
 SELECT ok(NOT has_table_privilege('authenticated','public.labor_rule_sets','DELETE'), 'direct labor-rule DELETE privilege stays revoked in favor of guarded RPC');
 SELECT ok((SELECT prosecdef AND 'search_path=""'=ANY(proconfig) AND position('company.manage' in pg_get_functiondef(oid))>0 AND position('overtime_assessments' in pg_get_functiondef(oid))>0 FROM pg_proc WHERE oid='public.delete_labor_rule_set(uuid,uuid)'::regprocedure), 'labor-rule deletion RPC is isolated and checks authorization history');
+
+SELECT has_function('public', 'delete_schedule_template', ARRAY['uuid', 'uuid'], 'schedule deletion uses a company-scoped RPC');
+SELECT ok(has_function_privilege('authenticated', 'public.delete_schedule_template(uuid,uuid)', 'EXECUTE'), 'authenticated users may call guarded schedule deletion');
+SELECT ok(NOT has_function_privilege('anon', 'public.delete_schedule_template(uuid,uuid)', 'EXECUTE'), 'anonymous users cannot call schedule deletion');
+SELECT ok(has_function_privilege('authenticated', 'public.delete_labor_rule_set(uuid,uuid)', 'EXECUTE'), 'authenticated users may call guarded labor-rule deletion');
+SELECT ok(NOT has_function_privilege('anon', 'public.delete_labor_rule_set(uuid,uuid)', 'EXECUTE'), 'anonymous users cannot call labor-rule deletion');
+SELECT ok(NOT has_table_privilege('authenticated', 'public.schedule_templates', 'DELETE'), 'schedule deletion cannot bypass its guarded RPC');
+SELECT ok((SELECT prosecdef FROM pg_proc WHERE oid = 'public.delete_schedule_template(uuid,uuid)'::regprocedure), 'schedule deletion runs with explicit authorization checks');
+SELECT ok(position('role in (''owner'', ''admin'')' in pg_get_functiondef('public.delete_schedule_template(uuid,uuid)'::regprocedure)) > 0, 'schedule deletion requires an owner or admin membership');
+SELECT ok(position('schedules.manage' in pg_get_functiondef('public.delete_schedule_template(uuid,uuid)'::regprocedure)) > 0, 'schedule deletion checks schedule permission');
+SELECT ok(position('for update' in lower(pg_get_functiondef('public.delete_schedule_template(uuid,uuid)'::regprocedure))) > 0, 'schedule deletion locks its row before checking references');
+SELECT ok(position('schedule_assignments' in pg_get_functiondef('public.delete_schedule_template(uuid,uuid)'::regprocedure)) > 0, 'schedule assignments block permanent deletion');
+SELECT ok(position('revision_of' in pg_get_functiondef('public.delete_schedule_template(uuid,uuid)'::regprocedure)) > 0, 'derived schedule revisions block permanent deletion');
+SELECT ok(position('attendance_breaks' in pg_get_functiondef('public.delete_schedule_template(uuid,uuid)'::regprocedure)) > 0, 'recorded breaks block deletion of schedule history');
+SELECT ok(position('attendance_sessions' in pg_get_functiondef('public.delete_labor_rule_set(uuid,uuid)'::regprocedure)) > 0, 'attendance sessions block labor-rule deletion');
+SELECT ok(position('overtime_assessments' in pg_get_functiondef('public.delete_labor_rule_set(uuid,uuid)'::regprocedure)) > 0, 'overtime assessments block labor-rule deletion');
+SELECT has_trigger('public', 'schedule_templates', 'audit_schedule_templates', 'schedule deletion retains its audit trigger');
 
 SELECT * FROM finish();
 ROLLBACK;

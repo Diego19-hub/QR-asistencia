@@ -45,11 +45,11 @@ La consulta histórica del 2026-10-28 indicó que el proyecto `llxyziffgtqnzlgux
 
 ### Actualización de Testing — 2026-11-06
 
-El historial remoto registra ahora `20261018120000_persist_employee_pin_failures`. Las RPC remotas presentan los estados estructurados y la prueba dinámica sintética de cinco intentos pasó: contador 5 persistido, bloqueo de 15 minutos, PIN correcto rechazado durante el lockout y cero sesiones/eventos. La prueba se revirtió en una transacción y se verificó que no quedaron fixtures. Detalle: [QR-003-TESTING-RUNTIME-VALIDATION-2026-11-06.md](QR-003-TESTING-RUNTIME-VALIDATION-2026-11-06.md). Producción no se consultó ni modificó.
+El historial de la intervención registra `20261018120000_persist_employee_pin_failures`. Las RPC presentaron los estados estructurados y la prueba dinámica sintética de cinco intentos pasó: contador 5 persistido, bloqueo de 15 minutos, PIN correcto rechazado durante el lockout y cero sesiones/eventos. La prueba se revirtió en una transacción y se verificó que no quedaron fixtures. El resultado resumido se conserva en [TASKS.md](../TASKS.md); esta nota histórica no acredita el estado actual de ningún entorno. Producción no se consultó ni modificó.
 
-El preflight, estrategia de manifiesto y dry-run exclusivo de QR-003 están en [QR-003-MIGRATION-RECONCILIATION.md](QR-003-MIGRATION-RECONCILIATION.md). No aplicar la migración como parte de una tarea documental.
+El preflight y el dry-run de QR-003 quedaron resumidos en [TASKS.md](../TASKS.md). No aplicar migraciones remotas como parte de una tarea documental.
 
-El procedimiento de backup, recuperación y POC sintética local está en [QR-003-BACKUP-RECOVERY-PLAN.md](QR-003-BACKUP-RECOVERY-PLAN.md). La disponibilidad actual de respaldos y PITR no se verificó en esta actualización; la recuperación alojada sigue siendo un requisito pendiente para el dictamen de lanzamiento.
+El procedimiento histórico de backup y recuperación se retiró durante la consolidación documental. La disponibilidad actual de respaldos y PITR no se verificó en esta actualización; la recuperación alojada sigue siendo un requisito pendiente para el dictamen de lanzamiento.
 
 ## Procedimiento para futura revisión autorizada
 

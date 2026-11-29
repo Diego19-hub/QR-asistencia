@@ -1,12 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CalendarDays, Clock3, LogOut, RefreshCw, ShieldCheck, UserRound, WalletCards } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { Bell, CalendarDays, Clock3, History, LogOut, MessageSquareWarning, RefreshCw, ShieldCheck, UserRound, WalletCards } from "lucide-react";
 import QRCode from "qrcode";
 import Image from "next/image";
 
 import { signOutEmployee } from "@/app/(employee)/mi-qr/actions";
 import Link from "next/link";
+import { EmployeeAdjustments } from "@/components/employee/employee-adjustments";
+import { AttendanceNotificationCenter } from "@/components/notifications/attendance-notification-center";
+import { EmployeeLaborHistory } from "@/components/employee/employee-labor-history";
 
 type PortalPayload = {
   linked: boolean;
@@ -22,11 +26,14 @@ type PortalPayload = {
   pagination?: { page: number; pages: number; total: number };
 };
 
-type Tab = "resumen" | "horario" | "asistencias" | "horas-extra" | "credencial";
+type Tab = "resumen" | "horario" | "asistencias" | "historial" | "correcciones" | "notificaciones" | "horas-extra" | "credencial";
 const tabs: Array<{ id: Tab; label: string; mobileLabel: string; icon: typeof UserRound }> = [
   { id: "resumen", label: "Inicio", mobileLabel: "Inicio", icon: UserRound },
   { id: "horario", label: "Mi horario", mobileLabel: "Horario", icon: CalendarDays },
   { id: "asistencias", label: "Asistencias", mobileLabel: "Registros", icon: Clock3 },
+  { id: "historial", label: "Historial laboral", mobileLabel: "Historial", icon: History },
+  { id: "correcciones", label: "Solicitudes y disputas", mobileLabel: "Disputas", icon: MessageSquareWarning },
+  { id: "notificaciones", label: "Notificaciones", mobileLabel: "Avisos", icon: Bell },
   { id: "horas-extra", label: "Horas extra", mobileLabel: "Extra", icon: WalletCards },
   { id: "credencial", label: "Credencial", mobileLabel: "Mi QR", icon: ShieldCheck },
 ];
@@ -45,14 +52,21 @@ function timestamp(value: string | null | undefined, timezone?: string | null) {
 }
 
 export function EmployeePortal() {
+  const searchParams = useSearchParams();
   const [payload, setPayload] = useState<PortalPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
-  const [tab, setTab] = useState<Tab>("resumen");
+  const requestedTab = searchParams.get("tab");
+  const [tab, setTab] = useState<Tab>(requestedTab === "notificaciones" || requestedTab === "correcciones" ? requestedTab : "resumen");
   const [employeeId, setEmployeeId] = useState("");
   const [credentialQr, setCredentialQr] = useState<{ employeeId: string; dataUrl: string } | null>(null);
   const [credentialMeta, setCredentialMeta] = useState<{ employeeId: string; loading: boolean; message: string; recoverable: boolean | null } | null>(null);
+  useEffect(() => {
+    if (requestedTab !== "notificaciones" && requestedTab !== "correcciones" && requestedTab !== "historial") return;
+    const timer = window.setTimeout(() => setTab(requestedTab), 0);
+    return () => window.clearTimeout(timer);
+  }, [requestedTab]);
   const load = useCallback(async (nextPage: number, signal?: AbortSignal) => {
     setLoading(true); setError(""); setPayload(null);
     try {
@@ -133,12 +147,15 @@ export function EmployeePortal() {
           {tab === "resumen" ? <section className={`${card} p-5 sm:p-6`}><h2 className="text-lg font-bold">Estado de la jornada</h2><p className="mt-1 text-sm text-slate-500">Consulta tu última jornada registrada. Para marcar entrada, comida o salida, sigue el flujo con el supervisor autorizado.</p>{currentSession ? <div className="mt-5 grid gap-3 sm:grid-cols-2"><Info label="Estado" value={currentSession.status === "open" ? "En curso" : "Cerrada"} /><Info label="Último movimiento" value={eventNames[currentSession.latestEvent?.event_type ?? ""] ?? "Sin movimientos"} /><Info label="Entrada" value={timestamp(currentSession.started_at, item.branch?.timezone)} /><Info label="Tiempo efectivo" value={duration(currentSession.totals?.effective_work_minutes)} /></div> : <p className="mt-5 rounded-xl bg-slate-50 p-4 text-sm text-slate-600">Aún no hay jornadas asociadas a tu perfil.</p>}</section> : null}
           {tab === "horario" ? <section className={`${card} overflow-hidden`}><div className="border-b border-slate-100 p-5 sm:p-6"><h2 className="text-lg font-bold">Mi horario</h2><p className="mt-1 text-sm text-slate-500">Asignación vigente para {item.branch?.name ?? "tu sucursal"}.</p></div>{item.schedule ? <><div className="px-5 pt-5 text-sm"><strong>{item.schedule.template?.name ?? "Horario variable"}</strong><span className="ml-2 text-slate-500">Vigente desde {date(item.schedule.assignment.starts_on)}{item.schedule.assignment.ends_on ? ` hasta ${date(item.schedule.assignment.ends_on)}` : ""}</span></div>{item.schedule.template ? <div className="divide-y divide-slate-100 p-5">{[...item.schedule.template.days].sort((a, b) => a.iso_weekday - b.iso_weekday).map((day) => <div key={day.iso_weekday} className="grid gap-2 py-3 sm:grid-cols-[120px_1fr]"><div className="text-sm font-semibold">{weekdayNames[day.iso_weekday]}</div><div className="text-sm text-slate-700">{time(day.start_local)} – {time(day.end_local)} <span className="text-slate-500">· {duration(day.scheduled_minutes)}</span>{day.breaks.length ? <div className="mt-2 flex flex-wrap gap-2">{day.breaks.map((breakItem, index) => <span key={`${day.iso_weekday}-${index}`} className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] text-slate-600">{breakItem.ruleName}: {time(breakItem.start)}–{time(breakItem.end)} · {breakItem.countsAsWork ? "Computa como trabajo" : "No computable"}</span>)}</div> : null}</div></div>)}</div> : <p className="p-5 text-sm text-slate-600">{time(item.schedule.assignment.planned_start_local)} – {time(item.schedule.assignment.planned_end_local)} · {duration(item.schedule.assignment.planned_minutes)}. La asignación no usa una plantilla semanal fija.</p>}</> : <p className="p-5 text-sm text-slate-600">No hay un horario vigente asociado a tu perfil. Consulta a la administración.</p>}</section> : null}
           {tab === "asistencias" ? <section className={`${card} overflow-hidden`}><div className="border-b border-slate-100 p-5"><h2 className="text-lg font-bold">Mis asistencias</h2><p className="mt-1 text-sm text-slate-500">Tus jornadas recientes y sus cálculos.</p></div>{item.attendance.length ? <div className="divide-y divide-slate-100">{item.attendance.map((session) => <article key={session.id} className="p-5"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{date(session.local_work_date)}</h3><span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${session.status === "open" ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800"}`}>{session.status === "open" ? "En curso" : "Cerrada"}</span></div><p className="mt-2 text-xs text-slate-500">Entrada {timestamp(session.started_at, item.branch?.timezone)} · Salida {timestamp(session.ended_at, item.branch?.timezone)}</p><div className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4"><Info label="Permanencia" value={duration(session.totals?.presence_minutes)} /><Info label="Descansos" value={duration(session.totals?.all_break_minutes)} /><Info label="Tiempo efectivo" value={duration(session.totals?.effective_work_minutes)} /><Info label="Excedente detectado" value={duration(session.totals?.detected_overtime_minutes)} /></div>{session.totals?.has_incomplete_breaks ? <p className="mt-3 text-xs font-medium text-amber-700">Jornada con un descanso incompleto.</p> : null}</article>)}</div> : <p className="p-5 text-sm text-slate-600">No hay asistencias para mostrar.</p>}{(payload?.pagination?.pages ?? 0) > 1 ? <div className="flex items-center justify-between border-t border-slate-100 p-4"><span className="text-xs text-slate-500">Página {page} de {payload?.pagination?.pages}</span><div className="flex gap-2"><button type="button" onClick={() => setPage((value) => Math.max(1, value - 1))} disabled={page <= 1 || loading} className="h-9 rounded-lg border border-slate-200 px-3 text-xs disabled:opacity-40">Anterior</button><button type="button" onClick={() => setPage((value) => value + 1)} disabled={page >= (payload?.pagination?.pages ?? 1) || loading} className="h-9 rounded-lg border border-slate-200 px-3 text-xs disabled:opacity-40">Siguiente</button></div></div> : null}</section> : null}
+          {tab === "historial" ? <EmployeeLaborHistory key={item.employee.id} timezone={item.branch?.timezone ?? "America/Mexico_City"} /> : null}
           {tab === "horas-extra" ? <section className={`${card} p-5 sm:p-6`}><h2 className="text-lg font-bold">Mis horas extra</h2><p className="mt-1 text-sm text-slate-500">El excedente detectado se muestra separado del tiempo extra autorizado.</p><div className="mt-5 grid gap-3 sm:grid-cols-3"><Metric label="Detectado en jornadas recientes" value={duration(overtimeSummary.detected)} /><Metric label="Autorizado" value={duration(overtimeSummary.approved)} /><Metric label="Solicitud pendiente" value={duration(overtimeSummary.pending)} /></div><div className="mt-5 divide-y divide-slate-100">{item.attendance.flatMap((session) => session.overtime.map((authorization) => <div key={authorization.id} className="py-3 text-sm"><div className="flex justify-between gap-3"><span className="font-medium">{date(session.local_work_date)} · {duration(authorization.minutes)}</span><span className="text-xs capitalize text-slate-500">{authorization.status === "approved" ? "Autorizada" : authorization.status === "pending" ? "Pendiente" : authorization.status === "rejected" ? "Rechazada" : authorization.status}</span></div>{authorization.reason ? <p className="mt-1 text-xs text-slate-500">{authorization.reason}</p> : null}</div>))}</div></section> : null}
+          {tab === "correcciones" ? <EmployeeAdjustments key={item.company.id} companyId={item.company.id} targetAdjustmentId={searchParams.get("adjustmentId")} /> : null}
+          {tab === "notificaciones" ? <AttendanceNotificationCenter /> : null}
           {tab === "credencial" ? <section className={`${card} p-5 sm:p-6`}><div className="flex items-center gap-3"><div className="grid size-11 place-items-center rounded-xl bg-violet-50 text-violet-700"><ShieldCheck size={20} /></div><div><h2 className="text-lg font-bold">Mi credencial</h2><p className="text-sm text-slate-500">Muestra tu QR activo al supervisor al llegar.</p></div></div><div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-center"><p className="font-semibold">{credentialLabel(item.credential.status)}</p>{item.credential.issuedAt ? <p className="mt-1 text-sm text-slate-600">Emitida el {timestamp(item.credential.issuedAt, item.branch?.timezone)}.</p> : null}{item.credential.revokedAt ? <p className="mt-1 text-sm text-slate-600">Revocada el {timestamp(item.credential.revokedAt, item.branch?.timezone)}.</p> : null}{tab === "credencial" && (!credentialMeta || credentialMeta.employeeId !== item.employee.id || credentialMeta.loading) ? <p role="status" className="mt-4 text-sm text-slate-600">Cargando QR…</p> : null}{credentialQr?.employeeId === item.employee.id ? <Image src={credentialQr.dataUrl} alt="Tu credencial QR activa" width={360} height={360} unoptimized className="mx-auto mt-4 size-64 rounded-xl bg-white p-3" /> : null}{credentialMeta?.employeeId === item.employee.id && credentialMeta.message ? <p role="alert" className="mt-4 text-sm text-rose-700">{credentialMeta.message}</p> : null}{credentialMeta?.employeeId === item.employee.id && !credentialMeta.loading && !credentialQr && !credentialMeta.message && item.credential.status === "not_issued" ? <p className="mt-4 text-sm leading-6 text-slate-600">Aún no tienes una credencial QR. Solicita a la administración que la emita para tu expediente.</p> : null}{credentialMeta?.employeeId === item.employee.id && !credentialMeta.loading && !credentialQr && !credentialMeta.message && item.credential.status === "revoked" ? <p className="mt-4 text-sm leading-6 text-slate-600">Esta credencial fue revocada. Solicita a la administración una nueva.</p> : null}{credentialMeta?.employeeId === item.employee.id && !credentialMeta.loading && !credentialQr && !credentialMeta.message && item.credential.status === "active" && credentialMeta.recoverable === false ? <p className="mt-4 text-sm leading-6 text-amber-800">Esta credencial se emitió antes de habilitar su recuperación segura. Solicita a la administración que la regenere; el código anterior dejará de funcionar.</p> : null}<p className="mt-4 text-sm leading-6 text-slate-600">Mostrar el QR no registra asistencia ni solicita un PIN. El registro requiere un escáner autorizado.</p></div></section> : null}
         </div>
       </> : null}
     </div>
-    <nav aria-label="Navegación móvil" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-slate-200 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">{tabs.map(({ id, label, mobileLabel, icon: Icon }) => <button key={id} type="button" onClick={() => selectTab(id)} aria-label={label} title={label} aria-current={tab === id ? "page" : undefined} className={`flex min-w-0 min-h-16 flex-col items-center justify-center gap-1 whitespace-nowrap text-[9px] font-semibold leading-none ${tab === id ? "text-blue-700" : "text-slate-500"}`}><Icon size={18} /><span>{mobileLabel}</span></button>)}</nav>
+    <nav aria-label="Navegación móvil" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-8 border-t border-slate-200 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">{tabs.map(({ id, label, mobileLabel, icon: Icon }) => <button key={id} type="button" onClick={() => selectTab(id)} aria-label={label} title={label} aria-current={tab === id ? "page" : undefined} className={`flex min-w-0 min-h-16 flex-col items-center justify-center gap-1 whitespace-nowrap text-[9px] font-semibold leading-none ${tab === id ? "text-blue-700" : "text-slate-500"}`}><Icon size={18} /><span>{mobileLabel}</span></button>)}</nav>
   </div>;
 }
 

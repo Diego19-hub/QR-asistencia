@@ -102,16 +102,16 @@ test("generated response retains the lease through body completion and releases 
   }
 });
 
-test("route takes lease before quota and data loading, and releases on every pre-stream return", () => {
+test("route takes lease before quota and one-snapshot loading, and releases on every pre-stream return", () => {
   const lease = routeSource.indexOf("const claim = await acquireDistributedExportLease");
   const quota = routeSource.indexOf("consume_report_export_quota");
-  const data = routeSource.indexOf("loadReport(");
+  const data = routeSource.indexOf('rpc("attendance_export_snapshot"');
   const generation = routeSource.indexOf("createReportWorkbook(");
   assert.ok(lease >= 0 && lease < quota && quota < data && data < generation);
   assert.match(routeSource, /finally\s*\{\s*if\s*\(!responseOwnsLease\)\s*await lease\.release\(\)/);
   assert.match(routeSource, /apiError\("export_concurrency_limited"[\s\S]*?, 429/);
   assert.match(routeSource, /"Retry-After"/);
-  assert.match(routeSource, /result\.rows\.length > 500/);
+  assert.match(routeSource, /snapshot\.status !== "complete"/);
 });
 
 test("migration keeps the lease private and exposes only authenticated, authorized, token-bound RPCs", () => {

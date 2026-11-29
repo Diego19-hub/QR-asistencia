@@ -1,7 +1,17 @@
 -- JWT-claim RLS regression test with synthetic tenants and identities only.
 -- Run in a disposable Supabase database; the transaction always rolls back.
 BEGIN;
-SELECT plan(29);
+SELECT plan(35);
+
+SELECT has_function('public', 'current_user_has_company_permission', ARRAY['uuid','text'], 'effective permission check is available to the app server');
+SELECT ok(NOT (SELECT prosecdef FROM pg_proc WHERE oid='public.current_user_has_company_permission(uuid,text)'::regprocedure), 'permission wrapper executes with caller identity');
+SELECT ok(has_function_privilege('authenticated','public.current_user_has_company_permission(uuid,text)','EXECUTE') AND NOT has_function_privilege('anon','public.current_user_has_company_permission(uuid,text)','EXECUTE'), 'only authenticated users can check their effective permission');
+SELECT ok((SELECT prosecdef FROM pg_proc WHERE oid='public.get_own_employee_credential_status(uuid,uuid)'::regprocedure), 'credential status reads private storage through a definer RPC');
+SELECT ok(position('employee_qr_tokens' in pg_get_functiondef('public.get_own_employee_credential_status(uuid,uuid)'::regprocedure)) > 0
+  AND position('token_hash' in pg_get_functiondef('public.get_own_employee_credential_status(uuid,uuid)'::regprocedure)) = 0
+  AND position('encrypted_token' in pg_get_functiondef('public.get_own_employee_credential_status(uuid,uuid)'::regprocedure)) > 0,
+  'credential status returns encrypted QR material but never token hashes');
+SELECT ok(NOT has_table_privilege('authenticated','private.employee_qr_tokens','SELECT'), 'application users cannot read private QR token storage directly');
 
 INSERT INTO auth.users (id, aud, role, email, encrypted_password, email_confirmed_at, created_at, updated_at) VALUES
  ('11000000-0000-4000-8000-000000000001','authenticated','authenticated','portal-owner-a@example.invalid','','now()','now()','now()'),

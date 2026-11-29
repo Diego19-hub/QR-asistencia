@@ -1,5 +1,5 @@
 # Exact Node release and Docker Official Image index digest keep build and
-# runtime reproducible and ABI-compatible (including native modules like argon2).
+# runtime reproducible and ABI-compatible.
 # Public Supabase values are baked into browser bundles and must target Testing.
 FROM node:24.21.0-bookworm-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20 AS build
 WORKDIR /app

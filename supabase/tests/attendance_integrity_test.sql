@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(37);
+SELECT plan(45);
 
 SELECT has_table('public', 'companies', 'company tenant root exists');
 SELECT has_table('public', 'branches', 'branches belong to companies');
@@ -16,7 +16,24 @@ SELECT has_table('public', 'attendance_adjustments', 'adjustments are auditable'
 SELECT has_table('public', 'overtime_assessments', 'detected overtime is modeled separately');
 SELECT has_table('public', 'overtime_authorizations', 'authorized overtime is modeled separately');
 SELECT has_table('public', 'audit_log', 'audit log exists');
+SELECT has_column('public', 'attendance_sessions', 'late_tolerance_minutes', 'sessions retain the effective entry tolerance snapshot');
+SELECT has_column('public', 'attendance_sessions', 'early_departure_tolerance_minutes', 'sessions retain the effective exit tolerance snapshot');
+SELECT has_column('public', 'attendance_session_totals', 'has_incomplete_breaks', 'attendance totals expose incomplete breaks');
 SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid='public.attendance_events'::regclass), 'attendance events require RLS');
+SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid='public.attendance_sessions'::regclass)
+  AND EXISTS (SELECT 1 FROM pg_policy WHERE polrelid='public.attendance_sessions'::regclass
+    AND polname='sessions_scoped_read'
+    AND position('can_access_branch' in pg_get_expr(polqual, polrelid)) > 0
+    AND position('company_id' in pg_get_expr(polqual, polrelid)) > 0),
+  'session reads retain tenant and branch-scoped RLS');
+SELECT ok(has_table_privilege('authenticated', 'public.attendance_session_totals', 'SELECT'), 'authenticated users can read scoped attendance totals');
+SELECT ok(NOT has_table_privilege('anon', 'public.attendance_session_totals', 'SELECT'), 'anonymous users cannot read attendance totals');
+SELECT ok(position('late_grace_minutes' in pg_get_functiondef('private.record_attendance_event(uuid,text,text,public.attendance_event_type,uuid,uuid)'::regprocedure)) > 0
+  AND position('early_departure_grace_minutes' in pg_get_functiondef('private.record_attendance_event(uuid,text,text,public.attendance_event_type,uuid,uuid)'::regprocedure)) > 0,
+  'attendance event RPC snapshots effective entry and exit tolerances');
+SELECT ok((SELECT prosecdef AND proconfig @> ARRAY['search_path=""'] FROM pg_proc
+  WHERE oid='private.record_attendance_event(uuid,text,text,public.attendance_event_type,uuid,uuid)'::regprocedure),
+  'attendance event RPC remains isolated with an empty search path');
 SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid='public.companies'::regclass), 'tenant root requires RLS');
 SELECT ok(to_regclass('private.employee_qr_tokens') IS NOT NULL AND to_regclass('private.device_token_hashes') IS NOT NULL,
           'QR and device token hashes live in private schema');

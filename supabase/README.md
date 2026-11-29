@@ -55,4 +55,4 @@ Un supervisor autorizado puede enviar una fila a `attendance_adjustments`. Un us
 
 Ejecuta `npx supabase start` y luego `npx supabase test db --local`. Las pruebas solo deben apuntar a la base local desechable; no insertes fixtures en producción.
 
-El flujo de correo de invitación y magic link está descrito en [guía de invitaciones](../docs/INVITATION-FLOW-TESTING.md), incluidos los templates alojados de Testing y el procedimiento para sesiones expuestas.
+La configuración de los templates de invitación y magic link está en `supabase/config.toml` y `supabase/templates/`. Las pruebas locales de invitación, expiración y consumo único se resumen en `TASKS.md`; para sesiones expuestas, revoca la sesión desde Supabase Auth y rota las credenciales afectadas siguiendo el procedimiento de respuesta de incidentes del entorno.

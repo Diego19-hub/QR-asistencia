@@ -16,7 +16,7 @@ Aplicación Next.js con App Router bajo `src/app`, componentes de interfaz en `s
 
 ## Aislamiento y autorización
 
-Las migraciones incluyen datos de empresa y sucursal, memberships/permisos, políticas RLS y restricciones para operaciones de asistencia. Las rutas deben validar sesión, membresía activa, rol/permiso y alcance de empresa/sucursal; la base debe mantener una segunda frontera con RLS/grants. No se infiere que todas las rutas estén auditadas por esta descripción. Para hallazgos verificados, consultar [SECURITY-AUDIT.md](../SECURITY-AUDIT.md) y los informes por etapa, y ejecutar QR-004.
+Las migraciones incluyen datos de empresa y sucursal, memberships/permisos, políticas RLS y restricciones para operaciones de asistencia. Las rutas deben validar sesión, membresía activa, rol/permiso y alcance de empresa/sucursal; la base debe mantener una segunda frontera con RLS/grants. No se infiere que todas las rutas estén auditadas por esta descripción. Los informes históricos de auditoría se consolidaron y retiraron; el estado resumido está en [TASKS.md](../TASKS.md). Esta referencia no sustituye una auditoría vigente.
 
 Las funciones `SECURITY DEFINER` necesitan inspección individual de owner, `search_path`, grants, validación de empresa, identidad del solicitante y efectos secundarios. Los secretos de servicio son solo de servidor y nunca se exponen al navegador.
 
@@ -24,7 +24,7 @@ Las funciones `SECURITY DEFINER` necesitan inspección individual de owner, `sea
 
 - `next.config.ts` usa `output: "standalone"`, permite un origen de túnel configurado explícitamente y añade los archivos AFM de PDFKit al trazado del endpoint de exportación.
 - `Dockerfile` fija versión/digest de Node, compila con valores públicos de Supabase y ejecuta como usuario no privilegiado; el health check consulta `/api/healthz`.
-- `package.json` lista Next/React, Supabase SSR/client, ZXing, Argon2, ExcelJS, PDFKit, PostgreSQL, QRCode, Recharts y Zod, entre otras dependencias. La presencia no prueba necesidad ni obsolescencia.
+- `package.json` lista Next/React, Supabase SSR/client, ZXing, ExcelJS, PDFKit, PostgreSQL, QRCode, Recharts y Zod, entre otras dependencias. La presencia no prueba necesidad ni obsolescencia.
 - La imagen Testing está separada y el workflow exige que la URL pública corresponda al proyecto de Testing.
 
 ## Preguntas abiertas
