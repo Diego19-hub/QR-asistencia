@@ -96,10 +96,10 @@ test("Centro de historial conecta filtros, gráficos, paginación y estados acce
   await expect(page.getByRole("article", { name: /Gráfica de jornadas/ })).toBeVisible();
 
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await writeFile("/private/tmp/qr-017-historial-desktop.png", await page.screenshot({ fullPage: true }));
+  await writeFile("/tmp/qr-017-historial-desktop.png", await page.screenshot({ fullPage: true }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(350);
-  await writeFile("/private/tmp/qr-017-historial-movil.png", await page.screenshot({ fullPage: true }));
+  await writeFile("/tmp/qr-017-historial-movil.png", await page.screenshot({ fullPage: true }));
   await page.setViewportSize({ width: 1440, height: 1000 });
   const grouping = page.getByLabel("Agrupar por");
   await grouping.selectOption("day");
