@@ -5,19 +5,21 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   Activity, Building2, CalendarClock, ChartNoAxesCombined, ChevronDown,
-  ClipboardList, LayoutDashboard, LogOut, Menu, Settings2, ShieldCheck, Users,
+  Bell, ClipboardList, LayoutDashboard, LogOut, Menu, Settings2, ShieldCheck, Users,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { signOut } from "@/app/(auth)/login/actions";
 import { setAdminMembership } from "@/app/(admin)/admin/actions";
 import { AdminContextProvider, type CompanyOption } from "@/components/admin/admin-context";
+import { UnreadNotificationCount } from "@/components/notifications/attendance-notification-center";
 
 const navigation = [
   { href: "/admin", label: "Inicio", icon: LayoutDashboard },
   { href: "/admin/empleados", label: "Empleados", icon: Users },
   { href: "/admin/horarios", label: "Horarios", icon: CalendarClock },
   { href: "/admin/asistencias", label: "Asistencias", icon: ClipboardList },
+  { href: "/admin/notificaciones", label: "Notificaciones", icon: Bell },
   { href: "/admin/configuracion", label: "Configuración", icon: Settings2 },
 ];
 
@@ -122,7 +124,7 @@ export function AdminShell({
           {navigation.map(({ href, label, icon: Icon }) => {
             const active = currentLink(href);
             return <Link key={href} href={href} aria-current={active ? "page" : undefined} onClick={() => setMobileOpen(false)} className={`flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 ${active ? "bg-blue-500 text-white shadow-lg shadow-blue-950/30" : "text-slate-300 hover:bg-white/8 hover:text-white"}`}>
-              <Icon size={17} strokeWidth={1.8} /><span>{label}</span>
+              <Icon size={17} strokeWidth={1.8} /><span>{label}</span>{href === "/admin/notificaciones" ? <UnreadNotificationCount /> : null}
             </Link>;
           })}
         </nav>

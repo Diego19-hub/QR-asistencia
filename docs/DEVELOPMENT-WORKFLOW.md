@@ -21,7 +21,8 @@
 
 - **Local:** `.env.local` no versionado. Copia el esquema desde `.env.example`; no incluyas secretos en commits.
 - **Testing:** workflow de GHCR usa `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` como variables públicas y valida que la URL corresponda a Testing. Las claves públicas se compilan en la imagen.
+- **Imagen para Testing:** el workflow registra la etiqueta SHA y el digest inmutable; el host necesita `read:packages` si el paquete GHCR es privado. La visibilidad del paquete es configuración externa y no se verifica desde este repositorio. `compose.testing.yml` enlaza la aplicación a `127.0.0.1:3000` para que Caddy sea su proxy público. Confirma la visibilidad y el digest al operar el entorno.
 - **Producción:** no se encontró workflow de publicación/despliegue de Producción en los archivos CI revisados. Usa el runbook de despliegue vigente y confirma destino, secretos, migraciones, reversión y aprobación antes de actuar.
-- **Base local:** los tests SQL y de integración usan instancias locales desechables. Las instrucciones detalladas de bootstrap/Auth se encuentran en `supabase/README.md` y `INVITATION-FLOW-TESTING.md`.
+- **Base local:** los tests SQL y de integración usan instancias locales desechables; los comandos y precondiciones están en `supabase/README.md` y `docs/TESTING.md`. Los flujos de invitación se validan mediante las pruebas locales referenciadas en `TASKS.md`.
 
 No copies claves entre entornos. No uses credenciales de Producción para pruebas locales o Testing.

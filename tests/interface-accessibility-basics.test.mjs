@@ -29,7 +29,7 @@ test("larger text retains horizontal navigation and invitation actions can wrap 
   const employee = await readFile(new URL("../src/components/employee/employee-portal.tsx", import.meta.url), "utf8");
   const invitations = await readFile(new URL("../src/components/admin/user-access-management.tsx", import.meta.url), "utf8");
   assert.match(admin, /overflow-x-auto/);
-  assert.match(employee, /grid grid-cols-5[\s\S]*?min-h-16[\s\S]*?text-\[9px\]/);
+  assert.match(employee, /grid grid-cols-8[\s\S]*?min-h-16[\s\S]*?text-\[9px\]/);
   assert.match(invitations, /min-h-10 h-auto[\s\S]*?text-\[11px\]/);
 });
 

@@ -3,6 +3,7 @@ import test from "node:test";
 
 import ExcelJS from "exceljs";
 import { createReportPdf, createReportWorkbook } from "../src/lib/reports/export-files.ts";
+import { reportFromSnapshot } from "../src/lib/reports/snapshot.ts";
 
 const sample = {
   sessionId: "11111111-1111-4111-8111-111111111111",
@@ -44,9 +45,9 @@ test("XLSX export has four usable worksheets, numeric minutes, readable duration
   const detail = workbook.getWorksheet("Asistencias");
   assert.equal(detail.getRow(2).getCell(1).value, "'=HYPERLINK(\"https://example.invalid\")");
   assert.equal(detail.getRow(2).getCell(2).value, "'=2+2");
-  assert.equal(detail.getRow(2).getCell(10).value, 480);
-  assert.equal(detail.getRow(2).getCell(11).numFmt, "[h]:mm");
-  const readablePresence = detail.getRow(2).getCell(11).value;
+  assert.equal(detail.getRow(2).getCell(11).value, 480);
+  assert.equal(detail.getRow(2).getCell(12).numFmt, "[h]:mm");
+  const readablePresence = detail.getRow(2).getCell(12).value;
   assert.ok(readablePresence instanceof Date);
   assert.equal(readablePresence.getUTCHours(), 8);
   assert.equal(readablePresence.getUTCMinutes(), 0);
@@ -54,12 +55,40 @@ test("XLSX export has four usable worksheets, numeric minutes, readable duration
   assert.equal(workbook.getWorksheet("Incidencias").rowCount, 2);
 });
 
-test("PDF export emits a complete valid PDF for populated and empty reports", async () => {
+test("PDF export emits complete base and snapshot documents", async () => {
   for (const rows of [[sample], []]) {
     const buffer = await createReportPdf("Empresa de prueba", new Date("2026-10-11T12:00:00Z"), ["Periodo: octubre 2026"], rows);
     assert.ok(buffer.length > 1000);
     assert.equal(buffer.subarray(0, 8).toString("ascii"), "%PDF-1.3");
     assert.match(buffer.toString("latin1"), /%%EOF\s*$/);
-    assert.equal((buffer.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length, 1, "single-page reports should not append a blank page");
+    assert.equal((buffer.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length, 1, "single-page reports should not append a blank trailing page");
   }
+  const snapshotPdf = await createReportPdf("Empresa de prueba", new Date("2026-10-11T12:00:00Z"), ["Periodo histórico"], [sample], {
+    status: "complete", coverage: { from: sample.workDate, to: sample.workDate }, events: [{ id: "event", session_id: sample.sessionId, event_type: "clock_in", sequence_no: 1, occurred_at: sample.clockIn }],
+    exceptions: [{ exception_type: "authorized_permission", status: "authorized", starts_on: sample.workDate, ends_on: sample.workDate, reference_code: null }],
+    summary: { metrics: { scheduled_verifiable_days: 1, exigible_days: 1, attendance_registered_days: 1, incomplete_days: 0, justified_absences: 0, possible_absences: 0, non_working_days: 0, insufficient_information_days: 0, attendance_percentage: null, attendance_percentage_detail: { numerator: 0, denominator: 0, excluded_justified_or_nonworking: 0 } }, unavailable_indicators: { attendance_percentage: "denominador cero" } },
+    limitations: ["Revisión aprobada no aplicada."],
+  });
+  assert.equal(snapshotPdf.subarray(0, 8).toString("ascii"), "%PDF-1.3");
+  assert.ok((snapshotPdf.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length >= 3, "PDF includes movement and exception pages");
+});
+
+test("snapshot export includes server labor indicators, original events, exceptions and segmented worksheets", async () => {
+  const events = Array.from({ length: 501 }, (_, index) => ({ id: `event-${index}`, session_id: sample.sessionId, event_type: "clock_in", sequence_no: index + 1, occurred_at: "2026-10-06T15:00:00Z" }));
+  const snapshot = {
+    status: "complete", generated_at: "2026-10-11T12:00:00Z", coverage: { from: "2026-10-06", to: "2026-10-06" },
+    summary: { metrics: { scheduled_verifiable_days: 1, exigible_days: 1, attendance_registered_days: 1, incomplete_days: 0, justified_absences: 0, possible_absences: 0, non_working_days: 0, insufficient_information_days: 0, attendance_percentage: null, attendance_percentage_detail: { numerator: 0, denominator: 0, excluded_justified_or_nonworking: 0 } }, unavailable_indicators: { attendance_percentage: "denominador cero" } },
+    events, exceptions: [{ exception_type: "authorized_permission", status: "authorized", starts_on: "2026-10-06", ends_on: "2026-10-06", reference_code: "=2+2" }],
+    limitations: ["Documento informativo; no certificado."],
+  };
+  const rows = reportFromSnapshot({ ...snapshot, sessions: [{ session: { session_id: sample.sessionId, local_work_date: sample.workDate, timezone: sample.timezone, status: "closed", started_at: sample.clockIn, ended_at: sample.clockOut, scheduled_start_at: sample.scheduledStartAt, scheduled_end_at: sample.scheduledEndAt, scheduled_minutes: 480, presence_minutes: 480, all_break_minutes: 60, non_work_break_minutes: 0, effective_work_minutes: 480, lateness_minutes: null, early_departure_minutes: 0, detected_overtime_minutes: 60, has_incomplete_breaks: false }, employee: { id: sample.employeeId, number: sample.employeeNumber, name: sample.employeeName, active: false }, branch: { id: sample.branchId, name: sample.branchName } }] });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].employeeName, sample.employeeName);
+  const segmentedRows = Array.from({ length: 501 }, (_, index) => ({ ...rows[0], sessionId: `session-${index}` }));
+  const buffer = await createReportWorkbook("Empresa", new Date(snapshot.generated_at), ["Histórico"], segmentedRows, snapshot);
+  const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(buffer);
+  assert.ok(workbook.getWorksheet("Asistencias 2"));
+  assert.ok(workbook.getWorksheet("Movimientos 2"));
+  assert.equal(workbook.getWorksheet("Resumen").getRows(1, 40).some((row) => row.values?.includes?.("No disponible")), true);
+  assert.equal(workbook.getWorksheet("Excepciones").getRow(2).getCell(5).value, "'=2+2");
 });

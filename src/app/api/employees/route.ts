@@ -23,6 +23,7 @@ export async function GET(request: Request) {
     return apiError("invalid_active_filter", "Selecciona un estado válido.", 400);
   }
   const branchId = params.get("branchId");
+  const picker = params.get("picker") === "true";
   if (branchId && !branchIdSchema.safeParse(branchId).success) {
     return apiError("invalid_branch", "La sucursal seleccionada no es válida.", 400);
   }
@@ -32,7 +33,8 @@ export async function GET(request: Request) {
     if (!branch) return apiError("branch_forbidden", "La sucursal no pertenece a esta empresa.", 403);
   }
 
-  let query = scope.supabase.from("employees").select(EMPLOYEE_COLUMNS, { count: "exact" }).eq("company_id", scope.company.companyId);
+  const pickerColumns = "id,employee_number,first_name,last_name,active,branch_id";
+  let query = scope.supabase.from("employees").select(picker ? pickerColumns : EMPLOYEE_COLUMNS, { count: "exact" }).eq("company_id", scope.company.companyId);
   if (activeParam !== "all") query = query.eq("active", activeParam === "true");
   if (branchId) query = query.eq("branch_id", branchId);
   if (search.data) {
@@ -43,8 +45,16 @@ export async function GET(request: Request) {
   const { data: employees, error, count } = await query
     .order("last_name", { ascending: true })
     .order("first_name", { ascending: true })
+    .order("id", { ascending: true })
     .range(from, from + pageSize - 1);
   if (error) return apiError("employees_lookup_failed", "No fue posible cargar los empleados.", 503);
+
+  if (picker) {
+    return Response.json({
+      items: employees ?? [],
+      pagination: { page, pageSize, total: count ?? 0, pages: Math.ceil((count ?? 0) / pageSize) },
+    }, { headers: { "Cache-Control": "no-store, private" } });
+  }
 
   try {
     const [{ data: branches, error: branchesError }, items] = await Promise.all([

@@ -14,6 +14,20 @@ supabase/.branches
 SECURITY-AUDIT*.md
 BACKUP-RESTORE*.md
 
+# Development-only material is excluded from the application image build context.
+# The user manual is the only documentation traced into the runtime help route.
+/.agents/
+/.codex/
+/.github/
+/AGENTS.md
+/TASKS.md
+/README.md
+/QA-BETA-TASKS.md
+/supabase/README.md
+/scripts/
+/docs/*
+!/docs/MANUAL-USUARIO.md
+
 # QA files stay in the repository and run in CI before image publication.
 # Keep supabase/migrations in the build context for the separate DB pipeline.
 /tests/

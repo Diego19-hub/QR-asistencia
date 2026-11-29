@@ -16,9 +16,14 @@ import { launchServerActionBrowser } from "./qr004-server-actions.browser.mjs";
 const root = resolve(import.meta.dirname, "..");
 const cli = join(root, "node_modules/.bin/supabase");
 const e2eOnly = process.argv.includes("--e2e-only");
+const e2eBaseOnly = process.argv.includes("--e2e-base-only");
 const e2eConfirmationsDisabled = process.argv.includes("--e2e-confirmations-disabled");
 const e2eGrepIndex = process.argv.indexOf("--e2e-grep");
 const e2eGrep = e2eGrepIndex >= 0 ? process.argv[e2eGrepIndex + 1] : undefined;
+const attendanceCalendarE2eOnly = e2eOnly && /calendario laboral recorre filtros/i.test(e2eGrep ?? "");
+const attendancePersonalHistoryE2eOnly = e2eOnly && /historial personal del trabajador/i.test(e2eGrep ?? "");
+const attendanceCorrectionsE2eOnly = e2eOnly && /corrección y disputa recorren/i.test(e2eGrep ?? "");
+const attendanceDossierE2eOnly = e2eOnly && (!e2eGrep || /expediente/i.test(e2eGrep) || e2eBaseOnly) && !attendancePersonalHistoryE2eOnly;
 const performanceOnly = process.argv.includes("--performance-only");
 const supervisorDeviceRlsOnly = process.argv.includes("--supervisor-device-rls-only");
 const privilegedRpcAuditOnly = process.argv.includes("--privileged-rpc-audit-only");
@@ -30,8 +35,15 @@ const invitationFlowOnly = process.argv.includes("--invitation-flow-only");
 const companyRegistrationOnly = process.argv.includes("--company-registration-only");
 const companySensitiveDataOnly = process.argv.includes("--company-sensitive-data-only");
 const employeeCredentialRecoveryOnly = process.argv.includes("--employee-credential-recovery-only");
-const isolatedModes = [supervisorDeviceRlsOnly, privilegedRpcAuditOnly, phase9RpcOnly, rpcSecurityCiOnly, phase10ResidualOnly, authorizationRacesOnly, companyRegistrationOnly, companySensitiveDataOnly, employeeCredentialRecoveryOnly].filter(Boolean);
+const attendanceImmutabilityOnly = process.argv.includes("--attendance-immutability-only");
+const attendanceHistoryOnly = process.argv.includes("--attendance-history-only");
+const attendanceObligationsOnly = process.argv.includes("--attendance-obligations-only");
+const attendanceClassificationOnly = process.argv.includes("--attendance-classification-only");
+const employeePortalOnly = process.argv.includes("--employee-portal-only");
+const attendanceIntegrityOnly = process.argv.includes("--attendance-integrity-only");
+const isolatedModes = [supervisorDeviceRlsOnly, privilegedRpcAuditOnly, phase9RpcOnly, rpcSecurityCiOnly, phase10ResidualOnly, authorizationRacesOnly, companyRegistrationOnly, companySensitiveDataOnly, employeeCredentialRecoveryOnly, attendanceImmutabilityOnly, attendanceHistoryOnly, attendanceObligationsOnly, attendanceClassificationOnly, employeePortalOnly, attendanceIntegrityOnly].filter(Boolean);
 assert.ok(isolatedModes.length <= 1 && !(isolatedModes.length && (e2eOnly || performanceOnly)), "isolated security modes cannot be combined with another mode");
+assert.ok(!e2eBaseOnly || (e2eOnly && !e2eGrep), "base E2E mode requires the broad local E2E run without a custom grep");
 const browserOnly = e2eOnly || performanceOnly;
 const performanceResultsFile = process.env.QR009_RESULTS_FILE ?? join(tmpdir(), `qr009-runtime-${Date.now()}.json`);
 const projectId = `qr004_disposable_${randomBytes(6).toString("hex")}`;
@@ -43,6 +55,9 @@ const excluded = "realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtim
 const auditOnlyExcluded = "gotrue,realtime,storage-api,imgproxy,kong,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor,mailpit";
 const generalSuites = [
   "attendance_integrity_test.sql",
+  "attendance_adjustment_safety_test.sql",
+  "attendance_immutability_test.sql",
+  "attendance_disputes_test.sql",
   "attendance_pin_lockout_test.sql",
   "employee_portal_rls_behavior_test.sql",
   "company_user_access_behavior_test.sql",
@@ -67,11 +82,20 @@ const companySensitiveDataSuites = [
   "company_employee_sensitive_data_test.sql",
 ];
 const employeeCredentialRecoverySuites = ["employee_credentials_test.sql"];
+const attendanceImmutabilitySuites = ["attendance_integrity_test.sql", "attendance_adjustment_safety_test.sql", "schedule_integrity_test.sql", "attendance_immutability_test.sql", "attendance_disputes_test.sql"];
+const attendanceObligationSuites = ["attendance_obligations_test.sql", "schedule_integrity_test.sql"];
+const attendanceObligationExpected = new Map([["attendance_obligations_test.sql", 43], ["schedule_integrity_test.sql", 63]]);
+const attendanceClassificationSuites = ["attendance_classification_test.sql", "attendance_obligations_test.sql", "schedule_integrity_test.sql"];
+const attendanceClassificationExpected = new Map([["attendance_classification_test.sql", 24], ["attendance_obligations_test.sql", 43], ["schedule_integrity_test.sql", 63]]);
+const employeePortalSuites = ["employee_portal_rls_behavior_test.sql"];
+const employeePortalExpected = new Map([["employee_portal_rls_behavior_test.sql", 35]]);
+const attendanceIntegritySuites = ["attendance_integrity_test.sql"];
+const attendanceIntegrityExpected = new Map([["attendance_integrity_test.sql", 45]]);
 const suites = supervisorDeviceRlsOnly ? ["qr007_supervisor_device_rls_test.sql"]
   : privilegedRpcAuditOnly ? ["qr004_privileged_rpc_authorization_test.sql", "qr007_supervisor_device_rls_test.sql"]
     : phase9RpcOnly ? ["qr004_phase9_rpc_authorization_test.sql"]
       : rpcSecurityCiOnly ? rpcSecurityCiSuites
-        : phase10ResidualOnly ? phase10ResidualSuites : authorizationRacesOnly ? [] : companyRegistrationOnly ? companyRegistrationSuites : companySensitiveDataOnly ? companySensitiveDataSuites : employeeCredentialRecoveryOnly ? employeeCredentialRecoverySuites : generalSuites;
+        : phase10ResidualOnly ? phase10ResidualSuites : authorizationRacesOnly ? [] : companyRegistrationOnly ? companyRegistrationSuites : companySensitiveDataOnly ? companySensitiveDataSuites : employeeCredentialRecoveryOnly ? employeeCredentialRecoverySuites : attendanceImmutabilityOnly ? attendanceImmutabilitySuites : attendanceClassificationOnly ? attendanceClassificationSuites : attendanceObligationsOnly ? attendanceObligationSuites : employeePortalOnly ? employeePortalSuites : attendanceIntegrityOnly ? attendanceIntegritySuites : attendanceHistoryOnly ? [] : generalSuites;
 const rpcSecurityCiExpected = new Map([
   ["qr007_supervisor_device_rls_test.sql", 50],
   ["qr004_privileged_rpc_authorization_test.sql", 26],
@@ -85,6 +109,7 @@ const resendMessages = [];
 const resendFailRecipients = new Set();
 let invitationFlowFixtures;
 let attendanceSessionA, attendanceSessionB, foreignBranchSession;
+let disputeAdjustmentId;
 
 function safeCli(args, timeout = 900_000) {
   const env = { ...process.env, SUPABASE_TELEMETRY_DISABLED: "1", CI: "1" };
@@ -103,7 +128,7 @@ function safeCli(args, timeout = 900_000) {
       .replace(/sb_(?:publishable|secret)_[A-Za-z0-9_-]+/gi, "[supabase-key]")
       .replace(/(?:SUPABASE_SERVICE_ROLE_KEY|NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY|ANON_KEY|SERVICE_ROLE_KEY)\s*=\s*[^\s,]+/gi, "[credential-assignment]")
       .replace(/(?:service_role|anon|publishable)[=: ]+[A-Za-z0-9_.-]{24,}/gi, "[credential]")
-      .split(/\r?\n/).filter(Boolean).slice(-30).join(" | ").slice(0, 4000);
+      .split(/\r?\n/).filter(Boolean).slice(0, 30).join(" | ").slice(0, 4000);
     throw new Error(`isolated local Supabase command failed (${args.slice(0, 3).join(" ")}): ${detail || "no diagnostic"}`);
   }
 }
@@ -165,6 +190,84 @@ function localUrl(value, name) {
   assert.ok(["127.0.0.1", "localhost", "::1"].includes(parsed.hostname), `${name} must be loopback-only`);
   assert.ok(!["llxyziffgtqnzlguxhyt", "jawdrhewabqajxnswhkn"].some((id) => value.includes(id)), `${name} contains a remote project ref`);
 }
+async function runAttendanceConcurrencyCheck() {
+  const values = parseEnv(safeCli(["status", "--output", "env"]));
+  const localDatabaseUrl = values.DB_URL;
+  localUrl(localDatabaseUrl, "attendance race database URL");
+  const pool = new pg.Pool({ connectionString: localDatabaseUrl, max: 2 });
+  const [companyId, branchId, employeeId, userId, membershipId, deviceId, idempotencyKey] = Array.from({ length: 7 }, () => randomUUID());
+  const qrToken = randomBytes(32).toString("base64url");
+  const deviceToken = randomBytes(32).toString("base64url");
+  try {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("INSERT INTO public.companies(id,name,legal_name,require_employee_pin) VALUES($1::uuid,'Disposable attendance race '||$1::uuid::text,'Synthetic race tenant',false)", [companyId]);
+      await client.query("INSERT INTO public.branches(id,company_id,name,timezone) VALUES($1,$2,'Synthetic race branch','UTC')", [branchId, companyId]);
+      await client.query("INSERT INTO auth.users(id,aud,role,email,encrypted_password,email_confirmed_at,created_at,updated_at) VALUES($1,'authenticated','authenticated',$2,'','now()','now()','now()')", [userId, `attendance-race-${userId}@example.invalid`]);
+      await client.query("INSERT INTO public.employees(id,company_id,branch_id,employee_number,first_name,last_name) VALUES($1,$2,$3,$4,'Synthetic','Race')", [employeeId, companyId, branchId, `RACE-${employeeId}`]);
+      await client.query("SET LOCAL ROLE service_role");
+      await client.query("SELECT set_config('request.jwt.claim.role','service_role',true),set_config('request.jwt.claims','{\"role\":\"service_role\"}',true)");
+      await client.query("INSERT INTO public.company_memberships(id,company_id,user_id,role,active) VALUES($1,$2,$3,'supervisor',true)", [membershipId, companyId, userId]);
+      await client.query("RESET ROLE");
+      await client.query("INSERT INTO public.supervisors(company_id,membership_id) VALUES($1,$2)", [companyId, membershipId]);
+      await client.query("INSERT INTO public.supervisor_branches(company_id,membership_id,branch_id) VALUES($1,$2,$3)", [companyId, membershipId, branchId]);
+      await client.query("INSERT INTO public.authorized_devices(id,company_id,branch_id,membership_id,label) VALUES($1,$2,$3,$4,'Disposable race device')", [deviceId, companyId, branchId, membershipId]);
+      await client.query("INSERT INTO private.device_token_hashes(device_id,token_hash) VALUES($1,extensions.digest(convert_to($2,'UTF8'),'sha256'))", [deviceId, deviceToken]);
+      await client.query("INSERT INTO private.employee_qr_tokens(employee_id,token_hash) VALUES($1,extensions.digest(convert_to($2,'UTF8'),'sha256'))", [employeeId, qrToken]);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally { client.release(); }
+
+    let ready = 0;
+    let releaseStart;
+    const startGate = new Promise((resolveGate) => { releaseStart = resolveGate; });
+    const requestClockIn = async () => {
+      const connection = await pool.connect();
+      try {
+        await connection.query("BEGIN");
+        await connection.query("SET LOCAL ROLE authenticated");
+        await connection.query("SELECT set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claims',$2,true)", [userId, JSON.stringify({ role: "authenticated", sub: userId })]);
+        ready += 1;
+        if (ready === 2) releaseStart();
+        await startGate;
+        const { rows: [{ result }] } = await connection.query(
+          "SELECT public.confirm_employee_attendance($1::uuid,$2::text,NULL,$3::text,'clock_in'::public.attendance_event_type,$4::uuid,NULL) AS result",
+          [companyId, qrToken, deviceToken, idempotencyKey],
+        );
+        await connection.query("COMMIT");
+        return { result };
+      } catch (error) {
+        await connection.query("ROLLBACK").catch(() => {});
+        return { error };
+      } finally { connection.release(); }
+    };
+    const [first, second] = await Promise.all([requestClockIn(), requestClockIn()]);
+    const results = [first, second];
+    const successes = results.filter((item) => item.result);
+    const failures = results.filter((item) => item.error);
+    assert.ok(successes.length >= 1, "concurrent legitimate clock-in has a committed winner");
+    assert.ok(failures.every((item) => item.error.code === "23505"), "a contending insert can fail only on a protected uniqueness constraint");
+    const eventIds = new Set(successes.map((item) => item.result.eventId));
+    assert.equal(eventIds.size, 1, "concurrent successful idempotent requests return one original event");
+    const { rows: [snapshot] } = await pool.query(
+      "SELECT (SELECT count(*)::int FROM public.attendance_sessions WHERE company_id=$1 AND employee_id=$2) AS sessions,(SELECT count(*)::int FROM public.attendance_events WHERE company_id=$1 AND session_id IN (SELECT id FROM public.attendance_sessions WHERE company_id=$1 AND employee_id=$2)) AS events",
+      [companyId, employeeId],
+    );
+    assert.equal(snapshot.sessions, 1, "race preserves exactly one attendance session");
+    assert.equal(snapshot.events, 1, "race preserves exactly one original clock-in event");
+    const retry = await requestClockIn();
+    assert.ok(retry.result?.duplicate === true, "retry after concurrent resolution is idempotent");
+    assert.equal(retry.result.eventId, [...eventIds][0], "retry returns the original event ID");
+    const { rows: [{ occurred_at: originalTimestamp }] } = await pool.query("SELECT occurred_at FROM public.attendance_events WHERE id=$1", [[...eventIds][0]]);
+    assert.equal(new Date(retry.result.occurredAt).toISOString(), new Date(originalTimestamp).toISOString(), "retry preserves the original event timestamp");
+    process.stdout.write(`PASS attendance concurrency: 8 assertions; ${failures.length ? "contender hit protected uniqueness and replay recovered" : "both concurrent calls resolved idempotently"}; one session/event retained\n`);
+  } finally {
+    await pool.end();
+  }
+}
 function safeServerOutput() {
   let output = appOutput;
   for (const secret of [anonKey, serviceKey, dbUrl, qrCredentialEncryptionKey]) if (secret) output = output.split(secret).join("[redacted]");
@@ -182,6 +285,8 @@ async function waitForNext(url) {
 async function runPlaywrightLocal(env, secrets) {
   const playwrightArgs = [join(root, "node_modules/@playwright/test/cli.js"), "test", "--config", join(root, "playwright.config.ts")];
   if (performanceOnly) playwrightArgs.push("tests/performance/web-performance.spec.ts");
+  if (attendancePersonalHistoryE2eOnly) playwrightArgs.push("tests/e2e/employee-labor-history-real.spec.ts");
+  if (e2eBaseOnly) playwrightArgs.push("--grep-invert", "calendario laboral recorre filtros|corrección y disputa recorren|historial personal del trabajador");
   if (e2eConfirmationsDisabled) playwrightArgs.push("tests/e2e/company-registration.spec.ts", "--grep", "registro|reintentar un correo existente");
   if (e2eGrep) playwrightArgs.push("--grep", e2eGrep);
   if (process.argv.includes("--ui")) playwrightArgs.push("--ui");
@@ -295,7 +400,7 @@ async function snapshot(companyId) {
   const expanded = await dbPool.query(`select
     (select coalesce(jsonb_agg(jsonb_build_object('id',id,'employee_id',employee_id,'branch_id',branch_id,'assignment_id',assignment_id,'local_work_date',local_work_date,'status',status,'started_at',started_at,'ended_at',ended_at) order by id),'[]'::jsonb) from public.attendance_sessions where company_id=$1) attendance_sessions,
     (select coalesce(jsonb_agg(jsonb_build_object('id',id,'session_id',session_id,'event_type',event_type,'sequence_no',sequence_no,'idempotency_key',idempotency_key) order by id),'[]'::jsonb) from public.attendance_events where company_id=$1) attendance_events,
-    (select coalesce(jsonb_agg(jsonb_build_object('id',id,'session_id',session_id,'requested_by',requested_by,'reviewed_by',reviewed_by,'status',status,'reason',reason,'proposed_events',proposed_events) order by id),'[]'::jsonb) from public.attendance_adjustments where company_id=$1) attendance_adjustments,
+    (select coalesce(jsonb_agg(jsonb_build_object('id',id,'session_id',session_id,'employee_id',employee_id,'evidence_event_ids',evidence_event_ids,'evidence_captured_at',evidence_captured_at,'original_values',original_values,'impact_classification',impact_classification,'impact_reasons',impact_reasons,'impact_rules_version',impact_rules_version,'impact_evidence',impact_evidence,'impact_classified_at',impact_classified_at,'requested_by',requested_by,'reviewed_by',reviewed_by,'status',status,'reason',reason,'proposed_events',proposed_events,'created_at',created_at,'reviewed_at',reviewed_at,'review_note',review_note) order by id),'[]'::jsonb) from public.attendance_adjustments where company_id=$1) attendance_adjustments,
     (select coalesce(jsonb_agg(jsonb_build_object('id',id,'branch_id',branch_id,'name',name,'active',active,'effective_from',effective_from,'effective_to',effective_to) order by id),'[]'::jsonb) from public.schedule_templates where company_id=$1) schedule_templates,
     (select coalesce(jsonb_agg(jsonb_build_object('id',id,'template_id',template_id,'iso_weekday',iso_weekday,'start_local',start_local,'end_local',end_local,'scheduled_minutes',scheduled_minutes) order by id),'[]'::jsonb) from public.schedule_template_days where company_id=$1) schedule_template_days,
     (select coalesce(jsonb_agg(jsonb_build_object('id',id,'template_day_id',template_day_id,'break_rule_id',break_rule_id,'planned_start_local',planned_start_local,'planned_end_local',planned_end_local) order by id),'[]'::jsonb) from public.schedule_template_breaks where company_id=$1) schedule_template_breaks,
@@ -449,7 +554,7 @@ try {
   // A failed `start` may still have created some project containers. Always
   // attempt the scoped stop after invoking start, including partial failures.
   startAttempted = true;
-  safeCli(["start", "--exclude", privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly ? auditOnlyExcluded : excluded]);
+  safeCli(["start", "--exclude", privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || attendanceImmutabilityOnly || attendanceObligationsOnly || attendanceClassificationOnly ? auditOnlyExcluded : excluded]);
   safeCli(["db", "reset", "--local"]);
   process.stdout.write("PASS fresh disposable database with repository migrations applied locally\n");
   let rpcSecurityCiTotal = 0;
@@ -457,15 +562,15 @@ try {
     const output = safeCli(["test", "db", "--local", `supabase/tests/${suite}`]);
     const sql = await readFile(join(workdir, "supabase/tests", suite), "utf8");
     const plan = Number(sql.match(/select\s+plan\s*\(\s*(\d+)\s*\)/i)?.[1]);
+    const tapOkCount = [...output.matchAll(/^\s*ok\s+\d+(?:\s+-.*)?$/gim)].length;
+    const summaryCount = output.match(/\bTests=(\d+)\b/i)?.[1]
+      ?? output.match(/\bAll\s+(\d+)\s+tests?\s+passed\b/i)?.[1];
+    const observedCount = tapOkCount || (summaryCount ? Number(summaryCount) : null);
     if (phase10ResidualOnly) {
       assert.match(sql, /^BEGIN\s*;/im, `${suite} must start a fixture transaction`);
       assert.match(sql, /^ROLLBACK\s*;/im, `${suite} must roll back all fixtures`);
       assert.doesNotMatch(sql, /\b(?:scan_employee_attendance|confirm_employee_attendance|verify_employee_pin)\s*\(/i, `${suite} must not call scan or PIN functions`);
       assert.doesNotMatch(sql, /\bINSERT\s+INTO\s+public\.(?:attendance_sessions|attendance_events)\b/i, `${suite} must not create attendance records`);
-      const tapOkCount = [...output.matchAll(/^\s*ok\s+\d+(?:\s+-.*)?$/gim)].length;
-      const summaryCount = output.match(/\bTests=(\d+)\b/i)?.[1]
-        ?? output.match(/\bAll\s+(\d+)\s+tests?\s+passed\b/i)?.[1];
-      const observedCount = tapOkCount || (summaryCount ? Number(summaryCount) : null);
       assert.ok(Number.isInteger(plan) && plan > 0, `${suite} declares a positive pgTAP plan`);
       assert.equal(observedCount, plan, `${suite} must report every passing pgTAP assertion`);
       process.stdout.write(`ASSERTIONS ${suite}: ${observedCount}/${plan} PASS\n`);
@@ -475,28 +580,31 @@ try {
       assert.match(sql, /^ROLLBACK\s*;/im, `${suite} must roll back synthetic fixtures`);
       assert.doesNotMatch(sql, /\b(?:scan_employee_attendance|confirm_employee_attendance|verify_employee_pin)\s*\(/i, `${suite} must not execute attendance or PIN functions`);
       assert.doesNotMatch(sql, /\bINSERT\s+INTO\s+public\.(?:attendance_sessions|attendance_events)\b/i, `${suite} must not insert attendance records`);
-      const tapOkCount = [...output.matchAll(/^\s*ok\s+\d+(?:\s+-.*)?$/gim)].length;
-      const summaryCount = output.match(/\bTests=(\d+)\b/i)?.[1]
-        ?? output.match(/\bAll\s+(\d+)\s+tests?\s+passed\b/i)?.[1];
-      const observedCount = tapOkCount || (summaryCount ? Number(summaryCount) : null);
       assert.equal(observedCount, plan, `${suite} must report every passing pgTAP assertion`);
     }
     assert.ok(Number.isInteger(plan) && plan > 0, `${suite} must declare a pgTAP plan`);
     if (rpcSecurityCiOnly) {
       assert.match(sql, /^BEGIN\s*;/im, `${suite} must start an isolated fixture transaction`);
       assert.match(sql, /^ROLLBACK\s*;/im, `${suite} must roll back its synthetic fixtures`);
-      const tapOkCount = [...output.matchAll(/^\s*ok\s+\d+(?:\s+-.*)?$/gim)].length;
-      const summaryCount = output.match(/\bTests=(\d+)\b/i)?.[1]
-        ?? output.match(/\bAll\s+(\d+)\s+tests?\s+passed\b/i)?.[1];
-      const observedCount = tapOkCount || (summaryCount ? Number(summaryCount) : null);
       assert.equal(plan, rpcSecurityCiExpected.get(suite), `${suite} declares the expected pgTAP count`);
       assert.equal(observedCount, plan, `${suite} must report every passing pgTAP assertion`);
       rpcSecurityCiTotal += observedCount;
+    }
+    if (attendanceObligationsOnly || attendanceClassificationOnly || employeePortalOnly || attendanceIntegrityOnly) {
+      assert.match(sql, /^BEGIN\s*;/im, `${suite} must isolate fixtures in a transaction`);
+      assert.match(sql, /^ROLLBACK\s*;/im, `${suite} must roll back its synthetic fixtures`);
+      const expectedCounts = attendanceIntegrityOnly ? attendanceIntegrityExpected : employeePortalOnly ? employeePortalExpected : attendanceClassificationOnly ? attendanceClassificationExpected : attendanceObligationExpected;
+      assert.equal(plan, expectedCounts.get(suite), `${suite} declares the expected focused assertion count`);
+      assert.equal(observedCount, plan, `${suite} must report every passing pgTAP assertion`);
+      assert.doesNotMatch(sql, /\b(?:scan_employee_attendance|confirm_employee_attendance|verify_employee_pin)\s*\(/i, `${suite} must not invoke attendance/PIN operations`);
     }
     const summary = output.match(/\bAll\s+(\d+)\s+tests?\s+passed\b/i)?.[0]
       ?? output.split(/\r?\n/).filter((line) => /tests? passed|Looks like you failed/i.test(line)).slice(-1)[0]
       ?? `${plan} pgTAP assertions passed (CLI exited successfully)`;
     process.stdout.write(`PASS ${suite}: ${summary}\n`);
+  }
+  if (attendanceImmutabilityOnly || (!isolatedModes.length && !browserOnly)) {
+    await runAttendanceConcurrencyCheck();
   }
   if (rpcSecurityCiOnly) {
     assert.deepEqual(suites, rpcSecurityCiSuites, "unified RPC CI mode runs only the three approved suites in order");
@@ -580,6 +688,21 @@ try {
     process.stdout.write("PASS isolated first-company registration suite used only a disposable local PostgreSQL stack and synthetic Auth rows\n");
   } else if (companySensitiveDataOnly) {
     process.stdout.write("PASS isolated company/employee sensitive-data suite used only a disposable local PostgreSQL stack and synthetic Auth rows\n");
+  } else if (attendanceImmutabilityOnly) {
+    assert.deepEqual(suites, attendanceImmutabilitySuites, "attendance immutability mode runs only its dedicated pgTAP suite");
+    process.stdout.write("PASS isolated attendance integrity, schedule, immutability, and concurrency regressions only; no remote project or Next.js process started\n");
+  } else if (attendanceObligationsOnly) {
+    assert.deepEqual(suites, attendanceObligationSuites, "attendance obligation mode runs only its focused pgTAP suite");
+    process.stdout.write("PASS isolated labor obligations/exceptions pgTAP suite only; synthetic fixtures roll back; no remote project, HTTP Auth, Next.js, scan, PIN, or attendance flow started\n");
+  } else if (attendanceClassificationOnly) {
+    assert.deepEqual(suites, attendanceClassificationSuites, "attendance classification mode runs only the classification test and direct obligation/schedule regressions");
+    process.stdout.write("PASS isolated labor classification/obligation/schedule pgTAP suites only; fixtures roll back; no remote project, HTTP Auth, Next.js, scan, PIN, or attendance flow started\n");
+  } else if (employeePortalOnly) {
+    assert.deepEqual(suites, employeePortalSuites, "employee portal mode runs only its focused RLS behavior pgTAP suite");
+    process.stdout.write("PASS isolated employee portal RLS behavior pgTAP suite only; fixtures roll back; no HTTP/Auth app or attendance flow started\n");
+  } else if (attendanceIntegrityOnly) {
+    assert.deepEqual(suites, attendanceIntegritySuites, "attendance integrity mode runs only its focused integrity pgTAP suite");
+    process.stdout.write("PASS isolated attendance integrity pgTAP suite only; fixtures roll back; no HTTP/Auth app or attendance flow started\n");
   } else {
 
   // Exercise the same API and Server Component guards used by the app. The
@@ -624,7 +747,7 @@ try {
   if (assignedBranch.error) throw new Error(`failed preparing synthetic supervisor branch scope (${assignedBranch.error.code ?? "unknown"})`);
   if (!browserOnly && !authorizationRacesOnly && !employeeCredentialRecoveryOnly) {
   const sessionNow = new Date();
-  const sessionBase = { company_id: companyA, employee_id: employeeA.employeeId, local_work_date: sessionNow.toISOString().slice(0, 10), timezone: "America/Mexico_City", status: "closed", started_at: new Date(sessionNow.getTime() - 60_000).toISOString(), ended_at: sessionNow.toISOString(), scheduled_minutes: 480 };
+  const sessionBase = { company_id: companyA, employee_id: employeeA.employeeId, local_work_date: new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Mexico_City" }).format(sessionNow), timezone: "America/Mexico_City", status: "closed", started_at: new Date(sessionNow.getTime() - 60_000).toISOString(), ended_at: sessionNow.toISOString(), scheduled_minutes: 480 };
   const sessionAResult = await service.from("attendance_sessions").insert({ ...sessionBase, branch_id: branchA }).select("id").single();
   const sessionOtherBranchResult = await service.from("attendance_sessions").insert({ ...sessionBase, branch_id: otherBranchA }).select("id").single();
   const sessionBResult = await service.from("attendance_sessions").insert({ ...sessionBase, company_id: companyB, employee_id: employeeB.employeeId, branch_id: branchB }).select("id").single();
@@ -637,20 +760,28 @@ try {
   assert.equal(branchScopeProbe.error?.code, "42501", "supervisor cannot submit an adjustment for an unassigned branch");
   assert.deepEqual(await snapshot(companyA), beforeAdjustmentDenial, "cross-branch adjustment denial leaves sessions, adjustments, and audit state unchanged");
   process.stdout.write("PASS adjustment RLS rejects a synthetic supervisor write to another branch of the same company\n");
-  const allowedBranchAdjustment = await supervisorA.client.from("attendance_adjustments").insert({ company_id: companyA, session_id: attendanceSessionA, requested_by: supervisorA.userId, reason: "Synthetic authorized correction", proposed_events: [] }).select("id").single();
+  const allowedBranchAdjustment = await supervisorA.client.from("attendance_adjustments").insert({ company_id: companyA, session_id: attendanceSessionA, requested_by: supervisorA.userId, reason: "Synthetic authorized correction", proposed_events: [], evidence_captured_at: "2000-01-01T00:00:00Z", impact_classification: "favorable", impact_reasons: ["client_forged"], impact_rules_version: "client-v99", impact_evidence: { forged: true }, impact_classified_at: "2000-01-01T00:00:00Z" }).select("id,impact_classification,impact_reasons,impact_rules_version,evidence_captured_at").single();
   if (allowedBranchAdjustment.error || !allowedBranchAdjustment.data) throw new Error("supervisor could not submit correction within assigned branch");
+  disputeAdjustmentId = allowedBranchAdjustment.data.id;
+  assert.equal(allowedBranchAdjustment.data.impact_classification, "indeterminada", "server classifies empty evidence as indeterminate instead of trusting the supplied class");
+  assert.deepEqual(allowedBranchAdjustment.data.impact_reasons, ["no_hay_evidencia_original_de_asistencia"]);
+  assert.equal(allowedBranchAdjustment.data.impact_rules_version, "qr021-v1");
+  assert.ok(Date.parse(allowedBranchAdjustment.data.evidence_captured_at) > Date.parse("2000-01-02T00:00:00Z"), "request-time evidence timestamp is generated by the database");
   const beforeReviewDenial = await snapshot(companyA);
   const unauthorizedReview = await supervisorA.client.rpc("review_attendance_adjustment", { p_adjustment_id: allowedBranchAdjustment.data.id, p_approve: true, p_review_note: "Synthetic unauthorized review" });
   assert.equal(unauthorizedReview.error?.code, "42501", "supervisor without review permission cannot approve a correction");
   assert.deepEqual(await snapshot(companyA), beforeReviewDenial, "unauthorized correction review leaves status and audit unchanged");
+  const privilegedReview = await service.rpc("review_attendance_adjustment", { p_adjustment_id: allowedBranchAdjustment.data.id, p_approve: true, p_review_note: "Synthetic service role review" });
+  assert.equal(privilegedReview.error?.code, "42501", "service_role token cannot invoke the authenticated review workflow");
+  assert.deepEqual(await snapshot(companyA), beforeReviewDenial, "service_role review rejection leaves request, classification, and audit unchanged");
   const reviewAuditCount = Number((await dbPool.query("select count(*)::int n from public.audit_log where company_id=$1 and entity_table='attendance_adjustments' and entity_id=$2", [companyA, allowedBranchAdjustment.data.id])).rows[0].n);
   const ownerReview = await ownerA.client.rpc("review_attendance_adjustment", { p_adjustment_id: allowedBranchAdjustment.data.id, p_approve: true, p_review_note: "Synthetic authorized review" });
   assert.ok(!ownerReview.error, `authorized owner review succeeds (${ownerReview.error?.code ?? "ok"})`);
-  const reviewedAdjustment = await service.from("attendance_adjustments").select("status,reviewed_by").eq("id", allowedBranchAdjustment.data.id).single();
-  assert.deepEqual(reviewedAdjustment.data, { status: "approved", reviewed_by: ownerA.userId });
+  const reviewedAdjustment = await service.from("attendance_adjustments").select("status,reviewed_by,impact_classification").eq("id", allowedBranchAdjustment.data.id).single();
+  assert.deepEqual(reviewedAdjustment.data, { status: "approved", reviewed_by: ownerA.userId, impact_classification: "indeterminada" }, "administrative approval remains distinct from impact resolution or application");
   const reviewAuditAfter = Number((await dbPool.query("select count(*)::int n from public.audit_log where company_id=$1 and entity_table='attendance_adjustments' and entity_id=$2", [companyA, allowedBranchAdjustment.data.id])).rows[0].n);
   assert.equal(reviewAuditAfter, reviewAuditCount + 1, "authorized correction review creates one audit entry");
-  const syntheticLegacyAdjustment = await service.from("attendance_adjustments").insert({ company_id: companyA, session_id: foreignBranchSession, requested_by: supervisorA.userId, reason: "Synthetic historical foreign-branch correction", proposed_events: [] }).select("id").single();
+  const syntheticLegacyAdjustment = await adminA.client.from("attendance_adjustments").insert({ company_id: companyA, session_id: foreignBranchSession, requested_by: adminA.userId, reason: "Synthetic historical foreign-branch correction", proposed_events: [] }).select("id").single();
   if (syntheticLegacyAdjustment.error || !syntheticLegacyAdjustment.data) throw new Error("failed creating synthetic historical adjustment for read-scope check");
   const foreignBranchAdjustmentRead = await supervisorA.client.from("attendance_adjustments").select("id").eq("id", syntheticLegacyAdjustment.data.id);
   if (foreignBranchAdjustmentRead.error || (foreignBranchAdjustmentRead.data ?? []).length !== 0) throw new Error("supervisor can read an adjustment for an unassigned branch");
@@ -659,7 +790,7 @@ try {
   const crossBranchCompanyReview = await ownerA.client.rpc("review_attendance_adjustment", { p_adjustment_id: syntheticLegacyAdjustment.data.id, p_approve: true, p_review_note: "Synthetic company-scope review" });
   assert.ok(!crossBranchCompanyReview.error, `company reviewer can review a correction from another branch (${crossBranchCompanyReview.error?.code ?? "ok"})`);
   const companyReviewedAdjustment = await service.from("attendance_adjustments").select("status,reviewed_by").eq("id", syntheticLegacyAdjustment.data.id).single();
-  assert.deepEqual(companyReviewedAdjustment.data, { status: "approved", reviewed_by: ownerA.userId }, "review_attendance_adjustment authorization is company-level rather than supervisor-branch-scoped");
+  assert.deepEqual(companyReviewedAdjustment.data, { status: "approved", reviewed_by: ownerA.userId }, "company owner with company-wide scope can review a correction from another branch");
   const noAttendanceAdjust = await service.from("membership_permission_overrides").insert({ company_id: companyA, membership_id: adminA.memberships[0].id, permission_code: "attendance.adjust", allowed: false });
   if (noAttendanceAdjust.error) throw new Error("could not prepare synthetic attendance.adjust denial");
   const beforeAdminAdjustmentDenial = await snapshot(companyA);
@@ -756,6 +887,112 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   await startNext();
   process.stdout.write("PASS local Auth users and temporary Next.js server use only the disposable Supabase loopback endpoints\n");
 
+  if (!browserOnly && !attendanceImmutabilityOnly && !attendanceHistoryOnly && !authorizationRacesOnly && !employeeCredentialRecoveryOnly && disputeAdjustmentId) {
+    const disputePath = `/api/attendance/disputes?adjustmentId=${disputeAdjustmentId}`;
+    assert.equal((await request(disputePath)).status, 401, "anonymous worker dispute reads require authentication");
+    assert.equal((await request("/api/attendance/disputes", { method: "POST", body: {
+      adjustmentId: disputeAdjustmentId, requestId: randomUUID(), statement: "Anonymous declaration attempt",
+    } })).status, 401, "anonymous dispute submissions require authentication");
+    const emptyDispute = await request(disputePath, { user: employeeA });
+    assert.equal(emptyDispute.status, 200, "worker can consult their correction before filing a dispute");
+    const correctionPreview = await emptyDispute.json();
+    assert.equal(correctionPreview.item.dispute, null, "consulting correction evidence does not create a dispute");
+    assert.equal(correctionPreview.item.evidence.original_values.session.employee_id, employeeA.employeeId, "pre-dispute evidence is scoped to the authenticated employee");
+    assert.equal(correctionPreview.item.correctionApplied, false, "administrative review is distinct from applying a correction");
+    const beforeImpersonation = await snapshot(companyA);
+    const disputeCountBeforeImpersonation = Number((await dbPool.query("select count(*)::int n from public.attendance_disputes where company_id=$1", [companyA])).rows[0].n);
+    const impostor = await request("/api/attendance/disputes", { user: ownerA, method: "POST", body: {
+      adjustmentId: disputeAdjustmentId, requestId: randomUUID(), statement: "Synthetic owner impersonation attempt",
+    } });
+    assert.equal(impostor.status, 404, "Owner cannot submit a dispute while impersonating the linked worker");
+    assert.deepEqual(await snapshot(companyA), beforeImpersonation, "worker impersonation denial creates no dispute or audit changes");
+    assert.equal(Number((await dbPool.query("select count(*)::int n from public.attendance_disputes where company_id=$1", [companyA])).rows[0].n), disputeCountBeforeImpersonation, "worker impersonation denial creates no dispute rows");
+    const invalidStatement = await request("/api/attendance/disputes", { user: employeeA, method: "POST", body: {
+      adjustmentId: disputeAdjustmentId, requestId: randomUUID(), statement: " ", actorUserId: employeeA.userId,
+    } });
+    assert.equal(invalidStatement.status, 400, "API validates statement content and rejects caller-supplied actor fields");
+
+    const submitRequestId = randomUUID();
+    const submit = await request("/api/attendance/disputes", { user: employeeA, method: "POST", body: {
+      adjustmentId: disputeAdjustmentId, requestId: submitRequestId, statement: "Synthetic worker dispute declaration",
+    } });
+    assert.equal(submit.status, 201, "authenticated worker can submit a dispute for their own correction");
+    const submitData = await submit.json();
+    const ownDisputeResponse = await request(disputePath, { user: employeeA });
+    assert.equal(ownDisputeResponse.status, 200, "worker can retrieve their dispute and source evidence");
+    const ownDispute = await ownDisputeResponse.json();
+    assert.equal(ownDispute.item.dispute.id, submitData.disputeId);
+    assert.equal(ownDispute.item.evidence.original_values.session.employee_id, employeeA.employeeId, "dispute evidence resolves to the worker's linked identity");
+    assert.equal(ownDispute.item.evidence.original_values.session.id, attendanceSessionA, "dispute includes the immutable session snapshot");
+    assert.equal(ownDispute.item.statements.length, 1, "dispute returns its initial declaration");
+    assert.equal(JSON.stringify(ownDispute).includes("Synthetic worker dispute declaration"), true, "worker can read their own declaration");
+    assert.equal(JSON.stringify(ownDispute).includes("device_id"), false, "worker response excludes device credentials and identifiers");
+    assert.equal(ownDispute.item.dispute.status, "open", "dispute is open without implying acceptance or resolution");
+
+    const duplicate = await request("/api/attendance/disputes", { user: employeeA, method: "POST", body: {
+      adjustmentId: disputeAdjustmentId, requestId: randomUUID(), statement: "Duplicate dispute attempt",
+    } });
+    assert.equal(duplicate.status, 409, "duplicate dispute for a correction is rejected");
+    const raceAdjustment = await adminA.client.from("attendance_adjustments").insert({
+      company_id: companyA, session_id: attendanceSessionA, reason: "Synthetic concurrent dispute correction", proposed_events: [{ secret: "synthetic-sensitive-marker" }],
+    }).select("id").single();
+    if (raceAdjustment.error || !raceAdjustment.data) throw new Error("could not create synthetic adjustment for concurrent dispute testing");
+    const concurrentDisputes = await Promise.all([0, 1].map((index) => request("/api/attendance/disputes", { user: employeeA, method: "POST", body: {
+      adjustmentId: raceAdjustment.data.id, requestId: randomUUID(), statement: `Synthetic concurrent declaration ${index + 1}`,
+    } })));
+    assert.deepEqual(concurrentDisputes.map((response) => response.status).sort(), [201, 409], "concurrent dispute creation yields one open dispute and one duplicate conflict");
+    assert.equal(Number((await dbPool.query("select count(*)::int n from public.attendance_disputes where adjustment_id=$1", [raceAdjustment.data.id])).rows[0].n), 1, "concurrent requests cannot create duplicate disputes");
+    const sanitizedProposal = await request(`/api/attendance/disputes?adjustmentId=${raceAdjustment.data.id}`, { user: employeeA });
+    assert.equal(sanitizedProposal.status, 200);
+    const sanitizedProposalData = await sanitizedProposal.json();
+    assert.equal(sanitizedProposalData.item.proposalDetailsAvailable, false, "unknown proposal fields are withheld from the worker projection");
+    assert.equal(JSON.stringify(sanitizedProposalData).includes("synthetic-sensitive-marker"), false, "unknown correction payload is not exposed as raw data");
+    const clarificationRequestId = randomUUID();
+    const clarificationBody = { requestId: clarificationRequestId, statement: "Synthetic worker clarification" };
+    const clarificationPath = `/api/attendance/disputes/${submitData.disputeId}/statements`;
+    const [firstClarification, retryClarification] = await Promise.all([
+      request(clarificationPath, { user: employeeA, method: "POST", body: clarificationBody }),
+      request(clarificationPath, { user: employeeA, method: "POST", body: clarificationBody }),
+    ]);
+    assert.ok([201, 201].includes(firstClarification.status) && [201, 201].includes(retryClarification.status), "concurrent identical clarification requests are safely idempotent");
+    const clarificationResults = await Promise.all([firstClarification.json(), retryClarification.json()]);
+    assert.equal(clarificationResults[0].statementId, clarificationResults[1].statementId, "concurrent retries return the same statement record");
+    const afterClarification = await request(disputePath, { user: employeeA });
+    assert.equal((await afterClarification.json()).item.statements.length, 2, "clarification appends once without replacing the initial statement");
+    assert.equal((await request(clarificationPath, { user: supervisorA, method: "POST", body: {
+      requestId: randomUUID(), statement: "Synthetic supervisor impersonation attempt",
+    } })).status, 404, "supervisor cannot add a statement as the affected worker");
+
+    const foreignCompanyAdjustment = await adminB.client.from("attendance_adjustments").insert({
+      company_id: companyB, session_id: attendanceSessionB, reason: "Synthetic foreign-company correction", proposed_events: [],
+    }).select("id").single();
+    if (foreignCompanyAdjustment.error || !foreignCompanyAdjustment.data) throw new Error("could not create synthetic foreign-company correction for dispute-read test");
+    const foreignCompanyDispute = await request(`/api/attendance/disputes?adjustmentId=${foreignCompanyAdjustment.data.id}`, { user: employeeA });
+    assert.equal(foreignCompanyDispute.status, 404, "employee cannot retrieve another company's dispute by identifier");
+    const adminRead = await request(disputePath, { user: adminA });
+    assert.equal(adminRead.status, 200, "administrator can consult a dispute within company attendance.read scope");
+    const ownerRead = await request(disputePath, { user: ownerA });
+    assert.equal(ownerRead.status, 200, "Owner can consult an in-scope dispute");
+    const supervisorRead = await request(disputePath, { user: supervisorA });
+    assert.equal(supervisorRead.status, 200, "supervisor can consult a dispute within assigned branch");
+    const foreignAdjustment = await adminA.client.from("attendance_adjustments").insert({
+      company_id: companyA, session_id: foreignBranchSession, reason: "Synthetic unassigned branch correction", proposed_events: [],
+    }).select("id").single();
+    if (foreignAdjustment.error || !foreignAdjustment.data) throw new Error("could not create synthetic unassigned-branch correction for dispute-read test");
+    const foreignBranchSubmit = await request("/api/attendance/disputes", { user: employeeA, method: "POST", body: {
+      adjustmentId: foreignAdjustment.data.id, requestId: randomUUID(), statement: "Synthetic branch dispute declaration",
+    } });
+    assert.equal(foreignBranchSubmit.status, 201, "worker may dispute their own correction from a historical branch");
+    const foreignBranchDisputePath = `/api/attendance/disputes?adjustmentId=${foreignAdjustment.data.id}`;
+    assert.equal((await request(foreignBranchDisputePath, { user: supervisorA })).status, 404, "supervisor cannot consult a dispute outside assigned branch");
+    assert.equal((await request(foreignBranchDisputePath, { user: adminA })).status, 200, "company administrator can consult another branch within authorized company scope");
+    assert.equal((await request(`/api/attendance/disputes/${submitData.disputeId}`, { user: ownerA, method: "DELETE" })).status, 404, "API does not expose dispute deletion");
+    assert.equal((await request(`/api/attendance/disputes/${submitData.disputeId}`, { user: adminA, method: "PATCH", body: { status: "closed" } })).status, 404, "API does not expose unilateral dispute closure");
+    const auditTextLeak = await dbPool.query("select count(*)::int n from public.audit_log where entity_table='attendance_dispute_statements' and after_data ? 'statement'");
+    assert.equal(auditTextLeak.rows[0].n, 0, "audit payloads omit statement text");
+    process.stdout.write("PASS dispute HTTP/Auth matrix: own evidence, idempotent concurrent clarification, anti-impersonation, duplicate denial, company/branch scope, and append-only API\n");
+  }
+
   if (browserOnly) {
     const readAttendanceSnapshot = async () => {
       const snapshot = {};
@@ -767,6 +1004,13 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       return snapshot;
     };
     const unassigned = await createHttpIdentity(`e2e-unassigned-${randomUUID()}@qr-asistencia.invalid`);
+    let dossierInactiveEmployeeId = "";
+    if (attendanceDossierE2eOnly) {
+      const inserted = await service.from("employees").insert({ company_id: companyA, branch_id: branchA, employee_number: `DOSSIER-${randomUUID()}`, first_name: "Synthetic", last_name: "Inactive", active: false }).select("id").single();
+      if (inserted.error || !inserted.data) throw new Error("could not seed the inactive dossier employee in the disposable database");
+      dossierInactiveEmployeeId = inserted.data.id;
+      process.stdout.write("PASS seeded one inactive dossier employee only in the disposable database\n");
+    }
     const unlinkedEmployee = await createHttpUser("e2e-unlinked-employee", "employee", companyA);
     const inactiveMembership = await createHttpUser("e2e-inactive-supervisor", "supervisor", companyA);
     const inactiveUpdate = await service.from("company_memberships").update({ active: false }).eq("id", inactiveMembership.memberships[0].id);
@@ -810,6 +1054,98 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         assert.deepEqual(performanceAttendanceSnapshot[table], [], `QR-009 performance-only requires an empty local ${table} table before browsing`);
       }
     }
+    if (attendanceCalendarE2eOnly) {
+      const { rows: [calendarFixture] } = await dbPool.query(`select
+        (clock_timestamp() at time zone 'America/Mexico_City')::date::text as local_work_date,
+        (((clock_timestamp() at time zone 'America/Mexico_City')::date + time '11:10') at time zone 'America/Mexico_City') as started_at,
+        (((clock_timestamp() at time zone 'America/Mexico_City')::date + time '19:10') at time zone 'America/Mexico_City') as ended_at,
+        (((clock_timestamp() at time zone 'America/Mexico_City')::date + time '11:00') at time zone 'America/Mexico_City') as scheduled_start_at,
+        (((clock_timestamp() at time zone 'America/Mexico_City')::date + time '19:00') at time zone 'America/Mexico_City') as scheduled_end_at`);
+      const inserted = await service.from("attendance_sessions").insert({
+        company_id: companyA, employee_id: employeeA.employeeId, branch_id: branchA,
+        local_work_date: calendarFixture.local_work_date, timezone: "America/Mexico_City", status: "closed",
+        started_at: calendarFixture.started_at, ended_at: calendarFixture.ended_at,
+        scheduled_start_at: calendarFixture.scheduled_start_at, scheduled_end_at: calendarFixture.scheduled_end_at,
+        scheduled_minutes: 480, late_tolerance_minutes: 5,
+      }).select("id").single();
+      if (inserted.error || !inserted.data) throw new Error(`could not seed the isolated attendance calendar session (${inserted.error?.code ?? "unknown"})`);
+      process.stdout.write("PASS seeded one synthetic, late local_work_date session only in the disposable database for the real calendar browser flow\n");
+    }
+    let personalHistorySessionId = "";
+    if (attendancePersonalHistoryE2eOnly) {
+      const device = await service.from("authorized_devices").insert({ company_id: companyA, branch_id: branchA, membership_id: supervisorA.memberships[0].id, label: "QR-031 synthetic history device" }).select("id").single();
+      if (device.error || !device.data) throw new Error(`could not seed a disposable device for QR-031 (${device.error?.code ?? "unknown"})`);
+      const { rows: [dateRow] } = await dbPool.query(`select
+        (clock_timestamp() at time zone 'America/Mexico_City')::date::text as local_work_date,
+        (((clock_timestamp() at time zone 'America/Mexico_City')::date + time '09:00') at time zone 'America/Mexico_City') as clock_in,
+        (((clock_timestamp() at time zone 'America/Mexico_City')::date + time '17:00') at time zone 'America/Mexico_City') as clock_out`);
+      const session = await service.from("attendance_sessions").insert({
+        company_id: companyA, employee_id: employeeA.employeeId, branch_id: branchA,
+        local_work_date: dateRow.local_work_date, timezone: "America/Mexico_City", status: "open",
+        started_at: dateRow.clock_in, scheduled_start_at: dateRow.clock_in, scheduled_end_at: dateRow.clock_out,
+        scheduled_minutes: 480, late_tolerance_minutes: 5,
+      }).select("id").single();
+      if (session.error || !session.data) throw new Error(`could not seed QR-031 synthetic session (${session.error?.code ?? "unknown"})`);
+      for (const [sequence, eventType, occurredAt] of [[1, "clock_in", dateRow.clock_in], [2, "clock_out", dateRow.clock_out]]) {
+        const event = await service.from("attendance_events").insert({
+          company_id: companyA, session_id: session.data.id, event_type: eventType, sequence_no: sequence,
+          occurred_at: occurredAt, recorded_by: ownerA.userId, device_id: device.data.id, idempotency_key: randomUUID(),
+          metadata: { fixture: "qr-031-disposable-history" },
+        });
+        if (event.error) throw new Error(`could not seed QR-031 synthetic ${eventType} event (${event.error.code ?? "unknown"})`);
+      }
+      const closed = await service.from("attendance_sessions").update({ status: "closed", ended_at: dateRow.clock_out }).eq("id", session.data.id);
+      if (closed.error) throw new Error("could not close QR-031 synthetic session in disposable Supabase");
+      personalHistorySessionId = session.data.id;
+      const ownSummary = await employeeA.client.rpc("my_attendance_history_summary", {
+        p_company_id: companyA, p_from: null, p_to: dateRow.local_work_date, p_group_by: "year", p_status: "all",
+      });
+      assert.equal(ownSummary.error, null, "authenticated employee can invoke the no-identity-input personal summary RPC");
+      assert.equal(ownSummary.data?.coverage?.sessions, 1, "personal RPC derives and aggregates the linked employee session");
+      const foreignSummary = await employeeA.client.rpc("my_attendance_history_summary", {
+        p_company_id: companyB, p_from: null, p_to: dateRow.local_work_date, p_group_by: "year", p_status: "all",
+      });
+      assert.equal(foreignSummary.error?.code, "42501", "personal summary RPC rejects a different company even when the caller supplies its id");
+      const foreignFirstDate = await employeeA.client.rpc("attendance_history_first_date", {
+        p_company_id: companyB, p_branch_id: null, p_employee_id: employeeB.employeeId, p_employee_status: "active",
+      });
+      assert.equal(foreignFirstDate.error?.code, "42501", "first-date RPC rejects a foreign employee/company pair");
+      process.stdout.write("PASS seeded one synthetic closed session with original movements for QR-031 in disposable Supabase\n");
+    }
+    let correctionSessionId = "";
+    let foreignAdjustmentId = "";
+    if (attendanceCorrectionsE2eOnly) {
+      const foreignSupervisor = await service.from("supervisors").insert({ company_id: companyB, membership_id: supervisorB.memberships[0].id });
+      const foreignSupervisorBranch = await service.from("supervisor_branches").insert({ company_id: companyB, membership_id: supervisorB.memberships[0].id, branch_id: branchB });
+      if (foreignSupervisor.error || foreignSupervisorBranch.error) throw new Error("could not seed foreign supervisor scope for QR-022");
+      const device = await service.from("authorized_devices").insert({
+        company_id: companyA, branch_id: branchA, membership_id: supervisorA.memberships[0].id, label: "QR-022 synthetic E2E device",
+      }).select("id").single();
+      if (device.error || !device.data) throw new Error("could not seed the isolated QR-022 device");
+      const foreignDevice = await service.from("authorized_devices").insert({
+        company_id: companyB, branch_id: branchB, membership_id: supervisorB.memberships[0].id, label: "QR-022 synthetic foreign E2E device",
+      }).select("id").single();
+      if (foreignDevice.error || !foreignDevice.data) throw new Error(`could not seed the isolated foreign QR-022 device (${foreignDevice.error?.code ?? "unknown"})`);
+      const { rows: [dateRow] } = await dbPool.query("select (clock_timestamp() at time zone 'America/Mexico_City')::date::text local_date");
+      const localDate = dateRow.local_date;
+      for (const [tenantId, employeeId, branchId, id, deviceId] of [
+        [companyA, employeeA.employeeId, branchA, "c8200000-0000-4000-8000-000000000001", device.data.id],
+        [companyB, employeeB.employeeId, branchB, "c8200000-0000-4000-8000-000000000002", foreignDevice.data.id],
+      ]) {
+        await dbPool.query(`insert into public.attendance_sessions(id,company_id,employee_id,branch_id,local_work_date,timezone,status,started_at,ended_at,scheduled_minutes)
+          values($1,$2,$3,$4,$5,'America/Mexico_City','open',clock_timestamp(),null,480)`, [id, tenantId, employeeId, branchId, localDate]);
+        await dbPool.query(`insert into public.attendance_events(company_id,session_id,event_type,sequence_no,occurred_at,recorded_by,device_id,idempotency_key,metadata)
+          values($1,$2,'clock_in',1,clock_timestamp(),$3,$4,gen_random_uuid(),'{}')`, [tenantId, id, adminA.userId, deviceId]);
+      }
+      correctionSessionId = "c8200000-0000-4000-8000-000000000001";
+      const foreignRequest = await adminB.client.from("attendance_adjustments").insert({
+        company_id: companyB, session_id: "c8200000-0000-4000-8000-000000000002", requested_by: adminB.userId,
+        reason: "Synthetic foreign-company E2E correction.", proposed_events: [],
+      }).select("id").single();
+      if (foreignRequest.error || !foreignRequest.data) throw new Error("could not seed the foreign-company E2E adjustment");
+      foreignAdjustmentId = foreignRequest.data.id;
+      process.stdout.write("PASS seeded isolated local sessions/events in two synthetic tenants and a foreign adjustment for QR-022 browser coverage\n");
+    }
     const childEnv = {
       PATH: process.env.PATH ?? "",
       ...(process.env.HOME ? { HOME: process.env.HOME } : {}),
@@ -824,6 +1160,8 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       QR005_AUTH_CONFIRMATIONS: "disabled",
       QR005_ADMIN_EMAIL: adminA.email,
       QR005_ADMIN_PASSWORD: adminA.password,
+      QR005_OWNER_EMAIL: ownerA.email,
+      QR005_OWNER_PASSWORD: ownerA.password,
       QR005_ADMIN_B_EMAIL: adminB.email,
       QR005_ADMIN_B_PASSWORD: adminB.password,
       QR005_SUPERVISOR_EMAIL: supervisorA.email,
@@ -831,6 +1169,9 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       QR005_SUPERVISOR_MEMBERSHIP_ID: supervisorA.memberships[0].id,
       QR005_EMPLOYEE_EMAIL: employeeA.email,
       QR005_EMPLOYEE_PASSWORD: employeeA.password,
+      QR005_EMPLOYEE_A_ID: employeeA.employeeId,
+      ...(correctionSessionId ? { QR005_CORRECTION_SESSION_ID: correctionSessionId } : {}),
+      ...(foreignAdjustmentId ? { QR005_FOREIGN_ADJUSTMENT_ID: foreignAdjustmentId } : {}),
       QR005_UNLINKED_EMPLOYEE_EMAIL: unlinkedEmployee.email,
       QR005_UNLINKED_EMPLOYEE_PASSWORD: unlinkedEmployee.password,
       QR005_NO_MEMBERSHIP_EMAIL: unassigned.email,
@@ -839,6 +1180,8 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       QR005_INACTIVE_MEMBERSHIP_PASSWORD: inactiveMembership.password,
       QR005_INACTIVE_EMPLOYEE_EMAIL: inactiveEmployee.email,
       QR005_INACTIVE_EMPLOYEE_PASSWORD: inactiveEmployee.password,
+      QR005_INACTIVE_EMPLOYEE_ID: inactiveEmployee.employeeId,
+      ...(dossierInactiveEmployeeId ? { QR005_DOSSIER_INACTIVE_EMPLOYEE_ID: dossierInactiveEmployeeId } : {}),
       QR005_MULTI_ADMIN_EMAIL: multiAdmin.email,
       QR005_MULTI_ADMIN_PASSWORD: multiAdmin.password,
       QR005_MULTI_ADMIN_COMPANY_B_MEMBERSHIP_ID: multiAdmin.memberships[1].id,
@@ -853,6 +1196,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       QR005_REVOKED_SUPERVISOR_MEMBERSHIP_ID: revokedSupervisor.memberships[0].id,
       QR005_COMPANY_A_ID: companyA,
       QR005_COMPANY_B_ID: companyB,
+      QR005_EMPLOYEE_B_ID: employeeB.employeeId,
       QR005_BRANCH_A_ID: branchA,
       QR005_BRANCH_B_ID: branchB,
       QR005_COMPANY_A_NAME: companyAName,
@@ -868,8 +1212,9 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       } : {}),
     };
     await mkdir(childEnv.QR005_RESULTS_DIR, { recursive: true, mode: 0o700 });
+    const personalHistorySnapshot = attendancePersonalHistoryE2eOnly ? await readAttendanceSnapshot() : null;
     await runPlaywrightLocal(childEnv, [
-      adminA.email, adminA.password, supervisorA.email, supervisorA.password, employeeA.email, employeeA.password,
+      adminA.email, adminA.password, ownerA.email, ownerA.password, supervisorA.email, supervisorA.password, employeeA.email, employeeA.password,
       unlinkedEmployee.email, unlinkedEmployee.password, unassigned.email, unassigned.password,
       inactiveMembership.email, inactiveMembership.password, multiAdmin.email, multiAdmin.password,
       multiSupervisor.email, multiSupervisor.password,
@@ -877,6 +1222,12 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       noBranchSupervisor.email, noBranchSupervisor.password, revokedSupervisor.email, revokedSupervisor.password,
       serviceKey, anonKey, dbUrl,
     ]);
+    if (attendancePersonalHistoryE2eOnly) {
+      const after = await readAttendanceSnapshot();
+      assert.deepEqual(after, personalHistorySnapshot, "QR-031 personal history is read-only and preserves original sessions/events");
+      assert.ok(personalHistorySessionId, "QR-031 E2E queried the synthetic original session");
+      process.stdout.write("PASS QR-031 authenticated browsing preserved original local attendance sessions and events\n");
+    }
     if (performanceOnly) {
       const after = await readAttendanceSnapshot();
       assert.deepEqual(after, performanceAttendanceSnapshot, "QR-009 performance-only must not create or modify attendance sessions/events");
@@ -2539,7 +2890,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   // Attendance read APIs, scanner device gate, correction RLS, and rejected
   // operation snapshots. Scanner requests use a dummy well-shaped QR and PIN,
   // but an invalid device is rejected before QR/PIN validation in the RPC.
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Mexico_City" }).format(new Date());
   response = await request(`/api/attendance?companyId=${companyA}&from=${today}&to=${today}`); assert.equal(response.status, 401);
   response = await request(`/api/attendance/${attendanceSessionA}?companyId=${companyA}`); assert.equal(response.status, 401);
   response = await request(`/api/attendance?companyId=${companyA}&from=${today}&to=${today}`, { user: employeeA }); assert.equal(response.status, 403);
@@ -2601,10 +2952,8 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   assert.equal((await service.from("schedule_templates").select("company_id").eq("id", templateA.id).single()).data.company_id, companyA);
   assert.equal((await service.from("schedule_templates").select("company_id").eq("id", templateB.id).single()).data.company_id, companyB);
 
-  // Direct PostgREST writes exercise the table policies independently of the
-  // API's transactional RPC. First prove all four table paths still work with
-  // schedules.manage, then revoke only that permission while company.read
-  // remains granted and prove insert/update are blocked by RLS.
+  // Templates/days/break definitions retain scoped direct writes. Assignment
+  // history is different: all mutations must go through its validated RPC.
   const companyReadBeforeOverride = await adminA.client.from("companies").select("id").eq("id", companyA).single();
   assert.deepEqual(companyReadBeforeOverride.data, { id: companyA }, "admin retains company.read before the schedule permission override");
   const directTemplate = await adminA.client.from("schedule_templates").insert({ company_id: companyA, branch_id: branchA, name: `Direct allowed ${randomUUID()}`, kind: "fixed" }).select("id").single();
@@ -2621,14 +2970,19 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   if (assignmentDay.error || !assignmentDay.data?.id) throw new Error("failed to prepare synthetic assignment day");
   const directAssignmentEmployee = await service.from("employees").insert({ company_id: companyA, employee_number: `DIRECT-${randomBytes(4).toString("hex")}`, first_name: "Synthetic", last_name: "Direct assignment", branch_id: branchA, active: true }).select("id").single();
   if (directAssignmentEmployee.error || !directAssignmentEmployee.data?.id) throw new Error("failed to prepare synthetic employee for direct assignment RLS checks");
-  const directAssignment = await adminA.client.from("schedule_assignments").insert({ company_id: companyA, employee_id: directAssignmentEmployee.data.id, template_id: assignmentTemplate.data.id, branch_id: branchA, starts_on: "2095-01-01", ends_on: "2095-12-31", timezone: "America/Mexico_City", kind: "fixed", planned_start_local: "09:00", planned_end_local: "17:00", planned_minutes: 480 }).select("id").single();
-  assert.ok(!directAssignment.error && directAssignment.data?.id, `authorized direct insert succeeds for schedule_assignments (${directAssignment.error?.code ?? "ok"}: ${directAssignment.error?.message ?? ""})`);
+  const directAssignmentInsert = await adminA.client.from("schedule_assignments").insert({ company_id: companyA, employee_id: directAssignmentEmployee.data.id, template_id: assignmentTemplate.data.id, branch_id: branchA, starts_on: "2095-01-01", ends_on: "2095-12-31", timezone: "America/Mexico_City", kind: "fixed", planned_start_local: "09:00", planned_end_local: "17:00", planned_minutes: 480 }).select("id").single();
+  assert.equal(directAssignmentInsert.error?.code, "42501", "schedule assignments reject direct authenticated INSERT even when the user can manage schedules");
+  const directAssignmentRpc = await adminA.client.rpc("assign_employee_schedule", { p_company_id: companyA, p_employee_ids: [directAssignmentEmployee.data.id], p_template_id: assignmentTemplate.data.id, p_branch_id: branchA, p_starts_on: "2095-01-01", p_ends_on: "2095-12-31" });
+  assert.ok(!directAssignmentRpc.error && directAssignmentRpc.data?.[0]?.id, `authorized assignment RPC creates the version (${directAssignmentRpc.error?.code ?? "ok"}: ${directAssignmentRpc.error?.message ?? ""})`);
+  const directAssignment = { data: directAssignmentRpc.data[0] };
   const validTemplateUpdate = await adminA.client.from("schedule_templates").update({ name: `Direct updated ${randomUUID()}` }).eq("id", directTemplate.data.id).select("id").single();
   assert.ok(!validTemplateUpdate.error && validTemplateUpdate.data?.id, "authorized direct update succeeds for schedule_templates");
   const validDayUpdate = await adminA.client.from("schedule_template_days").update({ scheduled_minutes: 479 }).eq("id", directDay.data.id).select("id").single();
   assert.ok(!validDayUpdate.error && validDayUpdate.data?.id, "authorized direct update succeeds for schedule_template_days");
-  const validAssignmentUpdate = await adminA.client.from("schedule_assignments").update({ ends_on: "2095-11-30" }).eq("id", directAssignment.data.id).select("id").single();
-  assert.ok(!validAssignmentUpdate.error && validAssignmentUpdate.data?.id, "authorized direct update succeeds for schedule_assignments");
+  const directAssignmentUpdate = await adminA.client.from("schedule_assignments").update({ ends_on: "2095-11-30" }).eq("id", directAssignment.data.id).select("id").single();
+  assert.equal(directAssignmentUpdate.error?.code, "42501", "schedule assignments reject direct authenticated UPDATE");
+  const directAssignmentDelete = await adminA.client.from("schedule_assignments").delete().eq("id", directAssignment.data.id).select("id").single();
+  assert.equal(directAssignmentDelete.error?.code, "42501", "schedule assignments reject direct authenticated DELETE");
   const validBreakUpdate = await adminA.client.from("schedule_template_breaks").update({ planned_start_local: "12:15" }).eq("id", directBreak.data.id).select("id").single();
   assert.ok(!validBreakUpdate.error && validBreakUpdate.data?.id, "authorized direct update succeeds for schedule_template_breaks");
 
@@ -2663,7 +3017,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   assert.deepEqual(await snapshot(companyA), beforeDirectRlsDenialsA, "direct schedule insert/update denials leave company A data and audit unchanged");
   assert.deepEqual(await snapshot(companyB), beforeDirectRlsDenialsB, "direct schedule denials leave company B data and audit unchanged");
   await service.from("membership_permission_overrides").delete().eq("company_id", companyA).eq("membership_id", adminA.memberships[0].id).eq("permission_code", "schedules.manage");
-  process.stdout.write("PASS direct inserts and updates on all four schedule tables require schedules.manage; valid direct inserts remain available to authorized admins\n");
+  process.stdout.write("PASS schedule templates/days/breaks retain scoped writes; assignment history is writable only through the validated RPC\n");
 
   response = await request(`/api/schedules?companyId=${companyA}&branchId=${otherBranchA}`, { user: adminA }); assert.equal(response.status, 200);
   assert.deepEqual((await response.json()).items, [], "branch filter returns no schedules from an unselected branch");
@@ -2697,15 +3051,52 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   await service.from("company_memberships").update({ active: true }).eq("id", supervisorA.memberships[0].id);
 
   response = await request(`/api/schedules/assignments?companyId=${companyA}`, { user: adminA, method: "POST", body: { branchId: branchA, templateId: templateA.id, employeeIds: [employeeA.employeeId], startsOn: today, endsOn: null } }); assert.equal(response.status, 201);
+  const todaySessionBeforeChange = await service.from("attendance_sessions").select("id,assignment_id,scheduled_start_at,scheduled_end_at,timezone").eq("id", attendanceSessionA).single();
+  assert.ok(!todaySessionBeforeChange.error && todaySessionBeforeChange.data, "fixture attendance retains its original schedule snapshot");
+  const yesterday = new Date(`${today}T00:00:00.000Z`); yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+  response = await request(`/api/schedules/assignments?companyId=${companyA}`, { user: adminA, method: "POST", body: { branchId: branchA, templateId: templateA.id, employeeIds: [employeeA.employeeId], startsOn: yesterday.toISOString().slice(0, 10), endsOn: null } });
+  assert.equal(response.status, 422, "an authenticated schedule manager cannot create a retroactive assignment");
+  const nextDay = new Date(`${today}T00:00:00.000Z`); nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+  const daysUntilNextMonday = (8 - nextDay.getUTCDay()) % 7;
+  nextDay.setUTCDate(nextDay.getUTCDate() + daysUntilNextMonday);
+  const nextMonday = nextDay.toISOString().slice(0, 10);
+  const historyBeforeSameDayChange = await adminA.client.from("schedule_assignments").select("id,branch_id,starts_on,ends_on,planned_start_local").eq("company_id", companyA).eq("employee_id", employeeA.employeeId).order("starts_on");
+  response = await request(`/api/schedules/assignments?companyId=${companyA}`, { user: adminA, method: "POST", body: { branchId: branchA, templateId: templateA.id, employeeIds: [employeeA.employeeId], startsOn: today, endsOn: null } });
+  assert.equal(response.status, 409, "a second schedule cannot replace an assignment during its current effective date");
+  assert.deepEqual((await adminA.client.from("schedule_assignments").select("id,branch_id,starts_on,ends_on,planned_start_local").eq("company_id", companyA).eq("employee_id", employeeA.employeeId).order("starts_on")).data, historyBeforeSameDayChange.data, "rejected same-day replacement preserves assignment history");
+  const branchChange = await request(`/api/schedules?companyId=${companyA}`, { user: adminA, method: "POST", body: schedulePayload(otherBranchA, `Future branch ${randomUUID()}`) });
+  assert.equal(branchChange.status, 201, "authorized future branch schedule can be created");
+  const futureBranchTemplate = (await branchChange.json()).item;
+  response = await request(`/api/schedules/assignments?companyId=${companyA}`, { user: adminA, method: "POST", body: { branchId: otherBranchA, templateId: futureBranchTemplate.id, employeeIds: [employeeA.employeeId], startsOn: nextMonday, endsOn: null } });
+  assert.equal(response.status, 201, "authorized branch change takes effect on a future local work date");
+  const scheduleHistory = await adminA.client.from("schedule_assignments").select("id,branch_id,starts_on,ends_on,timezone").eq("company_id", companyA).eq("employee_id", employeeA.employeeId).order("starts_on");
+  assert.equal(scheduleHistory.data?.length, 2, "assignment history retains both schedule versions");
+  assert.equal(scheduleHistory.data?.[0].branch_id, branchA, "the prior branch remains associated with its historical assignment");
+  const dayBeforeNextMonday = new Date(`${nextMonday}T00:00:00.000Z`); dayBeforeNextMonday.setUTCDate(dayBeforeNextMonday.getUTCDate() - 1);
+  assert.equal(scheduleHistory.data?.[0].ends_on, dayBeforeNextMonday.toISOString().slice(0, 10), "the prior assignment ends immediately before the future version");
+  assert.equal(scheduleHistory.data?.[1].branch_id, otherBranchA, "the future assignment records the new branch");
+  assert.equal(scheduleHistory.data?.[1].starts_on, nextMonday, "the new assignment starts on its explicit future date");
+  const todaySessionAfterChange = await service.from("attendance_sessions").select("id,assignment_id,scheduled_start_at,scheduled_end_at,timezone").eq("id", attendanceSessionA).single();
+  assert.deepEqual(todaySessionAfterChange.data, todaySessionBeforeChange.data, "future schedule and branch changes leave the attendance snapshot intact");
   response = await request(`/api/schedules/assignments?companyId=${companyA}&employeeId=${employeeB.employeeId}`, { user: adminA }); assert.equal(response.status, 200);
   assert.deepEqual((await response.json()).items, [], "assignment lookup does not disclose an employee from another tenant");
+  const unassignedEmployee = await service.from("employees").insert({ company_id: companyA, employee_number: `NO-SCHEDULE-${randomBytes(4).toString("hex")}`, first_name: "Synthetic", last_name: "Sin horario", branch_id: branchA, active: true }).select("id").single();
+  if (unassignedEmployee.error || !unassignedEmployee.data) throw new Error("failed preparing synthetic employee without schedule history");
   const monday = new Date(`${today}T00:00:00.000Z`);
   monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
   const weekStart = monday.toISOString().slice(0, 10);
-  response = await request(`/api/schedules/calendar?companyId=${companyA}&weekStart=${weekStart}&branchId=${branchA}`, { user: adminA }); assert.equal(response.status, 200);
+  response = await request(`/api/schedules/calendar?companyId=${companyA}&weekStart=${weekStart}`, { user: adminA }); assert.equal(response.status, 200);
   const calendar = await response.json();
   assert.equal(calendar.weekStart, weekStart);
   assert.ok(calendar.days.some((day) => day.rows.some((row) => row.employee.id === employeeA.employeeId && row.assignment?.templateName === templateA.name)));
+  assert.ok(calendar.days.flatMap((day) => day.rows).some((row) => row.employee.id === unassignedEmployee.data.id && row.scheduleStatus === "insufficient_historical_information" && row.branch === null), "no assignment returns an explicit insufficient-history state and does not reuse the employee's current branch");
+  response = await request(`/api/schedules/calendar?companyId=${companyA}&weekStart=${nextMonday}`, { user: adminA }); assert.equal(response.status, 200);
+  const nextWeekCalendar = await response.json();
+  const nextMondayEmployee = nextWeekCalendar.days[0].rows.find((row) => row.employee.id === employeeA.employeeId);
+  assert.equal(nextMondayEmployee?.assignment?.timezone, "America/Mexico_City", "future schedule retains its branch-local timezone");
+  assert.equal(nextMondayEmployee?.branch?.id, otherBranchA, "future calendar uses the branch effective on the selected date");
+  assert.equal(nextMondayEmployee?.scheduleStatus, "available", "the dated schedule has verifiable details");
+  assert.equal(nextMondayEmployee?.schedule?.breaks?.length, 1, "calendar exposes the versioned planned break");
   assert.equal(response.headers.get("cache-control"), "no-store", "schedule calendar responses are not cached");
   assert.equal(calendar.days.flatMap((day) => day.rows).some((row) => row.employee.id === employeeB.employeeId), false, "calendar does not disclose another tenant's employees");
   assert.ok(calendar.branches.every((branch) => branch.active), "calendar branch metadata excludes inactive branches");
@@ -3903,6 +4294,282 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   assert.deepEqual(newCompanyMembership.data, { role: "owner", active: true }, "only the authenticated owner receives an active membership");
   assert.ok((await snapshot(newlyCreatedCompany.id)).audit.some((entry) => entry.actor_user_id === ownerA.userId && entry.entity_table === "companies" && entry.action === "INSERT"), "company creation is audited");
   process.stdout.write("PASS owner-only company creation, validation, tenant isolation, audit and company switching\n");
+
+  // Exercise the real paginated history API with more than 500 records for an
+  // inactive employee. Keep this last so the large fixture cannot affect other
+  // assertions or snapshots in the shared disposable tenant.
+  const pagedEmployeeResult = await service.from("employees").insert({ company_id: companyA, branch_id: branchA, employee_number: `PAGING-${randomUUID()}`, first_name: "Historial", last_name: "Inactivo", active: false }).select("id").single();
+  if (pagedEmployeeResult.error || !pagedEmployeeResult.data) throw new Error("failed creating inactive pagination fixture employee");
+  const pagedEmployeeId = pagedEmployeeResult.data.id;
+  const historicalSessions = Array.from({ length: 505 }, (_, index) => {
+    const day = new Date(Date.UTC(2010, 0, 1 + index));
+    const date = day.toISOString().slice(0, 10);
+    const startedAt = index === 0 ? "2010-01-02T05:00:00.000Z" : new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 15)).toISOString();
+    return { company_id: companyA, employee_id: pagedEmployeeId, branch_id: branchA, local_work_date: date, timezone: "America/Mexico_City", status: "closed", started_at: startedAt, ended_at: new Date(Date.parse(startedAt) + 8 * 60 * 60 * 1000).toISOString(), scheduled_minutes: 480 };
+  });
+  for (let offset = 0; offset < historicalSessions.length; offset += 100) {
+    const inserted = await service.from("attendance_sessions").insert(historicalSessions.slice(offset, offset + 100));
+    if (inserted.error) throw new Error(`failed creating pagination fixture sessions (${inserted.error.code ?? "unknown"})`);
+  }
+  const paginationUrl = (cursor = "", extra = "") => `/api/attendance?companyId=${companyA}&period=historical&to=2011-05-21&employeeId=${pagedEmployeeId}&employeeStatus=inactive&status=closed&includeEmployees=false&pageSize=100${extra}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+  response = await request(paginationUrl(), { user: adminA });
+  assert.equal(response.status, 200, "authorized admin can read the first history page");
+  let historyPage = await response.json();
+  assert.equal(historyPage.from, "2010-01-01", "an omitted from date starts at the first company history date");
+  assert.equal(historyPage.items.length, 100);
+  assert.equal(historyPage.pagination.pageSize, 100);
+  assert.equal(historyPage.pagination.hasMore, true);
+  assert.deepEqual(historyPage.employees, [], "history requests can omit legacy employee options and avoid loading the roster");
+  const firstPageHistoryIds = historyPage.items.map((item) => item.session_id);
+  const firstCursor = historyPage.pagination.nextCursor;
+  response = await request(paginationUrl(firstCursor), { user: inactiveAdmin });
+  assert.equal(response.status, 403, "authorization is revalidated on every cursor page");
+  response = await request(paginationUrl(firstCursor), { user: adminB });
+  assert.equal(response.status, 403, "another tenant cannot reuse the company A cursor");
+  response = await request(`/api/attendance/summary?companyId=${companyA}&period=historical&to=2020-12-31&employeeId=${pagedEmployeeId}&employeeStatus=inactive&status=closed&groupBy=year`, { user: adminA });
+  assert.equal(response.status, 200, "authorized summary is available independently of the visible page");
+  let attendanceSummary = await response.json();
+  assert.equal(attendanceSummary.status, "complete");
+  assert.equal(attendanceSummary.metrics.total_sessions, 505, "summary totals cover all 505 sessions while the table is on page one");
+  assert.equal(attendanceSummary.metrics.attendance_registered, 505);
+  assert.equal(attendanceSummary.metrics.employees_with_records, 1);
+  assert.equal(attendanceSummary.coverage.from, "2010-01-01");
+  assert.equal(attendanceSummary.series.group_by, "year");
+  assert.ok(attendanceSummary.series.items.length >= 2, "year grouping spans the history interval");
+  response = await request(`/api/attendance/summary?companyId=${companyB}&period=historical`, { user: adminA });
+  assert.equal(response.status, 403, "summary scope rejects a company outside the authenticated membership");
+  response = await request(`/api/attendance/summary?companyId=${companyA}&period=custom&from=2010-01-01&to=2011-05-20&employeeId=${pagedEmployeeId}&employeeStatus=active`, { user: adminA });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).metrics.total_sessions, 0, "current-active filter excludes an inactive employee's historic sessions");
+  response = await request(`/api/attendance/summary?companyId=${companyA}&period=custom&from=2010-01-01&to=2011-05-20&employeeId=${pagedEmployeeId}&employeeStatus=inactive&branchId=${otherBranchA}`, { user: adminA });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).metrics.total_sessions, 0, "summary applies the branch filter");
+  response = await request(`/api/attendance/summary?companyId=${companyA}&period=custom&from=2010-01-01&to=2011-05-20&employeeId=${pagedEmployeeId}&employeeStatus=inactive&groupBy=week`, { user: adminA });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).series.group_by, "week", "weekly time buckets are supported");
+  response = await request(`/api/attendance/summary?companyId=${companyA}&period=custom&from=2010-01-01&to=2011-05-20&employeeId=${pagedEmployeeId}&employeeStatus=inactive&groupBy=month`, { user: adminA });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).series.group_by, "month", "monthly time buckets are supported");
+  response = await request(`/api/attendance/summary?companyId=${companyA}&period=custom&from=2010-01-01&to=2011-05-20&employeeId=${pagedEmployeeId}&employeeStatus=inactive&groupBy=day`, { user: adminA });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).series.group_by, "day", "daily time buckets are supported");
+  response = await request(`/api/attendance/summary?companyId=${companyA}&period=custom&from=2010-01-01&to=2011-05-20&employeeId=${pagedEmployeeId}&employeeStatus=inactive&status=closed&groupBy=year`, { user: adminA });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).metrics.total_sessions, 505, "attendance status filters are applied to the whole aggregate");
+  const activeFilterCursorUrl = new URL(paginationUrl(firstCursor), "http://localhost");
+  activeFilterCursorUrl.searchParams.set("employeeStatus", "active");
+  response = await request(`${activeFilterCursorUrl.pathname}${activeFilterCursorUrl.search}`, { user: adminA });
+  assert.equal(response.status, 400, "cursor is rejected when current employee status filter changes");
+  const monthlyCursorUrl = new URL(paginationUrl(firstCursor), "http://localhost");
+  monthlyCursorUrl.searchParams.set("period", "monthly");
+  response = await request(`${monthlyCursorUrl.pathname}${monthlyCursorUrl.search}`, { user: adminA });
+  assert.equal(response.status, 400, "cursor is rejected when temporal period changes");
+  response = await request(`/api/attendance?companyId=${companyA}&period=custom&from=2010-01-01&to=2011-05-20&employeeId=${pagedEmployeeId}&employeeStatus=inactive&status=closed&pageSize=100&includeEmployees=false`, { user: adminA });
+  assert.equal(response.status, 200, "custom intervals longer than 366 days are accepted");
+  historyPage = await response.json();
+  assert.equal(historyPage.items.length, 100);
+  assert.equal(historyPage.pagination.hasMore, true);
+  response = await request(`/api/attendance?companyId=${companyA}&period=daily&from=2010-01-01&to=2010-01-01&employeeId=${pagedEmployeeId}&employeeStatus=inactive&status=closed&includeEmployees=false`, { user: adminA });
+  assert.equal(response.status, 200);
+  historyPage = await response.json();
+  assert.equal(historyPage.items.length, 1);
+  assert.equal(historyPage.items[0].local_work_date, "2010-01-01");
+  assert.equal(new Date(historyPage.items[0].startedAt).toISOString().slice(0, 10), "2010-01-02", "overnight clock time does not replace local_work_date");
+  for (const periodProbe of [
+    { period: "weekly", from: "2010-01-04", to: "2010-01-10", expected: 7 },
+    { period: "monthly", from: "2010-01-01", to: "2010-01-31", expected: 31 },
+    { period: "yearly", from: "2010-01-01", to: "2010-12-31", expected: 100 },
+  ]) {
+    response = await request(`/api/attendance?companyId=${companyA}&period=${periodProbe.period}&from=${periodProbe.from}&to=${periodProbe.to}&employeeId=${pagedEmployeeId}&employeeStatus=inactive&status=closed&pageSize=100&includeEmployees=false`, { user: adminA });
+    assert.equal(response.status, 200, `${periodProbe.period} period query succeeds`);
+    historyPage = await response.json();
+    assert.equal(historyPage.items.length, periodProbe.expected, `${periodProbe.period} filter matches work dates`);
+  }
+  response = await request(`/api/attendance?companyId=${companyA}&period=custom&from=2010-01-01&to=2010-01-31&employeeId=${pagedEmployeeId}&employeeStatus=active&status=closed&includeEmployees=false`, { user: adminA });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).items.length, 0, "inactive employee's history is excluded by current-active filter only when explicitly selected");
+  const activeEmployeeSession = await service.from("attendance_sessions").select("local_work_date").eq("id", attendanceSessionA).single();
+  if (activeEmployeeSession.error || !activeEmployeeSession.data) throw new Error("failed locating active employee session date for combined filter check");
+  response = await request(`/api/attendance?companyId=${companyA}&period=custom&from=${activeEmployeeSession.data.local_work_date}&to=${activeEmployeeSession.data.local_work_date}&employeeId=${employeeA.employeeId}&employeeStatus=active&branchId=${branchA}&status=closed&includeEmployees=false`, { user: adminA });
+  assert.equal(response.status, 200);
+  historyPage = await response.json();
+  assert.ok(historyPage.items.some((item) => item.employee.id === employeeA.employeeId && item.employee.isActive), "active employee and branch/status filters combine");
+  response = await request(`/api/attendance?companyId=${companyA}&period=custom&from=2010-01-01&to=2010-01-31&employeeId=${pagedEmployeeId}&employeeStatus=inactive&branchId=${otherBranchA}&status=closed&includeEmployees=false`, { user: adminA });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).items.length, 0, "branch filter excludes the same employee's records from another branch");
+
+  const inactiveEmployeeNumber = (await service.from("employees").select("employee_number").eq("id", pagedEmployeeId).single()).data.employee_number;
+  response = await request(`/api/employees?companyId=${companyA}&picker=true&page=1&pageSize=20&search=${encodeURIComponent(inactiveEmployeeNumber)}&active=false`, { user: adminA });
+  assert.equal(response.status, 200);
+  let employeePicker = await response.json();
+  assert.equal(employeePicker.pagination.total, 1);
+  assert.equal(employeePicker.items[0].id, pagedEmployeeId, "server employee picker returns inactive employees when requested");
+  response = await request(`/api/employees?companyId=${companyA}&picker=true&page=1&pageSize=20&search=${encodeURIComponent(inactiveEmployeeNumber)}&active=true`, { user: adminA });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).pagination.total, 0);
+  const bulkEmployees = Array.from({ length: 1001 }, (_, index) => ({ company_id: companyA, branch_id: branchA, employee_number: `PICKER-${String(index).padStart(4, "0")}-${randomUUID()}`, first_name: "Roster", last_name: `AAA-${String(index).padStart(4, "0")}`, active: true }));
+  for (let offset = 0; offset < bulkEmployees.length; offset += 200) {
+    const inserted = await service.from("employees").insert(bulkEmployees.slice(offset, offset + 200));
+    if (inserted.error) throw new Error(`failed creating server-side employee picker fixtures (${inserted.error.code ?? "unknown"})`);
+  }
+  const beyondRosterResult = await service.from("employees").insert({ company_id: companyA, branch_id: branchA, employee_number: `PICKER-ZZZ-${randomUUID()}`, first_name: "Zelda", last_name: `ZZZ-LOOKUP-${randomUUID()}`, active: true }).select("id,employee_number").single();
+  if (beyondRosterResult.error || !beyondRosterResult.data) throw new Error("failed creating employee picker beyond-first-thousand fixture");
+  response = await request(`/api/employees?companyId=${companyA}&picker=true&page=1&pageSize=20&search=${encodeURIComponent(beyondRosterResult.data.employee_number)}&active=true`, { user: adminA });
+  assert.equal(response.status, 200);
+  employeePicker = await response.json();
+  assert.equal(employeePicker.pagination.total, 1);
+  assert.equal(employeePicker.items[0].id, beyondRosterResult.data.id, "server search finds an employee beyond the first 1000 ordered roster entries");
+  assert.ok(employeePicker.items.length <= 20, "employee picker response remains page bounded");
+  const seenHistoryIds = new Set(firstPageHistoryIds);
+
+  // Large aggregate fixture: 5,005 rows over more than a decade, plus cases
+  // that exercise historical tolerance, late arrival, extra time, and an open shift.
+  const summaryHistorySessions = Array.from({ length: 5005 }, (_, index) => {
+    const day = new Date(Date.UTC(2018, 0, 1 + index));
+    const date = day.toISOString().slice(0, 10);
+    const startedAt = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), index === 1 ? 15 : 15, index === 1 ? 10 : 0)).toISOString();
+    const scheduled = index < 3;
+    const durationMinutes = index === 1 ? 500 : 480;
+    return {
+      company_id: companyA, employee_id: pagedEmployeeId, branch_id: branchA,
+      local_work_date: date, timezone: "America/Mexico_City", status: "closed",
+      started_at: startedAt, ended_at: new Date(Date.parse(startedAt) + durationMinutes * 60_000).toISOString(),
+      scheduled_minutes: scheduled ? 480 : null,
+      scheduled_start_at: scheduled ? new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 15)).toISOString() : null,
+      scheduled_end_at: scheduled ? new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 23)).toISOString() : null,
+      late_tolerance_minutes: index === 2 ? null : scheduled ? 5 : null,
+    };
+  });
+  for (let offset = 0; offset < summaryHistorySessions.length; offset += 200) {
+    const inserted = await service.from("attendance_sessions").insert(summaryHistorySessions.slice(offset, offset + 200));
+    if (inserted.error) throw new Error(`failed creating aggregate sessions (${inserted.error.code ?? "unknown"})`);
+  }
+  const openStartedAt = new Date(Date.now() - 15 * 60_000).toISOString();
+  const openWorkDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const openSummarySession = await service.from("attendance_sessions").insert({ company_id: companyA, employee_id: pagedEmployeeId, branch_id: branchA, local_work_date: openWorkDate, timezone: "America/Mexico_City", status: "open", started_at: openStartedAt, scheduled_minutes: null }).select("id").single();
+  if (openSummarySession.error || !openSummarySession.data) throw new Error("failed creating open summary fixture");
+  const extraAuthorization = await service.from("overtime_authorizations").insert({ company_id: companyA, session_id: (await service.from("attendance_sessions").select("id").eq("employee_id", pagedEmployeeId).eq("local_work_date", "2018-01-02").single()).data.id, minutes: 30, status: "approved", requested_by: adminA.userId, decided_by: adminA.userId, reason: "Synthetic approved overtime summary fixture", requested_at: "2018-01-02T23:00:00.000Z", decided_at: "2018-01-02T23:05:00.000Z" });
+  if (extraAuthorization.error) throw new Error(`failed creating approved overtime fixture (${extraAuthorization.error.code ?? "unknown"})`);
+  const summaryStarted = performance.now();
+  const summaryRange = `/api/attendance/summary?companyId=${companyA}&period=custom&from=2018-01-01&to=2033-12-31&employeeId=${pagedEmployeeId}&employeeStatus=inactive&groupBy=year`;
+  response = await request(summaryRange, { user: ownerA });
+  const summaryElapsedMs = performance.now() - summaryStarted;
+  assert.equal(response.status, 200, "summary supports over 5,000 rows across a multi-year history");
+  attendanceSummary = await response.json();
+  assert.equal(attendanceSummary.metrics.total_sessions, 5006);
+  assert.equal(attendanceSummary.metrics.attendance_registered, 5006);
+  assert.equal(attendanceSummary.metrics.complete_sessions, 5005);
+  assert.equal(attendanceSummary.metrics.incomplete_sessions, 1, "open shifts count as incomplete");
+  assert.equal(attendanceSummary.metrics.punctuality.denominator, 2, "only rows with a historical schedule and tolerance are scored");
+  assert.equal(attendanceSummary.metrics.punctuality.on_time, 1);
+  assert.equal(attendanceSummary.metrics.punctuality.late, 1);
+  assert.equal(attendanceSummary.metrics.punctuality.percentage, 50);
+  const january2018Bucket = attendanceSummary.series.items.find((item) => item.period_start === "2018-01-01");
+  assert.equal(january2018Bucket?.late_sessions, 1, "calendar buckets count only historically verifiable late arrivals");
+  assert.equal(january2018Bucket?.punctuality_denominator, 2, "calendar exposes the denominator needed to mark lateness unavailable accurately");
+  assert.equal(attendanceSummary.metrics.punctuality.exclusions.missing_historical_tolerance, 1);
+  assert.equal(attendanceSummary.metrics.punctuality.exclusions.missing_historical_schedule, 5003);
+  assert.equal(attendanceSummary.metrics.detected_overtime_minutes, 20);
+  assert.equal(attendanceSummary.metrics.authorized_overtime_minutes, 30);
+  assert.equal(attendanceSummary.metrics.absences, null);
+  assert.equal(attendanceSummary.metrics.attendance_percentage, null);
+  assert.match(attendanceSummary.unavailable_indicators.absences, /denominador confiable/);
+  assert.equal(attendanceSummary.metrics.employees_with_records, 1);
+  assert.ok(attendanceSummary.coverage.from === "2018-01-01" && attendanceSummary.coverage.to > "2030-01-01", "coverage spans the full synthetic multi-year range");
+  const breakStartAt = new Date(dashboardNow.getTime() - 2 * 60_000).toISOString();
+  const breakEndAt = new Date(dashboardNow.getTime() - 60_000).toISOString();
+  const breakInsert = await service.from("attendance_breaks").insert({ company_id: companyA, session_id: dashboardAClosed.sessionId, start_event_id: dashboardAClosed.clockInId, end_event_id: dashboardAClosed.clockOutId, counts_as_work: false, is_incomplete: false, started_at: breakStartAt, ended_at: breakEndAt });
+  if (breakInsert.error) throw new Error(`failed creating break summary fixture (${breakInsert.error.code ?? "unknown"})`);
+  const breakSession = (await service.from("attendance_sessions").select("employee_id,branch_id,local_work_date").eq("id", dashboardAClosed.sessionId).single()).data;
+  response = await request(`/api/attendance/summary?companyId=${companyA}&period=custom&from=${breakSession.local_work_date}&to=${breakSession.local_work_date}&employeeId=${breakSession.employee_id}&employeeStatus=active&branchId=${breakSession.branch_id}&groupBy=day`, { user: ownerA });
+  assert.equal(response.status, 200);
+  const breakSummary = await response.json();
+  assert.equal(breakSummary.metrics.total_sessions, 1);
+  assert.equal(breakSummary.metrics.break_minutes, 1, "summary aggregates recorded rest duration from breaks");
+  const dailyLimitResponse = await request(summaryRange.replace("groupBy=year", "groupBy=day"), { user: adminA });
+  assert.equal(dailyLimitResponse.status, 200, "a large daily series does not suppress complete summary totals");
+  const dailyLimitedSummary = await dailyLimitResponse.json();
+  assert.equal(dailyLimitedSummary.status, "complete");
+  assert.equal(dailyLimitedSummary.metrics.total_sessions, 5006);
+  assert.equal(dailyLimitedSummary.series.status, "resource_limit", "daily series cap is explicit");
+  assert.deepEqual(dailyLimitedSummary.series.items, [], "series limit never returns partial buckets");
+  assert.equal(dailyLimitedSummary.metrics.authorized_overtime_minutes, null, "authorized overtime is not exposed without overtime.manage");
+  assert.match(dailyLimitedSummary.unavailable_indicators.authorized_overtime_minutes, /overtime.manage/);
+  const summarySource = await dbPool.query(`select count(*)::int as sessions, coalesce(sum(effective_work_minutes),0)::bigint as worked_minutes, coalesce(sum(case when status='closed' then detected_overtime_minutes else 0 end),0)::bigint as detected_overtime_minutes from public.attendance_session_totals where company_id=$1 and employee_id=$2 and local_work_date between '2018-01-01' and '2033-12-31'`, [companyA, pagedEmployeeId]);
+  assert.equal(Number(summarySource.rows[0].sessions), attendanceSummary.coverage.sessions, "aggregate count matches the source rows");
+  assert.equal(Number(attendanceSummary.metrics.worked_minutes), Number(summarySource.rows[0].worked_minutes), "aggregate work time matches attendance_session_totals");
+  assert.equal(Number(attendanceSummary.metrics.detected_overtime_minutes), Number(summarySource.rows[0].detected_overtime_minutes), "detected overtime matches source calculations");
+  await dbPool.query("analyze public.attendance_sessions");
+  const planResult = await dbPool.query(`explain (analyze, buffers, format json) select sum(effective_work_minutes),sum(all_break_minutes),sum(detected_overtime_minutes) from public.attendance_session_totals where company_id=$1 and local_work_date between '2018-01-01' and '2033-12-31'`, [companyA]);
+  const explain = planResult.rows[0]["QUERY PLAN"][0];
+  const planScans = [];
+  const collectPlanScans = (node) => { if (node["Node Type"]?.includes("Scan")) planScans.push(`${node["Node Type"]}${node["Relation Name"] ? ` ${node["Relation Name"]}` : ""}${node["Index Name"] ? ` via ${node["Index Name"]}` : ""}`); for (const child of node.Plans ?? []) collectPlanScans(child); };
+  collectPlanScans(explain.Plan);
+  process.stdout.write(`INFO attendance summary ${attendanceSummary.coverage.sessions} sessions, ${attendanceSummary.series.items.length} year buckets, ${summaryElapsedMs.toFixed(1)} ms HTTP; EXPLAIN ${explain["Execution Time"].toFixed(1)} ms, ${(explain.Plan["Shared Hit Blocks"] ?? 0) + (explain.Plan["Shared Read Blocks"] ?? 0)} shared buffers; ${planScans.join(", ")}\n`);
+  const concurrentDate = "2011-05-21";
+  const concurrentStartedAt = "2011-05-21T15:00:00.000Z";
+  const concurrentInsert = await service.from("attendance_sessions").insert({ company_id: companyA, employee_id: pagedEmployeeId, branch_id: branchA, local_work_date: concurrentDate, timezone: "America/Mexico_City", status: "closed", started_at: concurrentStartedAt, ended_at: "2011-05-21T23:00:00.000Z", scheduled_minutes: 480 }).select("id").single();
+  if (concurrentInsert.error || !concurrentInsert.data) throw new Error(`failed creating concurrent insertion fixture (${concurrentInsert.error?.code ?? "unknown"})`);
+  response = await request(`/api/attendance/summary?companyId=${companyA}&period=custom&from=2010-01-01&to=2011-05-21&employeeId=${pagedEmployeeId}&employeeStatus=inactive&status=closed&groupBy=year`, { user: adminA });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).metrics.total_sessions, 506, "a fresh summary observes the concurrent insert after the earlier page request");
+  let cursor = firstCursor;
+  let pageCount = 1;
+  while (cursor) {
+    response = await request(paginationUrl(cursor), { user: adminA });
+    assert.equal(response.status, 200, "authorized cursor page succeeds");
+    historyPage = await response.json();
+    assert.ok(historyPage.items.length <= 100, "each history response respects the page resource cap");
+    for (const item of historyPage.items) {
+      assert.ok(!seenHistoryIds.has(item.session_id), "cursor traversal does not duplicate sessions");
+      seenHistoryIds.add(item.session_id);
+    }
+    pageCount += 1;
+    cursor = historyPage.pagination.nextCursor;
+    assert.ok(pageCount <= 8, "cursor traversal terminates within the expected number of pages");
+  }
+  assert.equal(seenHistoryIds.size, 505, "all 505 sessions for the inactive employee are reachable");
+  assert.equal(pageCount, 6, "505 sessions require six bounded pages at size 100");
+  assert.ok(!seenHistoryIds.has(concurrentInsert.data.id), "an insertion newer than the current cursor is not duplicated into an in-progress traversal");
+  response = await request(paginationUrl(), { user: adminA });
+  assert.equal(response.status, 200);
+  historyPage = await response.json();
+  assert.ok(historyPage.items.some((item) => item.local_work_date === concurrentDate), "a fresh traversal sees a concurrent insertion");
+  if (process.env.QR034_SCALE_SUMMARY === "1") {
+    const target = Number(process.env.QR034_SUMMARY_TARGET ?? "25000");
+    assert.ok(Number.isInteger(target) && target >= 5006 && target <= 25001, "QR-034 target is bounded to the focused local fixture range");
+    const existing = await dbPool.query(`select count(*)::int n from public.attendance_sessions where company_id=$1 and employee_id=$2 and local_work_date between '2018-01-01' and '2033-12-31'`, [companyA,pagedEmployeeId]);
+    const missing = Math.max(0, target - existing.rows[0].n);
+    if (missing) await dbPool.query(`insert into public.attendance_sessions(company_id,employee_id,branch_id,local_work_date,timezone,status,started_at,ended_at)
+      select $1,$2,$3,date '2018-01-01'+((n-1)%5844), 'UTC','closed',
+        timestamptz '2018-01-01 09:00:00+00'+(n::text||' seconds')::interval,
+        timestamptz '2018-01-01 17:00:00+00'+(n::text||' seconds')::interval
+      from generate_series(1,$4) n`, [companyA,pagedEmployeeId,branchA,missing]);
+    const exactRows = await dbPool.query(`select count(*)::int as n from public.attendance_sessions
+      where company_id=$1 and employee_id=$2 and local_work_date between '2018-01-01' and '2033-12-31'`, [companyA,pagedEmployeeId]);
+    assert.equal(exactRows.rows[0].n, target, `QR-034 fixture contains exactly ${target} sessions`);
+    const rssStart = process.memoryUsage().rss; let rssPeak = rssStart;
+    const sampler = setInterval(() => { rssPeak = Math.max(rssPeak, process.memoryUsage().rss); }, 50);
+    const started = performance.now();
+    try {
+      const path = `/api/attendance/summary?companyId=${companyA}&period=custom&from=2018-01-01&to=2033-12-31&branchId=${branchA}&employeeId=${pagedEmployeeId}&employeeStatus=inactive&status=all&groupBy=year`;
+      const result = await request(path, { user: ownerA });
+      const elapsed = performance.now() - started;
+      const body = await result.json();
+      process.stdout.write(`INFO QR-034 HTTP summary target=${target}: status=${result.status}, sessions=${body.metrics?.total_sessions ?? "n/a"}, elapsed=${elapsed.toFixed(0)}ms, runner RSS start/peak/end=${(rssStart/1048576).toFixed(1)}/${(rssPeak/1048576).toFixed(1)}/${(process.memoryUsage().rss/1048576).toFixed(1)}MiB\n`);
+      if (process.env.QR034_EXPECT_SUMMARY_LIMIT === "1") {
+        assert.equal(result.status, 503, "summary over limit is rejected by HTTP without partial data");
+        assert.equal(body.error?.code, "attendance_summary_resource_limit");
+        assert.equal(body.metrics, undefined, "limit response does not expose partial metrics");
+      } else {
+        assert.equal(result.status, 200, "summary target completes through the real authorized HTTP endpoint");
+        assert.equal(body.status, "complete");
+        assert.equal(Number(body.metrics.total_sessions), target, "summary total exactly matches all synthetic sessions");
+        assert.equal(body.coverage.sessions, target);
+      }
+    } finally { clearInterval(sampler); }
+  }
+  process.stdout.write("PASS attendance history periods, active/inactive filtering, night work dates, cursor validation, tenant/branch scope, 505-session traversal and server employee search beyond 1000\n");
   }
   }
 } catch (error) {

@@ -92,9 +92,9 @@ test("export errors handle JSON and empty or malformed server responses", () => 
   assert.equal(getExportFailureMessage("not-json", 503), "No fue posible generar el archivo (HTTP 503).");
 });
 
-test("large export requests fail with 413 before allocating the files", () => {
-  assert.match(exportRoute, /result.rows.length > 500/);
-  assert.match(exportRoute, /apiError\("report_export_too_large"[\s\S]*?, 413/);
-  assert.ok(exportRoute.indexOf("report_export_too_large") < exportRoute.indexOf("await createReportWorkbook"));
-  assert.ok(exportRoute.indexOf("report_export_too_large") < exportRoute.indexOf("await createReportPdf"));
+test("oversized exports fail closed before allocating partial files", () => {
+  assert.match(exportRoute, /snapshot\.status !== "complete"/);
+  assert.match(exportRoute, /apiError\("report_too_large"[\s\S]*?, 413/);
+  assert.ok(exportRoute.indexOf("snapshot.status !== \"complete\"") < exportRoute.indexOf("await createReportWorkbook"));
+  assert.ok(exportRoute.indexOf("snapshot.status !== \"complete\"") < exportRoute.indexOf("await createReportPdf"));
 });

@@ -1,0 +1,33 @@
+BEGIN;
+SELECT plan(27);
+
+SELECT has_column('public','attendance_adjustments','employee_id','request preserves the session employee as a tenant-scoped identifier');
+SELECT has_column('public','attendance_adjustments','evidence_event_ids','request stores references to original evidence events');
+SELECT has_column('public','attendance_adjustments','original_values','request stores a server-generated original-value snapshot');
+SELECT ok((SELECT attnotnull FROM pg_attribute WHERE attrelid='public.attendance_adjustments'::regclass AND attname='employee_id' AND NOT attisdropped), 'employee snapshot is required');
+SELECT ok((SELECT attnotnull FROM pg_attribute WHERE attrelid='public.attendance_adjustments'::regclass AND attname='original_values' AND NOT attisdropped), 'original-value snapshot is required');
+SELECT ok(EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='public.attendance_adjustments'::regclass AND conname='attendance_adjustments_company_employee_fk' AND contype='f'), 'employee reference is constrained to the same company');
+SELECT ok(EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.attendance_adjustments'::regclass AND tgname='attendance_adjustment_request_snapshot' AND NOT tgisinternal), 'insert trigger derives requester, timestamp, employee, evidence, and originals');
+SELECT ok(EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.attendance_adjustments'::regclass AND tgname='attendance_adjustment_request_guard' AND NOT tgisinternal), 'update/delete trigger protects evidence and review transitions');
+SELECT ok(EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.attendance_adjustments'::regclass AND tgname='audit_attendance_adjustments' AND NOT tgisinternal), 'request creation and review transitions are captured by the audit trigger');
+SELECT ok(has_table_privilege('authenticated','public.attendance_adjustments','INSERT') AND NOT has_table_privilege('authenticated','public.attendance_adjustments','UPDATE') AND NOT has_table_privilege('authenticated','public.attendance_adjustments','DELETE'), 'application users can submit only; direct update and delete are revoked');
+SELECT ok(has_table_privilege('anon','public.attendance_adjustments','INSERT') IS FALSE, 'anonymous users cannot submit correction requests');
+SELECT ok(has_function_privilege('authenticated','public.review_attendance_adjustment(uuid,boolean,text)','EXECUTE') AND NOT has_function_privilege('anon','public.review_attendance_adjustment(uuid,boolean,text)','EXECUTE'), 'review RPC is authenticated only');
+SELECT ok(position('(select auth.uid()) is null' in pg_get_functiondef('private.review_attendance_adjustment(uuid,boolean,text)'::regprocedure)) > 0, 'review RPC rejects service_role contexts without an authenticated user');
+SELECT ok(position('can_manage_branch' in pg_get_functiondef('private.review_attendance_adjustment(uuid,boolean,text)'::regprocedure)) > 0, 'review checks permission in the affected branch');
+SELECT ok(position('requester cannot review their own adjustment' in pg_get_functiondef('private.review_attendance_adjustment(uuid,boolean,text)'::regprocedure)) > 0, 'submitter cannot review their own request');
+SELECT ok(position('status = case when p_approve' in pg_get_functiondef('private.review_attendance_adjustment(uuid,boolean,text)'::regprocedure)) > 0 AND position('update public.attendance_sessions' in pg_get_functiondef('private.review_attendance_adjustment(uuid,boolean,text)'::regprocedure)) = 0 AND position('update public.attendance_events' in pg_get_functiondef('private.review_attendance_adjustment(uuid,boolean,text)'::regprocedure)) = 0 AND position('update public.attendance_breaks' in pg_get_functiondef('private.review_attendance_adjustment(uuid,boolean,text)'::regprocedure)) = 0, 'approval only changes request review state and never applies proposed labor values');
+SELECT ok(position('attendance_events' in pg_get_functiondef('private.prepare_attendance_adjustment_request()'::regprocedure)) > 0 AND position('attendance_breaks' in pg_get_functiondef('private.prepare_attendance_adjustment_request()'::regprocedure)) > 0 AND position('attendance_session_totals' in pg_get_functiondef('private.prepare_attendance_adjustment_request()'::regprocedure)) > 0, 'original snapshot includes events, breaks, and computed totals');
+SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid='public.attendance_adjustments'::regclass), 'requests remain protected by RLS');
+SELECT has_column('public','attendance_adjustments','evidence_captured_at','legacy snapshots remain distinguishable from contemporaneous evidence');
+SELECT has_column('public','attendance_adjustments','impact_classification','server impact class is persisted');
+SELECT has_column('public','attendance_adjustments','impact_reasons','classification reasons are persisted');
+SELECT has_column('public','attendance_adjustments','impact_rules_version','classifier version is persisted');
+SELECT has_column('public','attendance_adjustments','impact_evidence','classification evidence is persisted');
+SELECT has_column('public','attendance_adjustments','impact_classified_at','classification timestamp is server generated');
+SELECT ok(NOT has_function_privilege('anon','private.classify_attendance_adjustment_impact(jsonb,jsonb,timestamp with time zone)','EXECUTE') AND NOT has_function_privilege('authenticated','private.classify_attendance_adjustment_impact(jsonb,jsonb,timestamp with time zone)','EXECUTE'), 'application roles cannot invoke or supply the private classifier result');
+SELECT ok(position('classify_attendance_adjustment_impact' in pg_get_functiondef('private.prepare_attendance_adjustment_request()'::regprocedure)) > 0, 'request insert trigger computes classification from server snapshots');
+SELECT ok(NOT has_function_privilege('service_role','public.review_attendance_adjustment(uuid,boolean,text)','EXECUTE'), 'service_role has no effective grant for the user-facing review RPC');
+
+SELECT * FROM finish();
+ROLLBACK;

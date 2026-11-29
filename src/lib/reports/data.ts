@@ -22,6 +22,7 @@ export type ReportRow = {
   employeeId: string;
   employeeNumber: string;
   employeeName: string;
+  employeeActive?: boolean;
   branchId: string;
   branchName: string;
   workDate: string;

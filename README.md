@@ -52,7 +52,7 @@ La suite puede ejecutarse por área con los scripts listados en `package.json`, 
 
 ## Testing y Producción
 
-El workflow `publish-ghcr-testing.yml` construye y publica una imagen para Testing únicamente tras CI exitosa en `main` y con variables públicas de Testing configuradas. La imagen se publica en GHCR con etiqueta de SHA y digest. Los detalles de despliegue documentados están en [DOKPLOY-GHCR-TESTING.md](DOKPLOY-GHCR-TESTING.md), [DEPLOYMENT-FASE-6A.md](DEPLOYMENT-FASE-6A.md) y [docs/DEVELOPMENT-WORKFLOW.md](docs/DEVELOPMENT-WORKFLOW.md).
+El workflow `publish-ghcr-testing.yml` construye y publica una imagen para Testing únicamente tras CI exitosa en `main` y con variables públicas de Testing configuradas. La imagen se publica en GHCR con etiqueta de SHA y digest. Los runbooks históricos específicos se retiraron durante la consolidación documental; los límites de entorno vigentes están en [docs/DEVELOPMENT-WORKFLOW.md](docs/DEVELOPMENT-WORKFLOW.md).
 
 No se encontró en los workflows inspeccionados un proceso de despliegue automático a Producción. Revisa y autoriza cualquier cambio de entorno, migración o despliegue según el procedimiento operativo vigente.
 

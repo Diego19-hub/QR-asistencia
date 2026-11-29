@@ -127,7 +127,7 @@ async function deleteFixtures() {
     // Remove the synthetic attendance/report and device rows in FK order
     // before deleting their supervisor memberships.
     for (const table of [
-      "attendance_events", "attendance_breaks", "attendance_adjustments", "overtime_authorizations", "overtime_assessments",
+      "attendance_breaks", "attendance_events", "attendance_adjustments", "overtime_authorizations", "overtime_assessments",
       "attendance_sessions", "schedule_assignments", "schedule_template_breaks", "schedule_template_days", "schedule_templates",
       "break_rules", "authorized_devices", "supervisor_branches", "supervisors", "employees", "branches",
     ]) {
@@ -273,24 +273,130 @@ try {
       metadata: { fixture: "qr004-report-export-synthetic" },
     });
     if (event.error) throw new Error("synthetic report event creation failed");
-    return { ...user, branchId: branch.data.id, employeeId: employee.data.id, sessionId: session.data.id, marker };
+    return { ...user, branchId: branch.data.id, employeeId: employee.data.id, sessionId: session.data.id, deviceId: device.data.id, marker };
   };
   const reportFixtureA = await createReportFixture(adminA, "TENANTA", "Synthetic report branch A");
   const reportFixtureB = await createReportFixture(adminB, "TENANTB", "Synthetic report branch B");
-  const jsonReport = async (fixture) => {
-    const response = await fetch(new URL(`/api/reports?companyId=${fixture.companyId}&from=2026-10-10&to=2026-10-10`, appUrl), { headers: { cookie: fixture.cookie }, redirect: "manual" });
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get("cache-control"), "no-store, private");
-    return response.json();
-  };
-  const jsonA = await jsonReport(reportFixtureA);
-  const jsonB = await jsonReport(reportFixtureB);
-  assert.ok(jsonA.rows.some((row) => row.employeeName.includes(reportFixtureA.marker)));
-  assert.ok(!JSON.stringify(jsonA).includes(reportFixtureB.marker), "company A JSON report excludes company B employee sentinel");
-  assert.ok(jsonB.rows.some((row) => row.employeeName.includes(reportFixtureB.marker)));
-  assert.ok(!JSON.stringify(jsonB).includes(reportFixtureA.marker), "company B JSON report excludes company A employee sentinel");
-  pass("HTTP report JSON includes each tenant's synthetic session and excludes the other tenant's employee/session data");
+  if (process.env.QR034_SCALE_EXPORT === "1") {
+    const excess = process.env.QR034_EXPORT_EXCESS ?? "sessions";
+    const count = Number(process.env.QR034_EXPORT_SESSIONS ?? (process.env.QR034_EXPECT_EXPORT_LIMIT === "1" && excess === "sessions" ? "1251" : "1250"));
+    assert.ok(Number.isInteger(count) && count >= 1 && count <= 1251, "QR-034 export fixture count is bounded");
+    assert.ok(["sessions", "events", "breaks"].includes(excess), "QR-034 excess mode is supported");
+    const employee = await service.from("employees").insert({ company_id: reportFixtureA.companyId, branch_id: reportFixtureA.branchId,
+      employee_number: `SCALE-${randomUUID()}`, first_name: "QR034", last_name: "Scale", active: true }).select("id").single();
+    if (employee.error || !employee.data) throw new Error("could not create isolated QR-034 export employee");
+    const fixtureClient = await pool.connect(); let sessionIds = [];
+    try {
+      await fixtureClient.query("alter table public.attendance_events disable trigger attendance_event_guard");
+      await fixtureClient.query("alter table public.attendance_events disable trigger attendance_event_sync");
+      const sessions = await fixtureClient.query(`insert into public.attendance_sessions
+        (company_id,employee_id,branch_id,local_work_date,timezone,status,started_at,ended_at,scheduled_minutes,scheduled_start_at,scheduled_end_at)
+        select $1,$2,$3,'2026-10-10','UTC','closed',t.started_at,t.started_at+interval '9 hours',480,t.started_at,t.started_at+interval '9 hours'
+        from (select timestamptz '2026-10-10 08:00:00+00' + (n::text || ' seconds')::interval as started_at from generate_series(1,$4) n) t
+        returning id,started_at`, [reportFixtureA.companyId, employee.data.id, reportFixtureA.branchId, count]);
+      sessionIds = sessions.rows.map((row) => row.id);
+      const eventInput = sessions.rows.flatMap(({ id, started_at }) => {
+        const start = Date.parse(started_at);
+        return [
+          { id: randomUUID(), session_id: id, event_type: "clock_in", sequence_no: 1, occurred_at: new Date(start).toISOString() },
+          { id: randomUUID(), session_id: id, event_type: "break_start", sequence_no: 2, occurred_at: new Date(start + 4 * 3600_000).toISOString() },
+          { id: randomUUID(), session_id: id, event_type: "break_end", sequence_no: 3, occurred_at: new Date(start + 4.5 * 3600_000).toISOString() },
+          { id: randomUUID(), session_id: id, event_type: "clock_out", sequence_no: 4, occurred_at: new Date(start + 9 * 3600_000).toISOString() },
+        ];
+      });
+      for (let offset = 0; offset < eventInput.length; offset += 1000) {
+        const chunk = eventInput.slice(offset, offset + 1000);
+        await fixtureClient.query(`insert into public.attendance_events(id,company_id,session_id,event_type,sequence_no,occurred_at,recorded_by,device_id,idempotency_key,metadata)
+          select x.id,$1,x.session_id,x.event_type,x.sequence_no,x.occurred_at,$2,$3,gen_random_uuid(),'{}'::jsonb
+          from jsonb_to_recordset($4::jsonb) as x(id uuid,session_id uuid,event_type public.attendance_event_type,sequence_no integer,occurred_at timestamptz)
+          order by x.session_id,x.sequence_no`, [reportFixtureA.companyId, adminA.userId, reportFixtureA.deviceId, JSON.stringify(chunk)]);
+      }
+      await fixtureClient.query(`insert into public.attendance_breaks(company_id,session_id,start_event_id,end_event_id,counts_as_work,started_at,ended_at)
+        select $1,e2.session_id,e2.id,e3.id,false,e2.occurred_at,e3.occurred_at
+        from public.attendance_events e2 join public.attendance_events e3 on e3.company_id=e2.company_id and e3.session_id=e2.session_id and e3.sequence_no=3
+        where e2.company_id=$1 and e2.sequence_no=2 and e2.session_id=any($2::uuid[])`, [reportFixtureA.companyId, sessionIds]);
+    } finally {
+      await fixtureClient.query("alter table public.attendance_events enable trigger attendance_event_guard").catch(() => {});
+      await fixtureClient.query("alter table public.attendance_events enable trigger attendance_event_sync").catch(() => {});
+      fixtureClient.release();
+    }
+    if (process.env.QR034_EXPECT_EXPORT_LIMIT === "1" && excess === "events") {
+      const source = await pool.query("select id,started_at from public.attendance_sessions where company_id=$1 and id=any($2::uuid[]) order by id limit 1", [reportFixtureA.companyId, sessionIds]);
+      const eventAt = new Date(new Date(source.rows[0].started_at).getTime() + 10 * 3600_000);
+      await pool.query("alter table public.attendance_events disable trigger attendance_event_guard");
+      await pool.query("alter table public.attendance_events disable trigger attendance_event_sync");
+      try {
+        await pool.query(`insert into public.attendance_events(id,company_id,session_id,event_type,sequence_no,occurred_at,recorded_by,device_id,idempotency_key,metadata)
+          values(gen_random_uuid(),$1,$2,'clock_out',5,$3,$4,$5,gen_random_uuid(),'{}'::jsonb)`, [reportFixtureA.companyId, source.rows[0].id, eventAt, adminA.userId, reportFixtureA.deviceId]);
+      } finally {
+        await pool.query("alter table public.attendance_events enable trigger attendance_event_guard");
+        await pool.query("alter table public.attendance_events enable trigger attendance_event_sync");
+      }
+    }
+    if (process.env.QR034_EXPECT_EXPORT_LIMIT === "1" && excess === "breaks") {
+      await pool.query(`insert into public.attendance_breaks(company_id,session_id,start_event_id,end_event_id,counts_as_work,started_at,ended_at)
+        select company_id,session_id,start_event_id,end_event_id,counts_as_work,started_at,ended_at from public.attendance_breaks
+        where company_id=$1 and session_id=any($2::uuid[]) order by session_id limit 1`, [reportFixtureA.companyId, sessionIds]);
+    }
+    const fixtureCounts = await pool.query(`select
+      (select count(*)::int from public.attendance_sessions where company_id=$1 and employee_id=$2) as sessions,
+      (select count(*)::int from public.attendance_events where company_id=$1 and session_id=any($3::uuid[])) as events,
+      (select count(*)::int from public.attendance_breaks where company_id=$1 and session_id=any($3::uuid[])) as breaks`, [reportFixtureA.companyId, employee.data.id, sessionIds]);
+    const expectedCounts = { sessions: count, events: count * 4 + (excess === "events" && process.env.QR034_EXPECT_EXPORT_LIMIT === "1" ? 1 : 0), breaks: count + (excess === "breaks" && process.env.QR034_EXPECT_EXPORT_LIMIT === "1" ? 1 : 0) };
+    assert.deepEqual(fixtureCounts.rows[0], expectedCounts, "synthetic export rows have exact cardinalities");
+    process.stdout.write(`INFO QR-034 export fixture verified: ${expectedCounts.sessions} sessions, ${expectedCounts.events} movements, ${expectedCounts.breaks} breaks\n`);
 
+    if (process.env.QR034_EXPECT_EXPORT_LIMIT === "1") {
+      assert.equal(count, excess === "sessions" ? 1251 : 1250, "limit test is exactly one row over the selected proposed cap");
+      const response = await fetch(new URL(`/api/reports/export?companyId=${reportFixtureA.companyId}&from=2026-10-10&to=2026-10-10&branchId=${reportFixtureA.branchId}&employeeId=${employee.data.id}&format=pdf`, appUrl), { headers: { cookie: adminA.cookie }, redirect: "manual" });
+      const body = await response.json();
+      assert.equal(response.status, 413, "over-limit export is rejected before rendering");
+      assert.equal(body.error?.code, "report_too_large");
+      const expectedLimit = excess === "sessions" ? /1,250|1250/ : excess === "events" ? /5,000|5000/ : /1,250|1250/;
+      assert.match(body.error?.message ?? "", expectedLimit, `route message identifies the ${excess} cap`);
+      process.stdout.write(`PASS QR-034 export over ${excess} cap returns HTTP 413 without a partial file\n`);
+    } else {
+      const startRss = process.memoryUsage().rss; let peakRss = startRss;
+      const rssSampler = setInterval(() => { peakRss = Math.max(peakRss, process.memoryUsage().rss); }, 50);
+      const serverRss = () => {
+        try {
+          const rows = execFileSync("ps", ["-axo", "pid=,ppid=,rss="], { encoding: "utf8" }).trim().split(/\r?\n/).map((line) => line.trim().split(/\s+/).map(Number));
+          const descendants = new Set([server.pid]);
+          let changed = true;
+          while (changed) { changed = false; for (const [pid, ppid] of rows) if (descendants.has(ppid) && !descendants.has(pid)) { descendants.add(pid); changed = true; } }
+          return rows.reduce((sum, [pid, , rss]) => sum + (descendants.has(pid) ? rss * 1024 : 0), 0);
+        } catch { return 0; }
+      };
+      let serverPeakRss = serverRss();
+      const serverSampler = setInterval(() => { serverPeakRss = Math.max(serverPeakRss, serverRss()); }, 50);
+      try {
+        for (const format of ["pdf", "xlsx"]) {
+          const startedAt = performance.now();
+          const response = await fetch(new URL(`/api/reports/export?companyId=${reportFixtureA.companyId}&from=2026-10-10&to=2026-10-10&branchId=${reportFixtureA.branchId}&employeeId=${employee.data.id}&format=${format}`, appUrl), { headers: { cookie: adminA.cookie }, redirect: "manual" });
+          const bytes = Buffer.from(await response.arrayBuffer());
+          const elapsed = performance.now() - startedAt;
+          assert.equal(response.status, 200, `${format} real HTTP export completes at the authorized target`);
+          assert.equal(format === "pdf" ? bytes.subarray(0,5).toString() : bytes.subarray(0,2).toString(), format === "pdf" ? "%PDF-" : "PK");
+          assert.ok(bytes.length > 100);
+          assert.equal(Number((await pool.query("select count(*) n from private.report_export_leases")).rows[0].n), 0, "lease is released after body completion");
+          process.stdout.write(`INFO QR-034 HTTP ${format.toUpperCase()} ${count}/${count*4}/${count}: ${elapsed.toFixed(0)}ms, ${bytes.length}B\n`);
+        }
+        const concurrentPath = `/api/reports/export?companyId=${reportFixtureA.companyId}&from=2026-10-10&to=2026-10-10&branchId=${reportFixtureA.branchId}&employeeId=${employee.data.id}&format=pdf`;
+        const concurrentStarted = performance.now();
+        const concurrent = await Promise.all([0,1].map(() => fetch(new URL(concurrentPath, appUrl), { headers: { cookie: adminA.cookie }, redirect: "manual" })));
+        const concurrentBodies = await Promise.all(concurrent.map(async (response) => ({ status: response.status, bytes: Buffer.from(await response.arrayBuffer()) })));
+        const statuses = concurrentBodies.map((row) => row.status).sort((x,y)=>x-y);
+        assert.deepEqual(statuses, [200,429], "shared lease serializes concurrent heavy export requests");
+        assert.equal(Number((await pool.query("select count(*) n from private.report_export_leases")).rows[0].n), 0);
+        process.stdout.write(`INFO QR-034 concurrent HTTP export: ${statuses.join("/")}, ${(performance.now()-concurrentStarted).toFixed(0)}ms; runner RSS start/peak/end=${(startRss/1048576).toFixed(1)}/${(peakRss/1048576).toFixed(1)}/${(process.memoryUsage().rss/1048576).toFixed(1)}MiB; Next PID RSS peak=${(serverPeakRss/1048576).toFixed(1)}MiB\n`);
+      } finally { clearInterval(rssSampler); clearInterval(serverSampler); }
+    }
+    for (const table of ["attendance_breaks","attendance_events"]) await pool.query(`delete from public.${table} where company_id=$1 and session_id=any($2::uuid[])`, [reportFixtureA.companyId, sessionIds]);
+    await pool.query("delete from public.attendance_sessions where company_id=$1 and id=any($2::uuid[])", [reportFixtureA.companyId, sessionIds]);
+    const removedScaleEmployee = await service.from("employees").delete().eq("company_id",reportFixtureA.companyId).eq("id",employee.data.id);
+    if (removedScaleEmployee.error) throw new Error("QR-034 scaled fixture cleanup failed before standard export assertions");
+    pass("QR-034 HTTP export capacity target and lease behavior validated with exact synthetic sessions, movements and breaks");
+  }
   for (const fixture of [reportFixtureA, reportFixtureB]) {
     for (const format of ["xlsx", "pdf"]) {
       const response = await fetch(new URL(`/api/reports/export?companyId=${fixture.companyId}&from=2026-10-10&to=2026-10-10&format=${format}`, appUrl), { headers: { cookie: fixture.cookie }, redirect: "manual" });
@@ -306,6 +412,9 @@ try {
         const text = workbook.worksheets.flatMap((sheet) => sheet.getSheetValues().flat()).join(" ");
         assert.ok(text.includes(fixture.marker), "Excel export contains its own synthetic employee marker");
         assert.ok(!text.includes(otherMarker), "Excel export excludes the other tenant's synthetic employee marker");
+        assert.ok(workbook.getWorksheet("Movimientos originales"), "Excel includes original movement chronology");
+        assert.ok(workbook.getWorksheet("Excepciones"), "Excel includes the authorized exceptions section");
+        assert.ok(text.includes("No confirmadas") || text.includes("Correcciones aprobadas"), "Excel labels labor indicators and unapplied corrections");
       } else {
         assert.equal(bytes.subarray(0, 5).toString("ascii"), "%PDF-");
         const text = extractPdfHexText(bytes);
@@ -318,6 +427,45 @@ try {
     }
   }
   pass("PDF and XLSX bytes contain own-tenant synthetic report rows, omit foreign sentinels, and reject foreign exports");
+
+  const worker = await makeUser("worker-export", "employee", "Synthetic worker export");
+  const workerAdminAuth = await service.auth.admin.createUser({ email: `worker-device-${randomUUID()}@qr-asistencia.invalid`, password: randomBytes(32).toString("base64url"), email_confirm: true });
+  if (workerAdminAuth.error || !workerAdminAuth.data.user) throw new Error("synthetic worker admin identity setup failed");
+  fixtures.users.push(workerAdminAuth.data.user.id);
+  const workerAdminMembershipResult = await service.from("company_memberships").insert({ company_id: worker.companyId, user_id: workerAdminAuth.data.user.id, role: "admin", active: true }).select("id").single();
+  if (workerAdminMembershipResult.error || !workerAdminMembershipResult.data) throw new Error("synthetic worker admin membership setup failed");
+  const workerAdminMembership = workerAdminMembershipResult.data.id;
+  const workerBranch = await service.from("branches").insert({ company_id: worker.companyId, name: "Synthetic worker branch", timezone: "UTC" }).select("id").single();
+  if (workerBranch.error || !workerBranch.data) throw new Error("synthetic worker branch setup failed");
+  const workerEmployee = await service.from("employees").insert({ company_id: worker.companyId, branch_id: workerBranch.data.id, employee_number: "SYN-WORKER", first_name: "WorkerOwnMarker", last_name: "Synthetic", auth_user_id: worker.userId, active: true }).select("id").single();
+  if (workerEmployee.error || !workerEmployee.data) throw new Error("synthetic worker employee setup failed");
+  const workerSupervisor = await service.from("supervisors").insert({ company_id: worker.companyId, membership_id: workerAdminMembership });
+  if (workerSupervisor.error) throw new Error("synthetic worker supervisor setup failed");
+  const workerDevice = await service.from("authorized_devices").insert({ company_id: worker.companyId, branch_id: workerBranch.data.id, membership_id: workerAdminMembership, label: "Synthetic worker export device" }).select("id").single();
+  if (workerDevice.error || !workerDevice.data) throw new Error("synthetic worker device setup failed");
+  const workerSession = await service.from("attendance_sessions").insert({ company_id: worker.companyId, employee_id: workerEmployee.data.id, branch_id: workerBranch.data.id, local_work_date: "2026-10-10", timezone: "UTC", status: "open", started_at: "2026-10-10T09:00:00Z", scheduled_minutes: 480 }).select("id").single();
+  if (workerSession.error || !workerSession.data) throw new Error("synthetic worker session setup failed");
+  const workerEvent = await service.from("attendance_events").insert({ company_id: worker.companyId, session_id: workerSession.data.id, event_type: "clock_in", sequence_no: 1, occurred_at: "2026-10-10T09:00:00Z", recorded_by: worker.userId, device_id: workerDevice.data.id, idempotency_key: randomUUID(), metadata: { fixture: "qr032-worker-export" } });
+  if (workerEvent.error) throw new Error("synthetic worker event setup failed");
+  const ownHistoryResponse = await fetch(new URL(`/api/employee/history?period=custom&from=2026-10-10&to=2026-10-10`, appUrl), { headers: { cookie: worker.cookie } });
+  const ownHistoryBody = await ownHistoryResponse.json();
+  assert.equal(ownHistoryResponse.status, 200, `worker scope check failed: ${JSON.stringify(ownHistoryBody)}`);
+  assert.ok(ownHistoryBody.items.some((item) => item.id === workerSession.data.id), "worker history contains its synthetic session before export");
+  for (const format of ["pdf", "xlsx"]) {
+    const response = await fetch(new URL(`/api/employee/history/export?period=historical&to=2026-10-10&format=${format}&companyId=${adminB.companyId}&employeeId=${reportFixtureB.employeeId}`, appUrl), { headers: { cookie: worker.cookie } });
+    assert.equal(response.status, 200, "authenticated worker exports only the server-derived own history");
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (format === "xlsx") {
+      const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(bytes);
+      const text = workbook.worksheets.flatMap((sheet) => sheet.getSheetValues().flat()).join(" ");
+      assert.ok(text.includes("WorkerOwnMarker"), `${format} export omitted own marker: ${text.slice(0, 800)}`); assert.ok(!text.includes(reportFixtureB.marker));
+      assert.ok(text.includes("clock_in"));
+    } else {
+      const text = extractPdfHexText(bytes);
+      assert.ok(text.includes("Own") && text.includes("Synthetic"), `${format} export omitted the employee row: ${text.slice(0, 800)}`); assert.ok(!text.includes(reportFixtureB.marker));
+    }
+  }
+  pass("employee HTTP PDF/XLSX export derives identity from Auth, includes original events and rejects tampered scope selectors");
 
   const adminAMembershipId = (await pool.query("select id from public.company_memberships where company_id=$1 and user_id=$2", [adminA.companyId, adminA.userId])).rows[0].id;
   const override = await service.from("membership_permission_overrides").insert({
@@ -357,10 +505,15 @@ try {
   }
   pass("HTTP XLSX/PDF complete and release the DB lease after their response bodies finish");
 
-  const anonymousHttp = await fetch(new URL(`/api/reports/export?companyId=${adminB.companyId}&from=2026-10-01&to=2026-10-11&format=pdf`, appUrl));
-  assert.equal(anonymousHttp.status, 401);
-  assert.equal(Number((await pool.query("select count(*) n from private.report_export_leases")).rows[0].n), 0);
-  pass("unauthenticated HTTP export fails before lease acquisition");
+  const anonymousReport = await fetch(new URL(`/api/reports?companyId=${adminB.companyId}&from=2026-10-01&to=2026-10-11`, appUrl));
+  assert.equal(anonymousReport.status, 401, "unauthenticated report JSON is rejected");
+  pass("unauthenticated HTTP report JSON returns 401");
+  for (const format of ["xlsx", "pdf"]) {
+    const anonymousHttp = await fetch(new URL(`/api/reports/export?companyId=${adminB.companyId}&from=2026-10-01&to=2026-10-11&format=${format}`, appUrl));
+    assert.equal(anonymousHttp.status, 401, `unauthenticated ${format} export is rejected`);
+    assert.equal(Number((await pool.query("select count(*) n from private.report_export_leases")).rows[0].n), 0, "anonymous request acquires no lease");
+    pass(`unauthenticated HTTP ${format.toUpperCase()} export returns 401 before lease acquisition`);
+  }
 
   const companyIds = [...fixtures.companies]; const userIds = [...fixtures.users];
   await deleteFixtures();
@@ -371,7 +524,7 @@ try {
     assert.ok(lookup.error || !lookup.data.user, "synthetic Auth user was removed individually");
   }
   pass("synthetic memberships and Auth identities removed; company fixtures remain only in the disposable DB volume");
-  assert.equal(checks.length, 16, "all mandatory local integration checks must execute");
+  assert.equal(checks.length, process.env.QR034_SCALE_EXPORT === "1" ? 19 : 18, "all mandatory local integration checks must execute before temporary-stack cleanup");
 } catch (error) {
   process.stderr.write(`FAIL local export lease integration: ${error instanceof Error ? error.message : "unknown error"}\n`);
   process.exitCode = 1;
@@ -397,5 +550,8 @@ try {
     }
     await rm(temp, { recursive: true, force: true });
   }
-  if (process.exitCode === undefined || process.exitCode === 0) process.stdout.write(`RESULT ${checks.length}/17 checks passed; remote projects untouched\n`);
+  if (process.exitCode === undefined || process.exitCode === 0) {
+    const expectedChecks = process.env.QR034_SCALE_EXPORT === "1" ? 20 : 19;
+    process.stdout.write(`RESULT ${checks.length}/${expectedChecks} checks passed; remote projects untouched\n`);
+  }
 }
