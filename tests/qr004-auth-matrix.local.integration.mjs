@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { cp, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import net from "node:net";
 import { createServer } from "node:http";
@@ -671,7 +671,8 @@ try {
     const inventoryPath = process.env.QR004_PHASE8_CATALOG_FILE;
     if (inventoryPath) {
       const destination = resolve(inventoryPath);
-      assert.ok(destination.startsWith("/private/tmp/"), "catalog output must stay outside the repository under /private/tmp");
+      const relativeDestination = relative(resolve(tmpdir()), destination);
+      assert.ok(isAbsolute(inventoryPath) && relativeDestination !== "" && relativeDestination !== ".." && !relativeDestination.startsWith(`..${sep}`), "catalog output must stay inside the operating system temporary directory");
       await writeFile(destination, JSON.stringify({ functions: rows, views: viewRows }, null, 2), { mode: 0o600 });
     }
     const summary = rows.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => key !== "definition")));
@@ -2342,7 +2343,9 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   assert.equal(employeeMembershipCookie?.value, actionEmployee.memberships[0].id);
   await actionBrowser.navigate(`/qr004-action-harness?membershipId=${encodeURIComponent(adminA.memberships[0].id)}`);
   await actionBrowser.runForm("#choose-membership");
-  await actionBrowser.waitForPath("error=invalid");
+  // The rejected choice redirects to the selector, which then routes a user
+  // with one active membership to that role's only authorized destination.
+  await actionBrowser.waitForPath("/mi-qr");
   membershipCookie = (await actionBrowser.getCookies()).find((cookie) => cookie.name === "qr_active_membership_id");
   assert.equal(membershipCookie?.value, actionEmployee.memberships[0].id, "employee cannot select another user's administrative membership");
   await actionBrowser.navigate(`/qr004-action-harness?adminMembershipId=${encodeURIComponent(adminA.memberships[0].id)}`);

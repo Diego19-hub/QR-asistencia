@@ -1,5 +1,3 @@
-import { writeFile } from "node:fs/promises";
-
 import { expect, test } from "./fixtures/qr005-test";
 
 const summaryPayload = (employeeStatus: string, groupBy: string, limitedSeries = false) => {
@@ -35,7 +33,7 @@ const summaryPayload = (employeeStatus: string, groupBy: string, limitedSeries =
   };
 };
 
-test("Centro de historial conecta filtros, gráficos, paginación y estados accesibles", async ({ page, qr }) => {
+test("Centro de historial conecta filtros, gráficos, paginación y estados accesibles", async ({ page, qr }, testInfo) => {
   await qr.signIn(page, qr.fixture("ADMIN_EMAIL"), qr.fixture("ADMIN_PASSWORD"));
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
   const summaryCalls: URL[] = [];
@@ -96,10 +94,10 @@ test("Centro de historial conecta filtros, gráficos, paginación y estados acce
   await expect(page.getByRole("article", { name: /Gráfica de jornadas/ })).toBeVisible();
 
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await writeFile("/tmp/qr-017-historial-desktop.png", await page.screenshot({ fullPage: true }));
+  await page.screenshot({ path: testInfo.outputPath("qr-017-historial-desktop.png"), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(350);
-  await writeFile("/tmp/qr-017-historial-movil.png", await page.screenshot({ fullPage: true }));
+  await page.screenshot({ path: testInfo.outputPath("qr-017-historial-movil.png"), fullPage: true });
   await page.setViewportSize({ width: 1440, height: 1000 });
   const grouping = page.getByLabel("Agrupar por");
   await grouping.selectOption("day");

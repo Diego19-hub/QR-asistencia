@@ -607,7 +607,7 @@ def prepare() -> None:
         raise RuntimeError("repository-local Supabase CLI unavailable")
     if shutil.which("gpg") is None:
         raise RuntimeError("GnuPG is required for the local encrypted-backup rehearsal")
-    TEMP = Path(tempfile.mkdtemp(prefix="qr95d-", dir="/private/tmp"))
+    TEMP = Path(tempfile.mkdtemp(prefix="qr95d-"))
     os.chmod(TEMP, 0o700)
     (TEMP / "gnupg").mkdir(mode=0o700)
     (TEMP / "backup.passphrase").write_text(secrets.token_urlsafe(48))
