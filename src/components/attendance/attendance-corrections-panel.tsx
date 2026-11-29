@@ -155,7 +155,7 @@ export function AttendanceCorrectionsPanel({ companyId, branches, sessions }: Pr
       </article>)}
       <nav aria-label="Paginación de solicitudes" className="flex items-center justify-between"><button type="button" disabled={page <= 1 || loading} onClick={() => setPage((value) => value - 1)} className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs disabled:opacity-40"><ChevronLeft size={15} />Anterior</button><span aria-live="polite" className="text-xs text-slate-500">Página {page} de {payload.pages} · {payload.total} solicitudes</span><button type="button" disabled={page >= payload.pages || loading} onClick={() => setPage((value) => value + 1)} className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs disabled:opacity-40">Siguiente<ChevronRight size={15} /></button></nav>
     </div>}
-    <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">El silencio, la falta de respuesta o una aprobación administrativa no significan consentimiento. “Aprobada” solo describe la revisión de la solicitud: los eventos originales y los resultados laborales continúan intactos.</p>
+    <p role="note" className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] leading-5 text-slate-600">La aprobación de una solicitud no implica consentimiento ni modifica los registros originales o resultados laborales. La falta de respuesta tampoco implica consentimiento.</p>
   </section>;
 }
 
