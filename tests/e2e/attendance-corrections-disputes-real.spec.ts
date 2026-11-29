@@ -1,8 +1,6 @@
-import { writeFile } from "node:fs/promises";
-
 import { expect, test } from "./fixtures/qr005-test";
 
-test("corrección y disputa recorren el Centro y el portal con Auth/Supabase local real", async ({ page, qr }) => {
+test("corrección y disputa recorren el Centro y el portal con Auth/Supabase local real", async ({ page, qr }, testInfo) => {
   await qr.signIn(page, qr.fixture("ADMIN_EMAIL"), qr.fixture("ADMIN_PASSWORD"));
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
 
@@ -55,7 +53,7 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
   await page.goto("/admin/asistencias");
   const ownerPanel = page.getByRole("region", { name: "Correcciones y disputas" });
-  await expect(ownerPanel.getByText("Aclarar los movimientos originales", { exact: false })).toBeVisible();
+  await expect(ownerPanel.getByText("Aclarar los movimientos originales", { exact: false }).first()).toBeVisible();
   await ownerPanel.getByLabel("Nota de revisión").fill("Revisión independiente de la solicitud por otra cuenta.");
   await ownerPanel.getByRole("button", { name: "Registrar revisión favorable" }).first().click();
   await expect(ownerPanel.getByText(/No se modificó ni aplicó el resultado laboral/)).toBeVisible();
@@ -68,14 +66,14 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   const ownerNotificationCenter = page.getByRole("region", { name: "Notificaciones" });
   await expect(ownerNotificationCenter.getByText("Nueva solicitud de corrección vinculada a tu alcance.")).toBeVisible();
   await ownerNotificationCenter.locator(`a[href*="notificationAdjustment=${adjustmentId}"]`).click();
-  await expect(page.getByRole("region", { name: "Correcciones y disputas" }).getByText("Aclarar los movimientos originales", { exact: false })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Correcciones y disputas" }).getByText("Aclarar los movimientos originales", { exact: false }).first()).toBeVisible();
 
   await page.getByRole("button", { name: "Cerrar sesión" }).click();
   await qr.signIn(page, qr.fixture("EMPLOYEE_EMAIL"), qr.fixture("EMPLOYEE_PASSWORD"));
   await expect(page).toHaveURL(/\/mi-qr(?:\?|$)/);
   await page.getByRole("button", { name: "Solicitudes y disputas" }).click();
   const employeePanel = page.getByRole("region", { name: "Solicitudes y disputas" });
-  await expect(employeePanel.getByText("Aclarar los movimientos originales", { exact: false })).toBeVisible();
+  await expect(employeePanel.getByText("Aclarar los movimientos originales", { exact: false }).first()).toBeVisible();
   await expect(employeePanel.getByText(/Revisión administrativa favorable · no aplicada/)).toBeVisible();
   await expect(employeePanel.getByText("Entrada", { exact: true }).first()).toBeVisible();
   const employeeNotifications = await page.request.get(new URL("/api/attendance/notifications", qr.baseUrl).toString());
@@ -119,9 +117,9 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
 
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
-  await writeFile("/private/tmp/qr-022-disputas-trabajador-movil.png", await page.screenshot({ fullPage: true }));
+  await page.screenshot({ path: testInfo.outputPath("qr-022-disputas-trabajador-movil.png"), fullPage: true });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await writeFile("/private/tmp/qr-022-disputas-trabajador-escritorio.png", await page.screenshot({ fullPage: true }));
+  await page.screenshot({ path: testInfo.outputPath("qr-022-disputas-trabajador-escritorio.png"), fullPage: true });
 
   await page.getByRole("button", { name: "Cerrar sesión" }).click();
   await qr.signIn(page, qr.fixture("OWNER_EMAIL"), qr.fixture("OWNER_PASSWORD"));
@@ -147,6 +145,6 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   expect(markEverything.status()).toBe(200);
   const cleared = await page.request.get(new URL("/api/attendance/notifications?filter=unread", qr.baseUrl).toString());
   expect((await cleared.json() as { total: number }).total).toBe(0);
-  await writeFile("/private/tmp/qr-022-disputas-admin-escritorio.png", await page.screenshot({ fullPage: true }));
+  await page.screenshot({ path: testInfo.outputPath("qr-022-disputas-admin-escritorio.png"), fullPage: true });
 }
 );
