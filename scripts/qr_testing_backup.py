@@ -27,6 +27,7 @@ from typing import BinaryIO, Sequence
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTING_REF = "llxyziffgtqnzlguxhyt"
+TESTING_SESSION_POOLER_HOST = "aws-0-us-east-1.pooler.supabase.com"
 PRODUCTION_REF = "jawdrhewabqajxnswhkn"
 APPROVAL_RE = re.compile(r"^QR-003-[A-Z0-9][A-Z0-9_-]{3,63}$")
 RESTORE_PROJECT_RE = re.compile(r"^qr_backup_restore_([a-f0-9]{16})$")
@@ -271,7 +272,17 @@ def parse_database_url(value: str, remote: bool,
             raise ValueError
         certificate_path: Path | None = None
         if remote:
-            if parsed.hostname != f"db.{TESTING_REF}.supabase.co" or params.get("sslmode") != ["verify-full"]:
+            direct = (
+                parsed.hostname == f"db.{TESTING_REF}.supabase.co"
+                and (parsed.port or 5432) == 5432
+                and urllib.parse.unquote(parsed.username) == "postgres"
+            )
+            session_pooler = (
+                parsed.hostname == TESTING_SESSION_POOLER_HOST
+                and (parsed.port or 5432) == 5432
+                and urllib.parse.unquote(parsed.username) == f"postgres.{TESTING_REF}"
+            )
+            if not (direct or session_pooler) or params.get("sslmode") != ["verify-full"]:
                 raise ValueError
             certificate_path = validate_ca_certificate(ca_certificate or "")
         elif parsed.hostname.lower() not in {"localhost", "127.0.0.1", "::1"}:

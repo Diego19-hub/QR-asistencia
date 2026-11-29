@@ -48,7 +48,7 @@ class BackupSafetyTests(unittest.TestCase):
             validate_project(TESTING_REF, TESTING_REF, "QR-003-APPROVAL-20261029", "YES", ci=True)
         validate_project(TESTING_REF, TESTING_REF, "QR-003-APPROVAL-20261029", "YES")
 
-    def test_database_url_is_limited_to_local_or_exact_testing_direct_host(self):
+    def test_database_url_is_limited_to_local_or_exact_testing_endpoints(self):
         _, local = parse_database_url("postgresql://postgres:synthetic@127.0.0.1:54322/postgres", remote=False)
         self.assertEqual(local["PGHOST"], "127.0.0.1")
         with tempfile.TemporaryDirectory(prefix="qr-backup-ca-") as folder:
@@ -61,15 +61,25 @@ class BackupSafetyTests(unittest.TestCase):
             ], check=True, capture_output=True)
             testing = f"postgresql://postgres:synthetic@db.{TESTING_REF}.supabase.co:5432/postgres?sslmode=verify-full"
             parsed, remote = parse_database_url(testing, remote=True, ca_certificate=str(certificate))
-        self.assertEqual(parsed.hostname, f"db.{TESTING_REF}.supabase.co")
-        self.assertEqual(remote["PGSSLMODE"], "verify-full")
-        self.assertEqual(remote["PGSSLROOTCERT"], str(certificate.resolve()))
-        with self.assertRaises(BackupError):
-            parse_database_url(f"postgresql://postgres:x@db.{PRODUCTION_REF}.supabase.co:5432/postgres?sslmode=verify-full", remote=True, ca_certificate=str(certificate))
-        with self.assertRaises(BackupError):
-            parse_database_url(f"postgresql://postgres:x@db.{TESTING_REF}.supabase.co:5432/postgres?sslmode=require", remote=True, ca_certificate=str(certificate))
-        with self.assertRaises(BackupError):
-            parse_database_url("postgresql://postgres:x@example.invalid/postgres", remote=False)
+            self.assertEqual(parsed.hostname, f"db.{TESTING_REF}.supabase.co")
+            self.assertEqual(remote["PGSSLMODE"], "verify-full")
+            self.assertEqual(remote["PGSSLROOTCERT"], str(certificate.resolve()))
+            pooler_url = f"postgresql://postgres.{TESTING_REF}:synthetic@aws-0-us-east-1.pooler.supabase.com:5432/postgres?sslmode=verify-full"
+            pooler, session = parse_database_url(pooler_url, remote=True, ca_certificate=str(certificate))
+            self.assertEqual(pooler.hostname, "aws-0-us-east-1.pooler.supabase.com")
+            self.assertEqual(session["PGUSER"], f"postgres.{TESTING_REF}")
+            self.assertEqual(session["PGPORT"], "5432")
+            self.assertEqual(session["PGSSLMODE"], "verify-full")
+            with self.assertRaises(BackupError):
+                parse_database_url(f"postgresql://postgres:x@db.{PRODUCTION_REF}.supabase.co:5432/postgres?sslmode=verify-full", remote=True, ca_certificate=str(certificate))
+            with self.assertRaises(BackupError):
+                parse_database_url(f"postgresql://postgres:{TESTING_REF}:synthetic@aws-0-us-east-1.pooler.supabase.com:5432/postgres?sslmode=verify-full", remote=True, ca_certificate=str(certificate))
+            with self.assertRaises(BackupError):
+                parse_database_url(f"postgresql://postgres.{TESTING_REF}:synthetic@aws-0-us-east-1.pooler.supabase.com:6543/postgres?sslmode=verify-full", remote=True, ca_certificate=str(certificate))
+            with self.assertRaises(BackupError):
+                parse_database_url(f"postgresql://postgres:x@db.{TESTING_REF}.supabase.co:5432/postgres?sslmode=require", remote=True, ca_certificate=str(certificate))
+            with self.assertRaises(BackupError):
+                parse_database_url("postgresql://postgres:x@example.invalid/postgres", remote=False)
 
     def test_remote_tls_fails_closed_for_missing_or_invalid_ca(self):
         url = f"postgresql://postgres:synthetic@db.{TESTING_REF}.supabase.co/postgres?sslmode=verify-full"
