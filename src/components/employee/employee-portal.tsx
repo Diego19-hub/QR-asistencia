@@ -11,6 +11,7 @@ import Link from "next/link";
 import { EmployeeAdjustments } from "@/components/employee/employee-adjustments";
 import { AttendanceNotificationCenter } from "@/components/notifications/attendance-notification-center";
 import { EmployeeLaborHistory } from "@/components/employee/employee-labor-history";
+import { LegalDocumentLinks } from "@/components/legal/legal-document-links";
 
 type PortalPayload = {
   linked: boolean;
@@ -51,7 +52,7 @@ function timestamp(value: string | null | undefined, timezone?: string | null) {
   return value ? new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeStyle: "short", ...(timezone ? { timeZone: timezone } : {}) }).format(new Date(value)) : "—";
 }
 
-export function EmployeePortal() {
+export function EmployeePortal({ legalDocumentsAvailable = false }: { legalDocumentsAvailable?: boolean }) {
   const searchParams = useSearchParams();
   const [payload, setPayload] = useState<PortalPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -156,6 +157,9 @@ export function EmployeePortal() {
       </> : null}
     </div>
     <nav aria-label="Navegación móvil" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-8 border-t border-slate-200 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">{tabs.map(({ id, label, mobileLabel, icon: Icon }) => <button key={id} type="button" onClick={() => selectTab(id)} aria-label={label} title={label} aria-current={tab === id ? "page" : undefined} className={`flex min-w-0 min-h-16 flex-col items-center justify-center gap-1 whitespace-nowrap text-[9px] font-semibold leading-none ${tab === id ? "text-blue-700" : "text-slate-500"}`}><Icon size={18} /><span>{mobileLabel}</span></button>)}</nav>
+    <footer className="mx-auto max-w-5xl px-4 py-5 sm:px-6">
+      <LegalDocumentLinks enabled={legalDocumentsAvailable} />
+    </footer>
   </div>;
 }
 

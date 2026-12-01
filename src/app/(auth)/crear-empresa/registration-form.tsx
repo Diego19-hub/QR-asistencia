@@ -11,6 +11,7 @@ import {
   type CompanyRegistrationActionState,
 } from "@/lib/access/company-registration";
 import { completeFirstCompany, registerOwner } from "./actions";
+import { LegalDocumentLinks } from "@/components/legal/legal-document-links";
 
 const initialState: CompanyRegistrationActionState = { status: "idle" };
 
@@ -49,7 +50,7 @@ function CompanyFields({ pending }: { pending: boolean }) {
   </>;
 }
 
-export function OwnerRegistrationForm({ fullName = "" }: { fullName?: string }) {
+export function OwnerRegistrationForm({ fullName = "", legalDocumentsAvailable = false }: { fullName?: string; legalDocumentsAvailable?: boolean }) {
   const [state, action, pending] = useActionState(registerOwner, initialState);
   return <form action={action} className="space-y-4">
     <Message state={state} />
@@ -69,10 +70,11 @@ export function OwnerRegistrationForm({ fullName = "" }: { fullName?: string }) 
     <p className="text-xs leading-5 text-slate-600">Al crear la cuenta, iniciarás sesión automáticamente. No necesitas confirmar tu correo; la empresa y la membresía Owner se guardan juntas.</p>
     <button type="submit" disabled={pending} className="min-h-12 w-full rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white transition hover:bg-blue-800 active:bg-blue-900 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-600/30 disabled:cursor-wait disabled:opacity-60">{pending ? "Creando cuenta…" : "Crear cuenta y empresa"}</button>
     <p className="text-center text-sm text-slate-600">¿Ya tienes cuenta? <Link href="/login" className="font-semibold text-blue-700 underline underline-offset-2">Inicia sesión</Link></p>
+    <LegalDocumentLinks enabled={legalDocumentsAvailable} />
   </form>;
 }
 
-export function FirstCompanyCompletionForm({ fullName = "" }: { fullName?: string }) {
+export function FirstCompanyCompletionForm({ fullName = "", legalDocumentsAvailable = false }: { fullName?: string; legalDocumentsAvailable?: boolean }) {
   const [state, action, pending] = useActionState(completeFirstCompany, initialState);
   return <form action={action} className="space-y-4">
     {fullName ? <p className="rounded-xl bg-blue-50 px-4 py-3 text-sm text-blue-950">Sesión lista para <strong>{fullName}</strong>. El nombre solo se usa como dato de presentación.</p> : null}
@@ -81,5 +83,6 @@ export function FirstCompanyCompletionForm({ fullName = "" }: { fullName?: strin
     <p className="text-xs leading-5 text-slate-600">La empresa y la primera membresía Owner se crean juntas con tu sesión autenticada.</p>
     <button type="submit" disabled={pending} className="min-h-12 w-full rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white transition hover:bg-blue-800 active:bg-blue-900 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-600/30 disabled:cursor-wait disabled:opacity-60">{pending ? "Completando alta…" : "Crear empresa como Owner"}</button>
     <p className="text-center text-sm text-slate-600"><Link href="/login" className="font-semibold text-blue-700 underline underline-offset-2">Volver al inicio de sesión</Link></p>
+    <LegalDocumentLinks enabled={legalDocumentsAvailable} />
   </form>;
 }

@@ -5,6 +5,8 @@ import { selectInitialMembership, type MembershipRole } from "@/lib/access/user-
 import { createClient } from "@/lib/supabase/server";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { arePublicLegalDocumentsAvailable } from "@/lib/legal/public-documents";
+import { LegalDocumentLinks } from "@/components/legal/legal-document-links";
 
 type LoginPageProps = {
   searchParams: Promise<{ error?: string; next?: string; confirmed?: string }>;
@@ -22,6 +24,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
   const { error, next: requestedNext, confirmed } = await searchParams;
   const next = accessReturnDestination(requestedNext);
   const message = error ? errorMessages[error] : undefined;
+  const legalDocumentsAvailable = arePublicLegalDocumentsAvailable();
 
   // Reopen an existing authenticated session directly in its valid role.
   // A pending invitation still takes priority, and a multi-company account
@@ -150,6 +153,9 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
         <p className="mt-3 text-center text-xs leading-5 text-slate-500">
           Si ya perteneces a una empresa, solicita acceso a su administrador.
         </p>
+        <div className="mt-6 border-t border-slate-100 pt-4">
+          <LegalDocumentLinks enabled={legalDocumentsAvailable} />
+        </div>
       </section>
     </main>
   );

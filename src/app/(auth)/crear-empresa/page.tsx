@@ -3,11 +3,13 @@ import { redirect } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
 import { FirstCompanyCompletionForm, OwnerRegistrationForm } from "./registration-form";
+import { arePublicLegalDocumentsAvailable } from "@/lib/legal/public-documents";
 
 type PageProps = { searchParams: Promise<{ error?: string; confirmed?: string }> };
 
 export default async function CreateCompanyPage({ searchParams }: PageProps) {
   const query = await searchParams;
+  const legalDocumentsAvailable = arePublicLegalDocumentsAvailable();
   const supabase = await createClient();
   const { data: auth } = await supabase.auth.getUser();
 
@@ -21,7 +23,7 @@ export default async function CreateCompanyPage({ searchParams }: PageProps) {
         </header>
         {query.confirmed ? <p role="status" className="rounded-xl bg-emerald-50 px-4 py-3 text-sm leading-6 text-emerald-900">Correo confirmado. Inicia sesión para completar la creación de tu empresa.</p> : null}
         {query.error ? <p role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm leading-6 text-rose-800">No fue posible continuar el alta. Inicia sesión y vuelve a intentarlo.</p> : null}
-        <OwnerRegistrationForm />
+        <OwnerRegistrationForm legalDocumentsAvailable={legalDocumentsAvailable} />
       </section>
     </main>;
   }
@@ -65,7 +67,7 @@ export default async function CreateCompanyPage({ searchParams }: PageProps) {
         <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Completar alta de empresa</h1>
         <p className="mt-2 text-base leading-6 text-slate-600">Tu correo ya está confirmado. Registra tu primera empresa; tu identidad recibirá la membresía Owner desde el servidor.</p>
       </header>
-      <FirstCompanyCompletionForm fullName={fullName} />
+      <FirstCompanyCompletionForm fullName={fullName} legalDocumentsAvailable={legalDocumentsAvailable} />
     </section>
   </main>;
 }
