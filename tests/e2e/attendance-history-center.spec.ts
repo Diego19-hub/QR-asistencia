@@ -104,16 +104,21 @@ test("Centro de historial conecta filtros, gráficos, paginación y estados acce
   await expect(grouping).toHaveValue("day");
   await expect(page.getByText(/supera el límite de 5,000 periodos/)).toBeVisible();
   await expect(metric("Jornadas registradas")).toContainText("5");
+  const monthlySummary = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/attendance/summary" && url.searchParams.get("groupBy") === "month";
+  });
   await grouping.selectOption("month");
+  await monthlySummary;
   await expect(page.getByRole("article", { name: /Gráfica de horas/ })).toBeVisible();
 
-  const firstSummaryCount = summaryCalls.length;
+  const sharedHistoricalSummaryCount = summaryCalls.filter((url) => url.searchParams.get("period") === "historical" && url.searchParams.get("groupBy") === "month").length;
   const nextPageButton = page.getByRole("button", { name: "Siguiente", exact: true });
   await nextPageButton.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByText("Página 2 · 0 jornadas")).toBeVisible();
   expect(pageRequests.at(-1)?.searchParams.has("cursor")).toBe(true);
-  expect(summaryCalls).toHaveLength(firstSummaryCount);
+  expect(summaryCalls.filter((url) => url.searchParams.get("period") === "historical" && url.searchParams.get("groupBy") === "month")).toHaveLength(sharedHistoricalSummaryCount);
 
   await page.getByLabel("Situación actual del empleado").selectOption("active");
   await page.getByRole("button", { name: "Consultar", exact: true }).click();

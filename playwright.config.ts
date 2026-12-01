@@ -35,6 +35,7 @@ export default defineConfig({
         "--no-default-browser-check",
         "--use-fake-device-for-media-stream",
         "--use-fake-ui-for-media-stream",
+        ...(process.env.QR004_FAKE_QR_VIDEO_FILE ? [`--use-file-for-fake-video-capture=${process.env.QR004_FAKE_QR_VIDEO_FILE}`] : []),
         "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE ::1",
         ...(process.env.QR004_CHROME_NO_SANDBOX === "1" ? ["--no-sandbox"] : []),
       ],
