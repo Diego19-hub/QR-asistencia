@@ -1,0 +1,23 @@
+/** Held-out synthetic generalization set; excluded from remediation decisions. */
+export const chat0093Generalization = [
+  { id: "G001", profile: "admin", query: "Me aparece que faltan horarios asignados, ¿qué reviso?", expected: "diagnostic", target: "schedules", href: "/admin/horarios" },
+  { id: "G002", profile: "admin", query: "¿Cómo invito a una persona para que vea reportes?", expected: "knowledge", target: "Invitaciones y roles", href: "/admin/configuracion#avanzada" },
+  { id: "G003", profile: "owner", query: "Quiero agregar una sucursal, ¿cuál es el proceso?", expected: "guide", target: "branches", href: "/admin/configuracion" },
+  { id: "G004", profile: "employee", query: "No me sale mi código para checar", expected: "diagnostic", target: "qr_credential", href: "/mi-qr" },
+  { id: "G005", profile: "employee", query: "¿Puedo descargar mis horas extra?", expected: "knowledge", target: "Consultar horas extra", href: "/mi-qr" },
+  { id: "G006", profile: "admin", query: "¿Cómo cambio la sucursal de una asignación?", expected: "knowledge", target: "Horarios", href: "/admin/horarios" },
+  { id: "G007", profile: "supervisor", query: "La cámara pide permiso cada vez, ¿qué hago?", expected: "knowledge", target: "Problemas comunes", href: "/scanner" },
+  { id: "G008", profile: "admin", query: "¿Cuántas personas tienen gafete QR activo?", expected: "clarify", target: null, href: null },
+  { id: "G009", profile: "admin", query: "¿Dónde reviso los retardos del mes?", expected: "knowledge", target: "Reportes y exportación", href: "/admin/reportes" },
+  { id: "G010", profile: "employee", query: "¿Puedo corregir mi checada desde el portal?", expected: "abstain", target: null, href: null },
+  { id: "G011", profile: "admin", query: "No me deja descargar el archivo por el periodo", expected: "diagnostic", target: "reports", href: "/admin/reportes" },
+  { id: "G012", profile: "admin", query: "¿Cómo deshabilito una terminal que ya no usamos?", expected: "knowledge", target: "Terminal autónoma (registro en línea)", href: "/admin/supervisores" },
+  { id: "G013", profile: "public", query: "¿Qué días son obligatorios para todos los empleados?", expected: "abstain", target: null, href: null },
+  { id: "G014", profile: "admin", query: "¿Qué significa que una ausencia sea posible y no confirmada?", expected: "abstain", target: null, href: null },
+  { id: "G015", profile: "employee", query: "¿Puedo ver el historial de otra sucursal?", expected: "abstain", target: null, href: null },
+  { id: "G016", profile: "admin", query: "¿Hay dispositivos autorizados en esta empresa?", expected: "diagnostic", target: "terminals", href: "/admin/supervisores" },
+  { id: "G017", profile: "admin", query: "¿Cómo exporto todas las jornadas sin que se corte?", expected: "knowledge", target: "Reportes y exportación", href: "/admin/reportes" },
+  { id: "G018", profile: "employee", query: "¿Qué hago si olvidé mi PIN?", expected: "abstain", target: null, href: null },
+  { id: "G019", profile: "admin", query: "¿Se guardó la entrada que escaneamos?", expected: "diagnostic", target: "attendance", href: "/admin/asistencias" },
+  { id: "G020", profile: "admin", query: "Reactivar una plantilla eliminada", expected: "abstain", target: null, href: null },
+].map((item) => ({ ...item, condition: { gemini: "disabled", data: "synthetic", history: [], page: null } }));

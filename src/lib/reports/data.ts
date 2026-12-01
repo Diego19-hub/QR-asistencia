@@ -6,8 +6,8 @@ import { fetchAllCursorPages, REPORT_PAGE_SIZE, type CursorPage } from "@/lib/re
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const uuidSchema = z.string().uuid();
-const MAX_DAYS = 366;
-const MAX_ROWS = 5000;
+export const MAX_DAYS = 366;
+export const MAX_ROWS = 5000;
 
 export type ReportFilters = {
   from: string;
