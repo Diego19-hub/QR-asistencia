@@ -5,8 +5,8 @@ SELECT plan(26);
 -- current isolated schema, including the reviewed scanner auto-authorization RPC.
 -- Attendance and PIN RPCs are inspected here only.
 SELECT is((SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-  WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')),82,
-  'effective application catalog contains 82 SECURITY DEFINER functions');
+  WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')),91,
+  'effective application catalog contains 91 SECURITY DEFINER functions including terminal context and offline capability RPCs');
 SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')
     AND pg_get_userbyid(p.proowner)<>'postgres'),
@@ -15,10 +15,15 @@ SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pro
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')
     AND NOT coalesce(p.proconfig,'{}'::text[]) @> ARRAY['search_path=""']),
   'all application SECURITY DEFINER functions pin an empty search_path');
-SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-  WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')
-    AND has_function_privilege('anon',p.oid,'EXECUTE')),
-  'anon cannot execute any application SECURITY DEFINER function');
+SELECT ok((SELECT count(*)=3 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+  WHERE p.prosecdef AND p.prokind='f' AND n.nspname='public' AND has_function_privilege('anon',p.oid,'EXECUTE'))
+  AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')
+      AND has_function_privilege('anon',p.oid,'EXECUTE')
+      AND p.proname NOT IN ('scan_autonomous_attendance_terminal','confirm_autonomous_attendance_terminal',
+        'get_autonomous_attendance_terminal_context'))
+  AND NOT has_function_privilege('anon','public.get_autonomous_terminal_offline_manifest(text)','EXECUTE'),
+  'anon EXECUTE is limited to scan, confirm and terminal context; the offline manifest stays blocked');
 SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')
@@ -26,8 +31,8 @@ SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pro
   'PUBLIC has no direct EXECUTE grant on application SECURITY DEFINER functions');
 SELECT is((SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname='public'
-    AND has_function_privilege('authenticated',p.oid,'EXECUTE')),53,
-  'the 53 public application RPCs are callable by authenticated and enforce their own authorization');
+    AND has_function_privilege('authenticated',p.oid,'EXECUTE')),56,
+  'the 56 authenticated public application RPCs (including QR-039 terminal administration) enforce their own authorization');
 SELECT ok((SELECT count(*)=7 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname='private'
     AND has_function_privilege('authenticated',p.oid,'EXECUTE')

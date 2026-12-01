@@ -71,6 +71,7 @@ El Administrador trabaja dentro de la empresa seleccionada y de los permisos efe
 3. Usa la lista para localizar un expediente y pulsa **Ver expediente**. El directorio no muestra NSS ni RFC completos.
 4. En el expediente puedes completar o editar esos datos con los demás datos laborales. El NSS se muestra parcialmente oculto y el RFC personal enmascarado; al editar, el formulario presenta los valores para que un rol autorizado pueda corregirlos.
 5. Las credenciales QR se emiten o regeneran desde la administración; regenerar invalida la anterior.
+6. Para una baja lógica, usa **Desactivar** en el directorio y confirma. La opción **Reactivar** vuelve a habilitar un expediente inactivo. La baja conserva su historial de asistencia; no uses la baja para desvincular una cuenta por error.
 
 El NSS y el RFC personal son datos sensibles. Se consultan mediante una operación de servidor para Owner/Administrador con permiso de lectura de empleados; no aparecen en listados, reportes o mensajes de error. Los registros existentes pueden completar el NSS en el expediente. La razón social de empresa es opcional.
 
@@ -87,7 +88,9 @@ El Administrador puede administrar roles no propietarios conforme a la política
 
 ### Sucursales
 
-Abre **Configuración → Sucursales**. Crea o edita una sucursal y configura su zona horaria; puedes activar o desactivar sucursales según los permisos. Los horarios y accesos de supervisores deben asociarse a una sucursal activa de la empresa.
+1. Abre **Configuración → Sucursales** (`/admin/configuracion`).
+2. Crea o edita la sucursal y configura su zona horaria.
+3. Activa o desactiva la sucursal según los permisos disponibles. Los horarios y accesos de Supervisores deben asociarse a una sucursal activa de la empresa.
 
 ### Horarios
 
@@ -96,6 +99,8 @@ Abre **Configuración → Sucursales**. Crea o edita una sucursal y configura su
 3. Guarda la plantilla.
 4. Usa la opción de asignación para elegir una plantilla, una sucursal, uno o varios empleados y las fechas de vigencia.
 5. Revisa el historial o calendario que ofrece la pantalla para confirmar la asignación.
+6. Para volver a habilitar una plantilla inactiva, usa **Activar** en su tarjeta. Para dejar de usarla, usa **Desactivar**; las asignaciones previas se conservan.
+7. **Eliminar** puede rechazarse si la plantilla tiene asignaciones u otras referencias; conserva el historial. Si la eliminación queda bloqueada, desactívala y consulta el alcance antes de cambiar asignaciones existentes.
 
 El servidor valida que sucursal y empleados pertenezcan a la empresa seleccionada y que la sucursal esté activa. La disponibilidad concreta de cada acción depende del permiso `schedules.manage`.
 
@@ -128,23 +133,58 @@ El servidor valida la sesión de Supervisor, empresa, sucursal, dispositivo y es
 
 **Resultado esperado:** la pantalla confirma el movimiento aceptado o presenta un error si falta autorización, la credencial no es válida o la secuencia no corresponde. El Empleado muestra su QR y no registra su propio movimiento desde `/mi-qr`.
 
+### Terminal autónoma (registro en línea)
+
+La terminal es un navegador autorizado para una sola empresa y sucursal; no inicia sesión como Supervisor. Requiere conexión a internet para validar cada operación.
+
+1. Un Owner o Administrador con permiso efectivo `devices.manage` abre **Supervisores y dispositivos** (`/admin/supervisores`), escribe el nombre de la terminal, selecciona una sucursal activa y pulsa **Autorizar terminal**.
+2. En el dispositivo que funcionará como terminal, abre `/terminal`, pulsa **Escanear QR de vinculación** y apunta a la pantalla administrativa. El QR contiene una credencial secreta: muéstrala solo al dispositivo administrado; no la fotografíes ni compartas. Se muestra una sola vez y desaparece de la pantalla en dos minutos. Si se cerró sin vincular, revoca la terminal y autoriza una nueva.
+3. Permite el acceso a la cámara. La terminal muestra la sucursal autorizada. Pulsa **Iniciar escáner** y escanea el QR digital o gafete impreso vigente del empleado.
+4. Si la empresa requiere PIN, el empleado lo introduce en la terminal. Selecciona el movimiento permitido y confirma. Espera el mensaje del servidor antes de considerar registrado el movimiento.
+5. Para bloquearla, un Owner o Administrador con `devices.manage` vuelve a `/admin/supervisores` y usa **Revocar**. Una terminal revocada deja de registrar en la siguiente consulta al servidor; si el estado muestra terminal no autorizada, no intentes registrar movimientos.
+
+La terminal usa el motor de asistencia existente y conserva la procedencia del dispositivo. La función offline está **suspendida y deshabilitada**: si se pierde la conexión, no registres ni consideres confirmada una captura; espera a recuperar conexión. La sincronización de capturas no está disponible. QR-042 fue reportada como probada manualmente por el propietario, pero este manual no acredita pruebas de hardware o cámara en cada dispositivo.
+
 ## 5. Empleado: perfil, horario, historial, horas extra y QR
 
 Abre `/mi-qr` con una sesión activa y una membresía de Empleado vinculada a un expediente activo.
 
-El portal tiene estas secciones:
+El portal organiza la información laboral en secciones:
 
-- **Inicio:** muestra el estado de la jornada reciente, el identificador del expediente y el resumen de tiempo.
-- **Mi horario:** muestra la asignación vigente, días, horas y descansos configurados. Si no hay asignación, consulta a la administración.
-- **Asistencias:** consulta jornadas recientes, movimientos, tiempos y cálculos. Puedes usar la paginación si hay más resultados.
-- **Horas extra:** muestra excedente detectado y tiempo autorizado o pendiente por separado. Un excedente detectado no significa que esté autorizado.
-- **Mi credencial / Mi QR:** muestra el QR propio cuando hay una credencial activa recuperable. Si aún no se emitió, está revocada o no se puede recuperar, pide a la administración que emita o regenere la credencial.
+### Consultar mi horario e historial
+
+1. Abre **Mi horario** para revisar asignación vigente, días, horas y descansos configurados. Si no hay asignación, consulta a la administración.
+2. Abre **Asistencias** para revisar jornadas recientes, movimientos, tiempos y cálculos; usa la paginación cuando haya más resultados.
 
 Mostrar el QR no registra asistencia ni solicita PIN. La asistencia se registra mediante un escáner autorizado. El portal solo carga el expediente vinculado a tu propia membresía; si el perfil no está vinculado, solicita a la administración que revise la asociación.
 
 Si tienes más de un expediente asociado a membresías activas, el portal puede mostrar un selector para cambiar entre las opciones autorizadas.
 
+### Consultar horas extra
+
+1. Abre **Horas extra** para distinguir excedente detectado de tiempo autorizado o pendiente. Un excedente detectado no significa que esté autorizado.
+
+### Consultar mi credencial QR
+
+1. En `/mi-qr`, abre **Mi credencial / Mi QR**.
+2. Consulta el QR propio si aparece una credencial activa y recuperable.
+3. Si no aparece, está revocado o no se puede recuperar, solicita a la administración que emita o regenere la credencial.
+
+Mostrar el QR no registra asistencia ni solicita PIN. El portal solo permite consultar el QR propio de la membresía activa vinculada.
+
 **Resultado esperado:** el Empleado ve solo los expedientes vinculados a sus membresías activas; no administra horarios ni asistencias desde este portal. Owner, Administrador y Supervisor no usan `/mi-qr` salvo que también tengan una membresía activa de Empleado.
+
+### Gafete físico QR
+
+El gafete es una presentación imprimible de la credencial QR del empleado; usa el mismo QR que su credencial digital, no un código distinto.
+
+1. Abre **Empleados** (`/admin/empleados`) y selecciona el expediente autorizado.
+2. Abre **Credencial QR** y revisa el estado. Emite o recupera un QR activo si la opción está disponible.
+3. Descarga el gafete como PNG o PDF, o abre **Imprimir**.
+4. Al emitir un reemplazo, retira los gafetes anteriores y distribuye el nuevo al empleado correcto; el código anterior deja de servir.
+5. Si la credencial está revocada o sin emitir, solicita una emisión autorizada. No publiques la imagen: identifica al empleado y el QR es personal.
+
+La recuperación puede no estar disponible si la clave de cifrado del servidor no está configurada o si el QR antiguo se emitió antes del mecanismo de recuperación. En ese caso, solicita al administrador que revise la configuración o regenere la credencial; una regeneración invalida la anterior. La existencia de la opción de impresión está comprobada en el código, no la calidad de impresión de una impresora concreta.
 
 ## 6. Configuración del PIN
 
@@ -197,6 +237,9 @@ Abre **Asistencias → Horas extra** (`/admin/horas-extra`) para consultar exced
 - **El escáner dice que el dispositivo no está autorizado o que falta una actualización:** actualiza la comprobación. Si el mensaje persiste, solicita que revisen la membresía, sucursal y migraciones requeridas para el entorno. No se resuelve aprobando un dispositivo de otra empresa.
 - **El QR dice “Aún no emitida”, está revocado o no aparece:** solicita a la administración que emita o regenere tu credencial. La regeneración invalida la credencial anterior.
 - **El escáner solicita un PIN:** la empresa tiene activado el requisito. Si no tienes PIN o no debería solicitarse, pide al Owner o Administrador con permiso `company.manage` que revise **Configuración → Asistencia**.
+- **La terminal autónoma dice que no está autorizada:** comprueba que el QR de vinculación se escaneó desde `/terminal`, que la sucursal siga activa y que la terminal no haya sido revocada. Si el código ya no se muestra, autoriza una terminal nueva; no compartas la credencial anterior.
+- **La terminal perdió internet:** los registros offline están deshabilitados. No des por registrada la asistencia; espera conexión y vuelve a consultar al servidor.
+- **No puedo recuperar, descargar o imprimir el QR:** comprueba que la credencial esté activa y permite ventanas emergentes al imprimir. Si aparece un error de recuperación, contacta al administrador; puede necesitar regenerar la credencial, lo que invalida el QR anterior.
 - **Configuración muestra “No fue posible cargar los datos” o un error de servicio:** actualiza una vez. Si persiste, contacta a la administración con el nombre de la pantalla y el mensaje visible; no envíes capturas con datos personales o secretos.
 - **No aparece tu expediente en Mi QR:** pide que verifiquen que tu membresía de Empleado esté vinculada al expediente correcto y que el expediente esté activo.
 

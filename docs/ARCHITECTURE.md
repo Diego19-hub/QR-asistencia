@@ -9,6 +9,7 @@ Aplicación Next.js con App Router bajo `src/app`, componentes de interfaz en `s
 - **Acceso:** login, callback/confirmación de Auth, invitaciones y selección de empresa (`src/app/(auth)`, `src/lib/access`).
 - **Administración:** panel, empleados, supervisores, horarios, asistencias, horas extra, reportes y configuración (`src/app/(admin)`, `src/components/admin`).
 - **Supervisión:** escáner QR móvil y contexto/dispositivos autorizados (`src/app/(supervisor)`, rutas API de supervisor).
+- **Terminales autónomas:** identidad revocable en `authorized_devices`; las RPC anon-only de QR-040 derivan el alcance de la credencial y delegan al motor SQL de asistencia existente. `/terminal` completa el emparejamiento QR de QR-041 con cookie bearer `HttpOnly`, `Secure` en HTTPS, `SameSite=Strict` y de ruta limitada, y reutiliza ZXing para escaneos consecutivos. Las rutas de sesión llaman la RPC de contexto y asistencia revalidando vigencia; no crean Auth humano ni permiten acceso administrativo. No hay cola/offline. Los eventos guardan `device_id` y no fijan `recorded_by`.
 - **Portal de empleado:** credenciales QR y autoservicio (`src/app/(employee)`, `src/lib/employee`).
 - **API:** endpoints agrupados por dominio bajo `src/app/api`.
 - **Persistencia:** migraciones, políticas, funciones y pruebas SQL bajo `supabase/`; los clientes SSR/browser están en `src/lib/supabase`.

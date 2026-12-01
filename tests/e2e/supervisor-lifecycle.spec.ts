@@ -241,3 +241,104 @@ test("invitación de supervisor, sucursal y dispositivo completan su ciclo sin r
     await otherSupervisorContext.close();
   }
 });
+
+test("owner administra una terminal y recibe la credencial solo como QR temporal", async ({ browser, qr }) => {
+  const adminContext = await browser.newContext();
+  await qr.guardBrowserOrigins(adminContext);
+  const page = await adminContext.newPage();
+  const requestUrls: string[] = [];
+  page.on("request", (request) => requestUrls.push(request.url()));
+  try {
+    await qr.signIn(page, qr.fixture("ADMIN_EMAIL"), qr.fixture("ADMIN_PASSWORD"));
+    await expect(page).toHaveURL(/\/admin(?:\?|$)/);
+    const companyId = qr.fixture("COMPANY_A_ID");
+    const endpoint = new URL(`/api/supervisor-devices?companyId=${companyId}`, qr.baseUrl);
+
+    const branchesResponse = await adminContext.request.get(new URL(`/api/branches?companyId=${companyId}`, qr.baseUrl).href);
+    const branchesPayload = await branchesResponse.json();
+    expect(branchesResponse.status()).toBe(200);
+    const branch = (branchesPayload.items ?? []).find((item: { id: string; active: boolean }) => item.id === qr.fixture("BRANCH_A_ID") && item.active);
+    expect(branch).toBeTruthy();
+
+    const foreignBranchAttempt = await adminContext.request.post(endpoint.href, {
+      data: { deviceType: "autonomous_terminal", label: "QR041 cross branch", branchId: qr.fixture("BRANCH_B_ID") },
+    });
+    expect(foreignBranchAttempt.status()).toBe(422);
+
+    await page.goto("/admin/supervisores");
+    await expect(page.getByRole("heading", { name: "Supervisores y dispositivos" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Terminales autónomas" })).toBeVisible();
+    const label = "QR041 terminal " + randomUUID().slice(0, 8);
+    await page.getByLabel("Nombre de la terminal").fill(label);
+    const terminalBranchSelect = page.locator("form select");
+    await expect(terminalBranchSelect.locator(`option[value="${branch.id}"]`)).toHaveCount(1);
+    await terminalBranchSelect.selectOption(branch.id);
+    const createResponsePromise = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/api/supervisor-devices" && response.request().method() === "POST");
+    await page.getByRole("button", { name: "Autorizar terminal" }).click();
+    const createResponse = await createResponsePromise;
+    expect(createResponse.status()).toBe(201);
+    expect(createResponse.headers()["cache-control"]).toContain("no-store");
+    const created = await createResponse.json();
+    const secret = created.terminal.credential as string;
+    const terminalId = created.terminal.id as string;
+    expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    if (!(await page.getByRole("dialog").isVisible())) {
+      const alerts = (await page.getByRole("alert").allTextContents()).join(" | ");
+      throw new Error(`La interfaz no abrió la vinculación QR: ${alerts || "sin mensaje de error visible"}`);
+    }
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.locator("canvas[aria-label='Código secreto para vincular esta terminal']")).toBeVisible();
+    expect(await page.locator("canvas[aria-label='Código secreto para vincular esta terminal']").evaluate((canvas: HTMLCanvasElement) => canvas.width)).toBeGreaterThan(0);
+    expect(page.url()).not.toContain(secret);
+    expect(requestUrls.some((url) => url.includes(secret))).toBe(false);
+    expect(await page.locator("body").innerText()).not.toContain(secret);
+    const browserStorageHasSecret = await page.evaluate(() =>
+      [...Object.values(localStorage), ...Object.values(sessionStorage)].some((value) => /^[A-Za-z0-9_-]{43}$/.test(value)));
+    expect(browserStorageHasSecret).toBe(false);
+
+    const metadataResponse = await adminContext.request.get(endpoint.href);
+    const metadataPayload = await metadataResponse.json();
+    expect(metadataResponse.status()).toBe(200);
+    const metadata = metadataPayload.autonomousTerminals.find((item: { id: string }) => item.id === terminalId);
+    expect(metadata).toMatchObject({ id: terminalId, label, branchId: branch.id, branchName: branch.name, active: true });
+    expect(metadata).not.toHaveProperty("credential");
+
+    await page.getByRole("button", { name: "Cerrar y borrar código" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.locator("canvas[aria-label='Código secreto para vincular esta terminal']")).toHaveCount(0);
+
+    const deleteUrl = new URL(`/api/supervisor-devices/${terminalId}?deviceType=autonomous_terminal&companyId=${companyId}`, qr.baseUrl);
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await page.getByRole("button", { name: `Revocar terminal ${label}` }).click();
+    const unchanged = await adminContext.request.get(endpoint.href).then((response) => response.json());
+    expect(unchanged.autonomousTerminals.find((item: { id: string }) => item.id === terminalId).active).toBe(true);
+
+    page.once("dialog", (dialog) => void dialog.accept());
+    const revokeResponsePromise = page.waitForResponse((response) =>
+      response.url() === deleteUrl.href && response.request().method() === "DELETE");
+    await page.getByRole("button", { name: `Revocar terminal ${label}` }).click();
+    const revokeResponse = await revokeResponsePromise;
+    expect(revokeResponse.status()).toBe(200);
+    await expect(page.getByText(`${label} · ${branch.name}`)).toBeVisible();
+    await expect(page.getByText(/Revocada · Alta/)).toBeVisible();
+    const finalPayload = await adminContext.request.get(endpoint.href).then((response) => response.json());
+    expect(finalPayload.autonomousTerminals.find((item: { id: string }) => item.id === terminalId)).toMatchObject({ active: false, revokedAt: expect.any(String) });
+
+    const forbiddenContext = await browser.newContext();
+    await qr.guardBrowserOrigins(forbiddenContext);
+    const forbiddenPage = await forbiddenContext.newPage();
+    try {
+      await qr.signIn(forbiddenPage, qr.fixture("SUPERVISOR_EMAIL"), qr.fixture("SUPERVISOR_PASSWORD"));
+      await expect(forbiddenPage).toHaveURL(/\/scanner(?:\?|$)/);
+      const forbiddenResponse = await forbiddenContext.request.post(endpoint.href, {
+        data: { deviceType: "autonomous_terminal", label: "QR041 forbidden", branchId: branch.id },
+      });
+      expect(forbiddenResponse.status()).toBe(403);
+    } finally {
+      await forbiddenContext.close();
+    }
+  } finally {
+    await adminContext.close();
+  }
+});

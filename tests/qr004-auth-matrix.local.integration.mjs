@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* Local-only disposable Supabase authorization matrix. Never links a remote project. */
 import assert from "node:assert/strict";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { cp, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -23,9 +23,15 @@ const e2eGrep = e2eGrepIndex >= 0 ? process.argv[e2eGrepIndex + 1] : undefined;
 const attendanceCalendarE2eOnly = e2eOnly && /calendario laboral recorre filtros/i.test(e2eGrep ?? "");
 const attendancePersonalHistoryE2eOnly = e2eOnly && /historial personal del trabajador/i.test(e2eGrep ?? "");
 const attendanceCorrectionsE2eOnly = e2eOnly && /corrección y disputa recorren/i.test(e2eGrep ?? "");
+const autonomousTerminalE2eOnly = e2eOnly && /terminal autónoma/i.test(e2eGrep ?? "")
+  && /(registra asistencias|suspende captura offline)/i.test(e2eGrep ?? "");
+const autonomousTerminalOfflineE2eOnly = e2eOnly && /terminal autónoma conserva capturas offline/i.test(e2eGrep ?? "");
 const attendanceDossierE2eOnly = e2eOnly && (!e2eGrep || /expediente/i.test(e2eGrep) || e2eBaseOnly) && !attendancePersonalHistoryE2eOnly;
 const performanceOnly = process.argv.includes("--performance-only");
 const supervisorDeviceRlsOnly = process.argv.includes("--supervisor-device-rls-only");
+const autonomousTerminalOnly = process.argv.includes("--autonomous-terminal-only");
+const autonomousTerminalContextOnly = process.argv.includes("--autonomous-terminal-context-only");
+const autonomousTerminalOfflineOnly = process.argv.includes("--autonomous-terminal-offline-only");
 const privilegedRpcAuditOnly = process.argv.includes("--privileged-rpc-audit-only");
 const phase9RpcOnly = process.argv.includes("--phase9-rpc-auth-only");
 const rpcSecurityCiOnly = process.argv.includes("--rpc-security-ci-only");
@@ -41,7 +47,7 @@ const attendanceObligationsOnly = process.argv.includes("--attendance-obligation
 const attendanceClassificationOnly = process.argv.includes("--attendance-classification-only");
 const employeePortalOnly = process.argv.includes("--employee-portal-only");
 const attendanceIntegrityOnly = process.argv.includes("--attendance-integrity-only");
-const isolatedModes = [supervisorDeviceRlsOnly, privilegedRpcAuditOnly, phase9RpcOnly, rpcSecurityCiOnly, phase10ResidualOnly, authorizationRacesOnly, companyRegistrationOnly, companySensitiveDataOnly, employeeCredentialRecoveryOnly, attendanceImmutabilityOnly, attendanceHistoryOnly, attendanceObligationsOnly, attendanceClassificationOnly, employeePortalOnly, attendanceIntegrityOnly].filter(Boolean);
+const isolatedModes = [supervisorDeviceRlsOnly, autonomousTerminalOnly, autonomousTerminalContextOnly, autonomousTerminalOfflineOnly, privilegedRpcAuditOnly, phase9RpcOnly, rpcSecurityCiOnly, phase10ResidualOnly, authorizationRacesOnly, companyRegistrationOnly, companySensitiveDataOnly, employeeCredentialRecoveryOnly, attendanceImmutabilityOnly, attendanceHistoryOnly, attendanceObligationsOnly, attendanceClassificationOnly, employeePortalOnly, attendanceIntegrityOnly].filter(Boolean);
 assert.ok(isolatedModes.length <= 1 && !(isolatedModes.length && (e2eOnly || performanceOnly)), "isolated security modes cannot be combined with another mode");
 assert.ok(!e2eBaseOnly || (e2eOnly && !e2eGrep), "base E2E mode requires the broad local E2E run without a custom grep");
 const browserOnly = e2eOnly || performanceOnly;
@@ -50,6 +56,12 @@ const projectId = `qr004_disposable_${randomBytes(6).toString("hex")}`;
 // The local fixture key uses the same 64-hex format as production configuration.
 // It is generated per run, passed only to the disposable Next process, and redacted.
 const qrCredentialEncryptionKey = randomBytes(32).toString("hex");
+const offlineSigningPair = autonomousTerminalOfflineE2eOnly ? generateKeyPairSync("ed25519") : null;
+const offlineSigningKeyEnv = offlineSigningPair ? {
+  QR_OFFLINE_SIGNING_KEY_ID: "qr-e2e-ephemeral-v1",
+  QR_OFFLINE_SIGNING_PRIVATE_KEY_BASE64: Buffer.from(offlineSigningPair.privateKey.export({ type: "pkcs8", format: "pem" })).toString("base64"),
+  QR_OFFLINE_SIGNING_PUBLIC_KEY_BASE64: Buffer.from(offlineSigningPair.publicKey.export({ type: "spki", format: "pem" })).toString("base64"),
+} : {};
 // Keep Mailpit enabled. Auth invite email is captured locally and cannot leave this stack.
 const excluded = "realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor";
 const auditOnlyExcluded = "gotrue,realtime,storage-api,imgproxy,kong,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor,mailpit";
@@ -66,11 +78,20 @@ const generalSuites = [
   "employee_credentials_test.sql",
   "create_additional_company_test.sql",
   "first_company_registration_test.sql",
+  "autonomous_terminal_authorization_test.sql",
+  "autonomous_terminal_attendance_test.sql",
+  "autonomous_terminal_context_test.sql",
+  "autonomous_terminal_offline_capabilities_test.sql",
   "qr004_scanner_authorization_test.sql",
   "schedule_integrity_test.sql",
 ];
 const rpcSecurityCiSuites = [
   "qr007_supervisor_device_rls_test.sql",
+  "autonomous_terminal_authorization_test.sql",
+  "autonomous_terminal_attendance_test.sql",
+  "autonomous_terminal_context_test.sql",
+  "autonomous_terminal_offline_capabilities_test.sql",
+  "qr004_scanner_authorization_test.sql",
   "qr004_privileged_rpc_authorization_test.sql",
   "qr004_phase9_rpc_authorization_test.sql",
 ];
@@ -91,13 +112,18 @@ const employeePortalSuites = ["employee_portal_rls_behavior_test.sql"];
 const employeePortalExpected = new Map([["employee_portal_rls_behavior_test.sql", 35]]);
 const attendanceIntegritySuites = ["attendance_integrity_test.sql"];
 const attendanceIntegrityExpected = new Map([["attendance_integrity_test.sql", 45]]);
-const suites = supervisorDeviceRlsOnly ? ["qr007_supervisor_device_rls_test.sql"]
+const suites = autonomousTerminalOfflineOnly ? ["autonomous_terminal_offline_capabilities_test.sql"] : autonomousTerminalContextOnly ? ["autonomous_terminal_context_test.sql"] : autonomousTerminalOnly ? ["autonomous_terminal_authorization_test.sql", "autonomous_terminal_attendance_test.sql"] : supervisorDeviceRlsOnly ? ["qr007_supervisor_device_rls_test.sql"]
   : privilegedRpcAuditOnly ? ["qr004_privileged_rpc_authorization_test.sql", "qr007_supervisor_device_rls_test.sql"]
     : phase9RpcOnly ? ["qr004_phase9_rpc_authorization_test.sql"]
       : rpcSecurityCiOnly ? rpcSecurityCiSuites
         : phase10ResidualOnly ? phase10ResidualSuites : authorizationRacesOnly ? [] : companyRegistrationOnly ? companyRegistrationSuites : companySensitiveDataOnly ? companySensitiveDataSuites : employeeCredentialRecoveryOnly ? employeeCredentialRecoverySuites : attendanceImmutabilityOnly ? attendanceImmutabilitySuites : attendanceClassificationOnly ? attendanceClassificationSuites : attendanceObligationsOnly ? attendanceObligationSuites : employeePortalOnly ? employeePortalSuites : attendanceIntegrityOnly ? attendanceIntegritySuites : attendanceHistoryOnly ? [] : generalSuites;
 const rpcSecurityCiExpected = new Map([
   ["qr007_supervisor_device_rls_test.sql", 50],
+  ["autonomous_terminal_authorization_test.sql", 50],
+  ["autonomous_terminal_attendance_test.sql", 29],
+  ["autonomous_terminal_context_test.sql", 9],
+  ["autonomous_terminal_offline_capabilities_test.sql", 13],
+  ["qr004_scanner_authorization_test.sql", 15],
   ["qr004_privileged_rpc_authorization_test.sql", 26],
   ["qr004_phase9_rpc_authorization_test.sql", 62],
 ]);
@@ -110,6 +136,7 @@ const resendFailRecipients = new Set();
 let invitationFlowFixtures;
 let attendanceSessionA, attendanceSessionB, foreignBranchSession;
 let disputeAdjustmentId;
+let autonomousTerminalE2eFixtures;
 
 function safeCli(args, timeout = 900_000) {
   const env = { ...process.env, SUPABASE_TELEMETRY_DISABLED: "1", CI: "1" };
@@ -148,10 +175,35 @@ async function freePortBlock() {
 }
 
 function dockerResources(kind) {
-  const args = kind === "containers" ? ["container", "ls", "-a", "--format", "{{.Names}}"]
-    : kind === "volumes" ? ["volume", "ls", "--format", "{{.Name}}"]
-      : ["network", "ls", "--format", "{{.Name}}"];
-  return execFileSync("docker", args, { encoding: "utf8" }).trim().split(/\r?\n/).filter(Boolean);
+  const args = kind === "containers" ? ["container", "ls", "-aq", "--no-trunc"]
+    : kind === "volumes" ? ["volume", "ls", "-q"]
+      : ["network", "ls", "-q"];
+  const ids = execFileSync("docker", args, { encoding: "utf8" }).trim().split(/\r?\n/).filter(Boolean);
+  if (!ids.length) return [];
+  const dockerKind = kind === "containers" ? "container" : kind === "volumes" ? "volume" : "network";
+  const inspected = JSON.parse(execFileSync("docker", [dockerKind, "inspect", ...ids], { encoding: "utf8" }));
+  return inspected.map((resource) => ({
+    id: kind === "volumes" ? resource.Name : resource.Id,
+    name: resource.Name,
+    labels: kind === "containers" ? resource.Config?.Labels ?? {} : resource.Labels ?? {},
+  }));
+}
+
+function removeOwnedDockerResources(kind, baseline) {
+  const current = dockerResources(kind);
+  const baselineIds = new Set(baseline.map((resource) => resource.id));
+  const owned = current.filter((resource) => {
+    if (baselineIds.has(resource.id)) return false;
+    const labels = resource.labels;
+    const projectMatches = labels["com.supabase.cli.project"] === projectId
+      && labels["com.docker.compose.project"] === projectId;
+    const workdirMatches = kind !== "containers" || labels["com.supabase.cli.workdir"] === join(temp, "project");
+    return projectMatches && workdirMatches;
+  });
+  if (owned.length) {
+    const dockerKind = kind === "containers" ? "container" : kind === "volumes" ? "volume" : "network";
+    execFileSync("docker", [dockerKind, "rm", ...(kind === "containers" ? ["--force"] : []), ...owned.map((resource) => resource.id)], { stdio: "pipe" });
+  }
 }
 
 function dockerHostPorts() {
@@ -270,7 +322,7 @@ async function runAttendanceConcurrencyCheck() {
 }
 function safeServerOutput() {
   let output = appOutput;
-  for (const secret of [anonKey, serviceKey, dbUrl, qrCredentialEncryptionKey]) if (secret) output = output.split(secret).join("[redacted]");
+  for (const secret of [anonKey, serviceKey, dbUrl, qrCredentialEncryptionKey, offlineSigningKeyEnv.QR_OFFLINE_SIGNING_PRIVATE_KEY_BASE64]) if (secret) output = output.split(secret).join("[redacted]");
   return output.replace(/https?:\/\/[^\s)]+/g, "[url]").split(/\r?\n/).filter(Boolean).slice(-8).join(" | ").slice(0, 700) || "no diagnostic";
 }
 async function waitForNext(url) {
@@ -282,11 +334,26 @@ async function waitForNext(url) {
   }
   throw new Error("temporary Next.js server did not become ready");
 }
+async function writeFakeQrCameraVideo(qrValue, destination) {
+  const qrModule = await import("qrcode");
+  const sharpModule = await import("sharp");
+  const png = await qrModule.default.toBuffer(qrValue, { errorCorrectionLevel: "M", margin: 4, width: 480 });
+  const { data: luma, info } = await sharpModule.default(png)
+    .resize(640, 480, { fit: "contain", kernel: "nearest", background: { r: 255, g: 255, b: 255 } })
+    .greyscale().raw().toBuffer({ resolveWithObject: true });
+  assert.equal(info.width, 640); assert.equal(info.height, 480); assert.equal(info.channels, 1);
+  const chroma = Buffer.alloc(320 * 240, 128);
+  const header = Buffer.from("YUV4MPEG2 W640 H480 F30:1 Ip A1:1 C420jpeg\n", "ascii");
+  const frame = Buffer.concat([Buffer.from("FRAME\n", "ascii"), luma, chroma, chroma]);
+  await writeFile(destination, Buffer.concat([header, ...Array.from({ length: 60 }, () => frame)]), { mode: 0o600 });
+}
 async function runPlaywrightLocal(env, secrets) {
   const playwrightArgs = [join(root, "node_modules/@playwright/test/cli.js"), "test", "--config", join(root, "playwright.config.ts")];
   if (performanceOnly) playwrightArgs.push("tests/performance/web-performance.spec.ts");
   if (attendancePersonalHistoryE2eOnly) playwrightArgs.push("tests/e2e/employee-labor-history-real.spec.ts");
-  if (e2eBaseOnly) playwrightArgs.push("--grep-invert", "calendario laboral recorre filtros|corrección y disputa recorren|historial personal del trabajador");
+  if (autonomousTerminalE2eOnly) playwrightArgs.push("tests/e2e/autonomous-terminal.spec.ts");
+  if (autonomousTerminalOfflineE2eOnly) playwrightArgs.push("tests/e2e/autonomous-terminal-offline.spec.ts");
+  if (e2eBaseOnly) playwrightArgs.push("--grep-invert", "calendario laboral recorre filtros|corrección y disputa recorren|historial personal del trabajador|terminal autónoma registra asistencias tras vinculación QR segura");
   if (e2eConfirmationsDisabled) playwrightArgs.push("tests/e2e/company-registration.spec.ts", "--grep", "registro|reintentar un correo existente");
   if (e2eGrep) playwrightArgs.push("--grep", e2eGrep);
   if (process.argv.includes("--ui")) playwrightArgs.push("--ui");
@@ -495,7 +562,7 @@ try {
   const workdir = join(temp, "project");
   await mkdir(join(workdir, "supabase", "migrations"), { recursive: true });
   await mkdir(join(workdir, "supabase", "tests"), { recursive: true });
-  if (supervisorDeviceRlsOnly || privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || authorizationRacesOnly || employeeCredentialRecoveryOnly) {
+  if (supervisorDeviceRlsOnly || autonomousTerminalOnly || privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || authorizationRacesOnly || employeeCredentialRecoveryOnly) {
     const migrationDirectory = join(root, "supabase", "migrations");
     const migrationEntries = await readdir(migrationDirectory, { withFileTypes: true });
     const canonicalMigrations = [];
@@ -548,11 +615,11 @@ try {
   }
   await writeFile(join(workdir, "supabase/config.toml"), config, { mode: 0o600 });
   for (const kind of Object.keys(before)) {
-    assert.equal(before[kind].some((name) => name.includes(projectId)), false, `random disposable project ID already exists in Docker ${kind}`);
+    assert.equal(before[kind].some((resource) => resource.name.includes(projectId)), false, `random disposable project ID already exists in Docker ${kind}`);
   }
   process.stdout.write(`Disposable local project ${projectId}; no remote link.\n`);
-  // A failed `start` may still have created some project containers. Always
-  // attempt the scoped stop after invoking start, including partial failures.
+  // A failed `start` may still have created resources. Always attempt the
+  // identity-checked cleanup after invoking start, including partial failures.
   startAttempted = true;
   safeCli(["start", "--exclude", privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || attendanceImmutabilityOnly || attendanceObligationsOnly || attendanceClassificationOnly ? auditOnlyExcluded : excluded]);
   safeCli(["db", "reset", "--local"]);
@@ -583,12 +650,19 @@ try {
       assert.equal(observedCount, plan, `${suite} must report every passing pgTAP assertion`);
     }
     assert.ok(Number.isInteger(plan) && plan > 0, `${suite} must declare a pgTAP plan`);
-    if (rpcSecurityCiOnly) {
+    if (rpcSecurityCiOnly || autonomousTerminalOnly) {
       assert.match(sql, /^BEGIN\s*;/im, `${suite} must start an isolated fixture transaction`);
       assert.match(sql, /^ROLLBACK\s*;/im, `${suite} must roll back its synthetic fixtures`);
       assert.equal(plan, rpcSecurityCiExpected.get(suite), `${suite} declares the expected pgTAP count`);
       assert.equal(observedCount, plan, `${suite} must report every passing pgTAP assertion`);
       rpcSecurityCiTotal += observedCount;
+    }
+    if (autonomousTerminalOfflineOnly) {
+      assert.match(sql, /^BEGIN\s*;/im, `${suite} must isolate fixtures in a transaction`);
+      assert.match(sql, /^ROLLBACK\s*;/im, `${suite} must roll back synthetic fixtures`);
+      assert.equal(plan, rpcSecurityCiExpected.get(suite), `${suite} declares the focused assertion count`);
+      assert.equal(observedCount, plan, `${suite} must report every passing pgTAP assertion`);
+      assert.doesNotMatch(sql, /\b(?:scan_employee_attendance|confirm_employee_attendance|verify_employee_pin)\s*\(/i, `${suite} must not enter the attendance or PIN flow`);
     }
     if (attendanceObligationsOnly || attendanceClassificationOnly || employeePortalOnly || attendanceIntegrityOnly) {
       assert.match(sql, /^BEGIN\s*;/im, `${suite} must isolate fixtures in a transaction`);
@@ -607,8 +681,8 @@ try {
     await runAttendanceConcurrencyCheck();
   }
   if (rpcSecurityCiOnly) {
-    assert.deepEqual(suites, rpcSecurityCiSuites, "unified RPC CI mode runs only the three approved suites in order");
-    assert.equal(rpcSecurityCiTotal, 138, "unified RPC CI mode must pass exactly 138 pgTAP assertions");
+    assert.deepEqual(suites, rpcSecurityCiSuites, "unified RPC CI mode runs only the approved security suites in order");
+    assert.equal(rpcSecurityCiTotal, 254, "unified RPC CI mode must pass exactly 254 pgTAP assertions");
   }
 
   if (phase10ResidualOnly) {
@@ -625,6 +699,8 @@ try {
 
   if (supervisorDeviceRlsOnly) {
     process.stdout.write("PASS isolated supervisor/device RLS-only run; no HTTP app, scan, PIN, or attendance flow started\n");
+  } else if (autonomousTerminalOnly) {
+    process.stdout.write("PASS isolated terminal authorization and attendance SQL suites only; HTTP app/Auth/browser not started; QR, PIN policy, transitions, revocation, and attendance were exercised in PostgreSQL\n");
   } else if (privilegedRpcAuditOnly) {
     const values = parseEnv(safeCli(["status", "--output", "env"]));
     dbUrl = values.DB_URL;
@@ -682,7 +758,7 @@ try {
   } else if (phase9RpcOnly) {
     process.stdout.write("PASS isolated Phase 9.1 RPC authorization suite only; no HTTP Auth, QR processing, PIN verification, scan, or attendance flow started\n");
   } else if (rpcSecurityCiOnly) {
-    process.stdout.write("PASS isolated RPC security CI suite: 50 + 26 + 62 = 138 pgTAP assertions; no HTTP Auth, Next.js, QR processing, PIN, scan, or attendance flow started\n");
+    process.stdout.write("PASS isolated RPC security CI suite: 254 pgTAP assertions, including 13 for suspended QR-047 offline capability authorization; no HTTP Auth, Next.js, or browser started\n");
   } else if (phase10ResidualOnly) {
     process.stdout.write("PASS isolated QR-004 Phase 10.2 authorization/audit suite only; no HTTP Auth, Next.js, QR processing, PIN, scan, or attendance flow started\n");
   } else if (companyRegistrationOnly) {
@@ -704,6 +780,9 @@ try {
   } else if (attendanceIntegrityOnly) {
     assert.deepEqual(suites, attendanceIntegritySuites, "attendance integrity mode runs only its focused integrity pgTAP suite");
     process.stdout.write("PASS isolated attendance integrity pgTAP suite only; fixtures roll back; no HTTP/Auth app or attendance flow started\n");
+  } else if (autonomousTerminalOfflineOnly) {
+    assert.deepEqual(suites, ["autonomous_terminal_offline_capabilities_test.sql"], "offline capability mode runs only its dedicated pgTAP suite");
+    process.stdout.write("PASS isolated QR-047 suspended offline capability ACL suite only; no HTTP Auth, Next.js, browser, or attendance flow started\n");
   } else {
 
   // Exercise the same API and Server Component guards used by the app. The
@@ -739,6 +818,18 @@ try {
   const employeeB = await createHttpUser("employee-b", "employee", companyB, { employee: true, branchId: branchB });
   const multiAdmin = await createHttpUser("multi-admin", "admin", companyA, { extraMemberships: [[companyB, "admin"]] });
   const multiEmployee = await createHttpUser("multi-employee", "employee", companyA, { extraMemberships: [[companyB, "employee"]], employee: true });
+
+  if (autonomousTerminalE2eOnly || autonomousTerminalOfflineE2eOnly) {
+    const credential = randomBytes(32).toString("base64url");
+    const employeeQr = randomBytes(32).toString("base64url");
+    const foreignEmployeeQr = randomBytes(32).toString("base64url");
+    const terminalId = randomUUID();
+    await dbPool.query("insert into public.authorized_devices(id,company_id,branch_id,membership_id,label,device_type) values($1,$2,$3,null,'QR-042 synthetic E2E terminal','autonomous_terminal')", [terminalId, companyA, branchA]);
+    await dbPool.query("insert into private.device_token_hashes(device_id,token_hash) values($1,extensions.digest(convert_to($2,'UTF8'),'sha256'))", [terminalId, credential]);
+    await dbPool.query("insert into private.employee_qr_tokens(employee_id,token_hash) values($1,extensions.digest(convert_to($2,'UTF8'),'sha256'))", [employeeA.employeeId, employeeQr]);
+    await dbPool.query("insert into private.employee_qr_tokens(employee_id,token_hash) values($1,extensions.digest(convert_to($2,'UTF8'),'sha256'))", [employeeB.employeeId, foreignEmployeeQr]);
+    autonomousTerminalE2eFixtures = { credential, employeeQr, foreignEmployeeQr, terminalId, employeeId: employeeA.employeeId, companyId: companyA, branchId: branchA };
+  }
 
   // Exercise attendance adjustment RLS with a supervisor assigned to one
   // synthetic branch and sessions in both authorized and unauthorized branches.
@@ -802,6 +893,9 @@ try {
   }
   const appRoot = join(temp, "next-app"); await mkdir(appRoot, { recursive: true });
   await cp(join(root, "src"), join(appRoot, "src"), { recursive: true });
+  await cp(join(root, "public"), join(appRoot, "public"), { recursive: true });
+  await mkdir(join(appRoot, "docs"), { recursive: true });
+  await cp(join(root, "docs/MANUAL-USUARIO.md"), join(appRoot, "docs/MANUAL-USUARIO.md"));
   // This route exists only in the isolated temporary app. It renders actual
   // Next Server Action forms for actions that otherwise have no standalone form
   // (notably setAdminMembership); Next generates and validates every action ID.
@@ -876,6 +970,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         NEXT_PUBLIC_SUPABASE_URL: apiUrl, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: anonKey,
         SUPABASE_SERVICE_ROLE_KEY: adminServiceKey, APP_BASE_URL: appUrl,
         ...(typeof encryptionKey === "string" ? { QR_CREDENTIAL_ENCRYPTION_KEY: encryptionKey } : {}),
+        ...offlineSigningKeyEnv,
         ...(invitationFlowOnly ? { QR_AUTH_LOCAL_TEST: "1", QR_AUTH_LOCAL_RESEND_URL: resendUrl, RESEND_API_KEY: "synthetic-resend-test-key", INVITATION_FROM_EMAIL: "QR Tests <no-reply@qr-asistencia.invalid>" } : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -1200,9 +1295,23 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       QR005_EMPLOYEE_B_ID: employeeB.employeeId,
       QR005_BRANCH_A_ID: branchA,
       QR005_BRANCH_B_ID: branchB,
+      ...(autonomousTerminalE2eFixtures ? {
+        QR005_AUTONOMOUS_TERMINAL_CREDENTIAL: autonomousTerminalE2eFixtures.credential,
+        QR005_AUTONOMOUS_EMPLOYEE_QR: autonomousTerminalE2eFixtures.employeeQr,
+        QR005_AUTONOMOUS_FOREIGN_EMPLOYEE_QR: autonomousTerminalE2eFixtures.foreignEmployeeQr,
+        QR005_AUTONOMOUS_TERMINAL_ID: autonomousTerminalE2eFixtures.terminalId,
+        QR005_AUTONOMOUS_EMPLOYEE_ID: autonomousTerminalE2eFixtures.employeeId,
+        QR005_AUTONOMOUS_COMPANY_ID: autonomousTerminalE2eFixtures.companyId,
+        QR005_AUTONOMOUS_BRANCH_ID: autonomousTerminalE2eFixtures.branchId,
+      } : {}),
       QR005_COMPANY_A_NAME: companyAName,
       QR005_COMPANY_B_NAME: companyBName,
       QR005_FOREIGN_MEMBERSHIP_ID: adminB.memberships[0].id,
+      ...(autonomousTerminalOfflineE2eOnly ? { QR004_FAKE_QR_VIDEO_FILE: await (async () => {
+        const videoFile = join(temp, "qr047-employee-camera.y4m");
+        await writeFakeQrCameraVideo(autonomousTerminalE2eFixtures.employeeQr, videoFile);
+        return videoFile;
+      })() } : {}),
       ...(performanceOnly ? {
         QR009_PERFORMANCE_ONLY: "1",
         QR009_BASE_COMMIT: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
@@ -1222,7 +1331,21 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       networkSupervisor.email, networkSupervisor.password,
       noBranchSupervisor.email, noBranchSupervisor.password, revokedSupervisor.email, revokedSupervisor.password,
       serviceKey, anonKey, dbUrl,
+      autonomousTerminalE2eFixtures?.credential, autonomousTerminalE2eFixtures?.employeeQr, autonomousTerminalE2eFixtures?.foreignEmployeeQr,
     ]);
+    if (autonomousTerminalE2eFixtures && autonomousTerminalE2eOnly) {
+      const eventCount = Number((await dbPool.query("select count(*)::int n from public.attendance_events where device_id=$1", [autonomousTerminalE2eFixtures.terminalId])).rows[0].n);
+      assert.equal(eventCount, 1, "QR-042 camera E2E creates one original attendance event despite repeated camera frames");
+      const event = (await dbPool.query("select event.event_type::text,event.recorded_by,event.device_id,s.company_id,s.branch_id from public.attendance_events event join public.attendance_sessions s on s.id=event.session_id where event.device_id=$1", [autonomousTerminalE2eFixtures.terminalId])).rows[0];
+      assert.equal(event.event_type, "clock_in"); assert.equal(event.recorded_by, null); assert.equal(event.device_id, autonomousTerminalE2eFixtures.terminalId);
+      assert.equal(event.company_id, autonomousTerminalE2eFixtures.companyId); assert.equal(event.branch_id, autonomousTerminalE2eFixtures.branchId);
+      process.stdout.write("PASS QR-042 E2E left one synthetic local attendance event with terminal provenance and correct tenant/branch scope\n");
+    }
+    if (autonomousTerminalE2eFixtures && autonomousTerminalOfflineE2eOnly) {
+      const eventCount = Number((await dbPool.query("select count(*)::int n from public.attendance_events where device_id=$1", [autonomousTerminalE2eFixtures.terminalId])).rows[0].n);
+      assert.equal(eventCount, 0, "offline captures remain local evidence and create no attendance event before server synchronization");
+      process.stdout.write("PASS QR-047 offline E2E preserved the local pending capture without creating a server attendance event\n");
+    }
     if (attendancePersonalHistoryE2eOnly) {
       const after = await readAttendanceSnapshot();
       assert.deepEqual(after, personalHistorySnapshot, "QR-031 personal history is read-only and preserves original sessions/events");
@@ -4592,8 +4715,10 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   try { await dbPool?.end(); } catch (error) { cleanupErrors.push(error); }
   if (startAttempted) {
     try {
-      // Never use `stop --all`: this project ID was checked absent before start.
-      safeCli(["stop", "--project-id", projectId, "--no-backup"], 180_000);
+      // Delete only post-inventory resources whose Docker project labels and,
+      // for containers, exact temporary workdir prove ownership by this run.
+      // Never delegate cleanup to `supabase stop`, even with a project filter.
+      for (const kind of ["containers", "networks", "volumes"]) removeOwnedDockerResources(kind, before[kind]);
     } catch (error) {
       cleanupErrors.push(error);
     }
@@ -4602,8 +4727,8 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   try {
     const after = Object.fromEntries(["containers", "volumes", "networks"].map((kind) => [kind, dockerResources(kind)]));
     for (const kind of Object.keys(before)) {
-      assert.deepEqual(after[kind].filter((name) => name.includes(projectId)), [], `disposable ${kind} remain after cleanup`);
-      for (const name of before[kind]) assert.ok(after[kind].includes(name), `pre-existing Docker ${kind} resource was removed: ${name}`);
+      assert.deepEqual(after[kind].filter((resource) => resource.labels["com.supabase.cli.project"] === projectId), [], `disposable ${kind} remain after cleanup`);
+      for (const resource of before[kind]) assert.ok(after[kind].some((candidate) => candidate.id === resource.id), `pre-existing Docker ${kind} resource was removed: ${resource.name}`);
     }
   } catch (error) {
     cleanupErrors.push(error);
