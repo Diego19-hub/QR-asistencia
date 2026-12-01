@@ -2,8 +2,8 @@
 
 > **PROPUESTA DOCUMENTAL — NO ES UN CANAL ACTIVO NI UN PROCEDIMIENTO IMPLEMENTADO.** No recibir solicitudes en el correo indicado hasta confirmar responsable, acceso, seguridad y personal de atención. No modifica datos ni crea un módulo ARCO. **Producción: NO-GO.**
 
-**Identificador:** PRIV-005.  
-**Fuente factual central:** [`docs/PRIVACY-DATA-INVENTORY.md`](../PRIVACY-DATA-INVENTORY.md).  
+**Identificador:** PRIV-005.
+**Fuente factual central:** [`docs/PRIVACY-DATA-INVENTORY.md`](../PRIVACY-DATA-INVENTORY.md).
 **Avisos relacionados:** [integral](AVISO-PRIVACIDAD-INTEGRAL-BORRADOR.md) y [simplificado](AVISO-PRIVACIDAD-SIMPLIFICADO-BORRADOR.md), ambos pendientes de aprobación.
 
 ## 1. Estado y canal propuesto

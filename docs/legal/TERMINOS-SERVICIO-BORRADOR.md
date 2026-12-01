@@ -2,8 +2,8 @@
 
 > **BORRADOR — NO PUBLICAR NI ACEPTAR COMO CONTRATO.** Requiere completar los campos entre corchetes, aprobar condiciones comerciales y revisar con asesoría jurídica mexicana. No crea un SLA, precio, garantía o compromiso comercial. **Producción: NO-GO.**
 
-**Versión:** PRIV-004, borrador.  
-**Fuente factual única para privacidad:** [`docs/PRIVACY-DATA-INVENTORY.md`](../PRIVACY-DATA-INVENTORY.md).  
+**Versión:** PRIV-004, borrador.
+**Fuente factual única para privacidad:** [`docs/PRIVACY-DATA-INVENTORY.md`](../PRIVACY-DATA-INVENTORY.md).
 **Operador comercial informado:** QR asistencia. Razón social, domicilio, representante y dominio de Producción pendientes.
 
 ## 1. Partes, aceptación y documentos aplicables
@@ -58,8 +58,8 @@ El Cliente conserva la responsabilidad por las decisiones laborales, interpretac
 
 ## 7. Disponibilidad, mantenimiento y soporte
 
-**Disponibilidad/SLA:** [PENDIENTE DE APROBACIÓN; no existe compromiso de uptime en este borrador].  
-**Mantenimiento y avisos:** [PENDIENTE: ventanas, comunicación y tratamiento de emergencias].  
+**Disponibilidad/SLA:** [PENDIENTE DE APROBACIÓN; no existe compromiso de uptime en este borrador].
+**Mantenimiento y avisos:** [PENDIENTE: ventanas, comunicación y tratamiento de emergencias].
 **Soporte:** [PENDIENTE: canal, horario, severidades, tiempo de respuesta, escalamiento y exclusiones].
 
 Hasta aprobar estos datos, ninguna frase de este documento debe interpretarse como garantía de disponibilidad, recuperación, soporte 24/7 o tiempo de solución.

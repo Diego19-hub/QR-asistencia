@@ -6,7 +6,7 @@
 
 El servicio opera comercialmente como **QR asistencia**. La identidad jurídica del responsable y su domicilio están pendientes de confirmación. El propietario indicó a **Diego Ulises Ortega Barajas** como responsable legal, pero faltan confirmar su carácter/facultades y si el responsable es persona física o moral.
 
-**Responsable:** [PENDIENTE: nombre completo o razón social y carácter].  
+**Responsable:** [PENDIENTE: nombre completo o razón social y carácter].
 **Domicilio:** [PENDIENTE].
 
 Las empresas clientes determinan el tratamiento de los datos de su personal para sus finalidades laborales y deben poner a disposición su propio aviso. QR asistencia puede procesar datos por cuenta de la empresa cliente para prestar la plataforma; los roles se confirmarán en contratos. Este borrador no sustituye el aviso de la empresa empleadora.

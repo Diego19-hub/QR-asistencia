@@ -2,8 +2,8 @@
 
 > **PROPUESTA OPERATIVA — NO ES UN PROCEDIMIENTO ACTIVO NI UNA GARANTÍA DE RESPUESTA.** No hay responsable de guardia, canales de incidente, repositorio de casos ni recuperación de Producción acreditados. Completar y aprobar antes de tratarlo como operativo. **Producción: NO-GO.**
 
-**Identificador:** PRIV-007.  
-**Fuente factual:** [inventario central de privacidad](../PRIVACY-DATA-INVENTORY.md).  
+**Identificador:** PRIV-007.
+**Fuente factual:** [inventario central de privacidad](../PRIVACY-DATA-INVENTORY.md).
 **Relacionado:** [procedimiento ARCO PRIV-005](PROCEDIMIENTO-ARCO-BORRADOR.md), [acuerdo de tratamiento PRIV-004](ACUERDO-TRATAMIENTO-DATOS-BORRADOR.md), herramienta de respaldo scripts/qr_testing_backup.py y estado QR-047 en TASKS.md.
 
 ## 1. Propósito y alcance

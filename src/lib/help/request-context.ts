@@ -134,4 +134,3 @@ export async function resolveHelpDiagnosticContext(): Promise<HelpDiagnosticCont
     return publicContext("context-unavailable", true);
   }
 }
-

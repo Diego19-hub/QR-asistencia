@@ -2,17 +2,17 @@
 
 > **BORRADOR — NO PUBLICAR NI USAR PARA RECABAR DATOS.** Requiere confirmar la identidad jurídica y domicilio del responsable, definir roles por cliente y completar los campos marcados. No acredita cumplimiento normativo. **Producción: NO-GO.**
 
-**Versión:** borrador PRIV-003.  
-**Jurisdicción indicada por el propietario:** México.  
+**Versión:** borrador PRIV-003.
+**Jurisdicción indicada por el propietario:** México.
 **Fuente técnica única:** [`docs/PRIVACY-DATA-INVENTORY.md`](../PRIVACY-DATA-INVENTORY.md).
 
 ## 1. Identidad y domicilio del responsable
 
 El servicio se identifica comercialmente como **QR asistencia**. El propietario indicó como responsable legal a **Diego Ulises Ortega Barajas** y proporcionó el correo **diegoulises1909@gmail.com**. Estos datos no verifican por sí solos si el responsable será una persona física, una persona moral, quién tiene facultades para representarla ni quién decide cada tratamiento.
 
-**Responsable que deberá figurar en la versión aprobada:** [CONFIRMAR nombre completo o denominación/razón social, carácter y facultades].  
-**Domicilio:** [PENDIENTE: domicilio completo de contacto del responsable].  
-**Correo para privacidad y derechos ARCO:** [PENDIENTE: confirmar si diegoulises1909@gmail.com será el canal formal y quién lo atenderá].  
+**Responsable que deberá figurar en la versión aprobada:** [CONFIRMAR nombre completo o denominación/razón social, carácter y facultades].
+**Domicilio:** [PENDIENTE: domicilio completo de contacto del responsable].
+**Correo para privacidad y derechos ARCO:** [PENDIENTE: confirmar si diegoulises1909@gmail.com será el canal formal y quién lo atenderá].
 **Sitio de publicación integral:** [PENDIENTE: dominio canónico de Producción]. El dominio `https://asistencia-test.duob.tech/` es de Testing y no deberá usarse como dirección pública de Producción.
 
 ## 2. A quién aplica este aviso y separación de responsabilidades

@@ -1,6 +1,6 @@
 # Inventario técnico de privacidad y tratamiento de datos
 
-**Estado:** especificación técnica preliminar. No es aviso de privacidad, contrato, dictamen legal ni certificación de cumplimiento. **Producción: NO-GO.**  
+**Estado:** especificación técnica preliminar. No es aviso de privacidad, contrato, dictamen legal ni certificación de cumplimiento. **Producción: NO-GO.**
 **Fuente de verdad:** este documento reúne lo que el repositorio permite afirmar y separa hechos técnicos, propuestas de política y decisiones pendientes. No acredita configuración efectiva de entornos alojados ni acuerdos con proveedores.
 
 ## Datos legales y de contacto proporcionados por el propietario
@@ -136,4 +136,3 @@ Se consultó la [LFPDPPP vigente, Cámara de Diputados](https://www.diputados.go
 - [Historial laboral](QR-017-ATTENDANCE-HISTORY-CENTER.md), [expediente individual](QR-019-EMPLOYEE-ATTENDANCE-DOSSIER.md), [solicitudes de corrección](QR-020-ATTENDANCE-ADJUSTMENTS-SAFETY.md), [disputas](QR-022-ATTENDANCE-DISPUTES.md), [notificaciones](QR-024-ATTENDANCE-NOTIFICATIONS.md) y [exportaciones](QR-017-ATTENDANCE-HISTORY-CENTER.md).
 - `src/app/api/help/answer/route.ts`, `src/lib/help/manual-assistant.ts`, `src/app/api/help/report/route.ts`, `src/lib/supabase/*` y migraciones de `supabase/migrations/`.
 - [Seguimiento operativo](../TASKS.md), incluida la suspensión incompleta QR-047.
-

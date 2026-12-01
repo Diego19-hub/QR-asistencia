@@ -2,13 +2,13 @@
 
 > **BORRADOR — NO FIRMAR NI USAR PARA TRATAR DATOS REALES.** Requiere identificar a las partes y revisar con asesoría jurídica mexicana. No declara que las medidas o proveedores estén habilitados en Producción. **Producción: NO-GO.**
 
-**Versión:** PRIV-004, borrador.  
-**Inventario central:** [`docs/PRIVACY-DATA-INVENTORY.md`](../PRIVACY-DATA-INVENTORY.md).  
+**Versión:** PRIV-004, borrador.
+**Inventario central:** [`docs/PRIVACY-DATA-INVENTORY.md`](../PRIVACY-DATA-INVENTORY.md).
 **Fecha de entrada en vigor:** [PENDIENTE].
 
 ## 1. Partes y roles
 
-**Responsable/Cliente:** [PENDIENTE: razón social, domicilio, representante y datos de contacto].  
+**Responsable/Cliente:** [PENDIENTE: razón social, domicilio, representante y datos de contacto].
 **Proveedor/persona encargada propuesta:** [PENDIENTE: identidad jurídica, domicilio y representante]. El nombre comercial conocido es QR asistencia; el nombre Diego Ulises Ortega Barajas fue indicado por el propietario como responsable legal, pero identidad/facultades y carácter no están acreditados en el repositorio.
 
 Las partes determinarán por cada flujo si el Cliente actúa como responsable y QR asistencia como encargado que trata datos por cuenta de aquel. Si QR asistencia determina finalidades propias (por ejemplo, administración de sus cuentas comerciales o seguridad del servicio), se documentará separadamente el rol, finalidad y datos correspondientes. La asignación no se presume por este borrador.
@@ -114,4 +114,3 @@ Alcance de auditorías, evidencia de cumplimiento, asistencia regulatoria, costo
 
 - [LFPDPPP vigente, Cámara de Diputados](https://www.diputados.gob.mx/LeyesBiblio/pdf/LFPDPPP.pdf), texto oficial que indica última reforma DOF 14-11-2025: definiciones de responsable/encargado/transferencia (art. 2), principios y aviso (arts. 5–20), derechos ARCO (arts. 21–34), transferencias (arts. 35–36) e incidentes de seguridad (art. 19). La aplicación a estos contratos requiere revisión jurídica.
 - [Ley Federal del Derecho de Autor, Cámara de Diputados](https://www.diputados.gob.mx/LeyesBiblio/pdf/122_010720.pdf), consultada solo como referencia para la cláusula de propiedad intelectual; cadena de titularidad del software de QR asistencia no verificada.
-

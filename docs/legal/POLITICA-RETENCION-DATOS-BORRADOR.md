@@ -2,8 +2,8 @@
 
 > **BORRADOR PARA DECISIÓN DEL PROPIETARIO Y REVISIÓN JURÍDICA. NO PUBLICAR NI USAR COMO CALENDARIO OPERATIVO.** No autoriza borrar, anonimizar, bloquear técnicamente ni alterar datos. No acredita que existan controles de disposición en Testing o Producción. **Producción: NO-GO.**
 
-**Identificador:** PRIV-006.  
-**Fuente factual central:** [docs/PRIVACY-DATA-INVENTORY.md](../PRIVACY-DATA-INVENTORY.md).  
+**Identificador:** PRIV-006.
+**Fuente factual central:** [docs/PRIVACY-DATA-INVENTORY.md](../PRIVACY-DATA-INVENTORY.md).
 **Alcance:** propuesta documental para QR asistencia y empresas clientes. Los plazos internos, responsables definitivos y procesos de ejecución siguen pendientes.
 
 ## 1. Reglas de interpretación
