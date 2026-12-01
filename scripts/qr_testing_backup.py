@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import shlex
 import ssl
 import stat
 import subprocess
@@ -37,6 +38,160 @@ CHUNK = 1024 * 1024
 
 class BackupError(RuntimeError):
     pass
+
+
+def sanitized_pg_restore_diagnostic(stderr: bytes) -> str:
+    """Return only allowlisted restore-error categories, never raw SQL/context."""
+    message = stderr.decode("utf-8", "replace").lower()
+    categories = (
+        ("extension_unavailable", r"(?:could not open extension control file|extension .+ (?:is not available|does not exist))"),
+        ("role_missing", r"role\s+[\"'][^\"']+[\"']\s+does not exist"),
+        ("schema_missing", r"schema\s+[\"'][^\"']+[\"']\s+does not exist"),
+        ("permission_denied_schema", r"permission denied for schema"),
+        ("permission_denied_database", r"permission denied for database"),
+        ("permission_denied_extension", r"(?:permission denied to create extension|must be superuser to create this extension)"),
+        ("membership_required", r"must be (?:member of|able to set role)"),
+        ("owner_required", r"must be owner of"),
+        ("permission_denied", r"permission denied"),
+        ("relation_missing", r"relation\s+[\"'][^\"']+[\"']\s+does not exist"),
+        ("type_missing", r"type\s+[\"'][^\"']+[\"']\s+does not exist"),
+        ("function_missing", r"function\s+[\"'][^\"']+[\"']\s+does not exist"),
+        ("object_conflict", r"(?:already exists|duplicate key|violates foreign key|violates check constraint)"),
+        ("archive_incompatible", r"(?:unsupported version|not a valid archive|did not find magic string)"),
+    )
+    matched = next((name for name, pattern in categories if re.search(pattern, message)), "pg_restore_failure")
+    command = re.search(
+        r"command was:\s*((?:create|alter|grant|revoke|drop|comment|copy|set)\s+(?:default privileges|extension|schema|table|view|materialized view|sequence|function|procedure|aggregate|type|domain|collation|operator|trigger|policy|publication|subscription|index|constraint))\b",
+        message,
+    )
+    operation = re.sub(r"\s+", "_", command.group(1)) if command else None
+    sqlstate = re.search(r"(?:sqlstate|sql state)\s*[:=]?\s*([0-9a-z]{5})", message)
+    details = [matched]
+    if operation:
+        details.append(f"operation={operation}")
+    if sqlstate:
+        details.append(f"sqlstate={sqlstate.group(1)}")
+    return ";".join(details)
+
+
+_SQL_IDENTIFIER = r'(?:"(?:[^"]|"")*"|[a-z_][a-z0-9_$]*)'
+_ROLE_LIST = re.compile(_SQL_IDENTIFIER, re.IGNORECASE)
+
+
+def _unquote_sql_identifier(value: str) -> str:
+    value = value.strip()
+    if value.startswith('"') and value.endswith('"'):
+        return value[1:-1].replace('""', '"')
+    return value
+
+
+def _role_list(fragment: str) -> set[str]:
+    fragment = re.split(r"\s+(?:with\s+(?:grant|admin|set)\s+option|granted\s+by)\b|;", fragment, maxsplit=1, flags=re.IGNORECASE)[0]
+    return {
+        name for match in _ROLE_LIST.finditer(fragment)
+        if (name := _unquote_sql_identifier(match.group(0))).upper() not in {"PUBLIC", "CURRENT_USER", "SESSION_USER"}
+    }
+
+
+def collect_restore_role_references(sql: str) -> dict[str, list[str]]:
+    """Extract role identifiers from schema SQL; never return SQL statements."""
+    owner_roles: set[str] = set()
+    acl_roles: set[str] = set()
+    schemas: set[str] = set()
+    extensions: set[str] = set()
+    for line in sql.splitlines():
+        # pg_restore emits object-level commands at column zero. Ignore
+        # indented function/procedure bodies so SQL text embedded in a routine
+        # cannot be mistaken for ACL metadata.
+        if not line or line[0].isspace():
+            continue
+        for match in re.finditer(rf"\bowner\s+to\s+({_SQL_IDENTIFIER})", line, re.IGNORECASE):
+            owner_roles.add(_unquote_sql_identifier(match.group(1)))
+        for match in re.finditer(r"\bfor\s+role\s+(.+?)(?=\s+(?:in\s+schema|grant|revoke)\b|;)", line, re.IGNORECASE):
+            acl_roles.update(_role_list(match.group(1)))
+        for match in re.finditer(rf"\bgranted\s+by\s+({_SQL_IDENTIFIER})", line, re.IGNORECASE):
+            acl_roles.add(_unquote_sql_identifier(match.group(1)))
+        match = re.match(rf"\s*create\s+schema\s+(?:if\s+not\s+exists\s+)?({_SQL_IDENTIFIER})", line, re.IGNORECASE)
+        if match:
+            schemas.add(_unquote_sql_identifier(match.group(1)))
+        match = re.match(rf"\s*create\s+extension\s+(?:if\s+not\s+exists\s+)?({_SQL_IDENTIFIER})", line, re.IGNORECASE)
+        if match:
+            extensions.add(_unquote_sql_identifier(match.group(1)))
+        grant = re.search(r"\b(?:grant|revoke)\b.*?\b(?:to|from)\s+(.+?);", line, re.IGNORECASE)
+        if grant:
+            acl_roles.update(_role_list(grant.group(1)))
+        if re.match(r"\s*(?:create|alter)\s+policy\b", line, re.IGNORECASE):
+            policy_roles = re.search(r"\bto\s+(.+?)(?=\s+(?:using|with\s+check)\b|;)", line, re.IGNORECASE)
+            if policy_roles:
+                acl_roles.update(_role_list(policy_roles.group(1)))
+        # Role membership syntax has role identifiers on both sides of TO/FROM:
+        # `GRANT role_a TO role_b`. Privilege syntax (`GRANT SELECT ON ...`)
+        # has an ON clause and must not treat privilege/object names as roles.
+        membership = re.search(r"\b(grant|revoke)\s+(.+?)\s+(to|from)\s+(.+?);", line, re.IGNORECASE)
+        if membership and not re.search(r"\bon\b", membership.group(2), re.IGNORECASE):
+            granted_roles = re.sub(r"^(?:(?:admin|set)\s+option\s+for)\s+", "", membership.group(2), flags=re.IGNORECASE)
+            acl_roles.update(_role_list(granted_roles))
+    return {
+        "owner_roles": sorted(owner_roles),
+        "acl_roles": sorted(acl_roles),
+        "schemas": sorted(schemas),
+        "extensions": sorted(extensions),
+    }
+
+
+def _scan_restore_role_stdin(output_path: Path) -> int:
+    """Private pg_restore pipeline consumer; writes role metadata only."""
+    owner_roles: set[str] = set()
+    acl_roles: set[str] = set()
+    schemas: set[str] = set()
+    extensions: set[str] = set()
+    tail = ""
+    for line in sys.stdin:
+        # Schema-only pg_restore output excludes table contents; bounded tail
+        # lets ACL statements spanning line breaks be recognized without
+        # buffering the archive or SQL document.
+        tail = (tail + line)[-16_384:]
+        refs = collect_restore_role_references(tail)
+        owner_roles.update(refs["owner_roles"])
+        acl_roles.update(refs["acl_roles"])
+        schemas.update(refs["schemas"])
+        extensions.update(refs["extensions"])
+    output_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with output_path.open("x", encoding="utf-8") as output:
+        os.chmod(output_path, 0o600)
+        json.dump({
+            "owner_roles": sorted(owner_roles),
+            "acl_roles": sorted(acl_roles),
+            "schemas": sorted(schemas),
+            "extensions": sorted(extensions),
+        }, output)
+        output.write("\n")
+        output.flush()
+        os.fsync(output.fileno())
+    return 0
+
+
+def _quoted_identifier(identifier: str) -> str:
+    if not identifier or "\x00" in identifier:
+        raise BackupError("Nombre de rol inválido en metadatos del respaldo.")
+    return '"' + identifier.replace('"', '""') + '"'
+
+
+def _restricted_role_ddl(role: str) -> str:
+    """A missing ACL principal is restored as inert, non-login metadata."""
+    if role.startswith("pg_"):
+        raise BackupError("El destino carece de un rol interno PostgreSQL requerido; use una imagen compatible.")
+    platform_roles = {
+        "anon", "authenticated", "authenticator", "service_role", "supabase_admin",
+        "supabase_auth_admin", "supabase_storage_admin", "supabase_realtime_admin",
+        "supabase_replication_admin", "dashboard_user", "pgbouncer",
+    }
+    if role in platform_roles:
+        raise BackupError("El destino carece de un rol base de Supabase; use una imagen compatible.")
+    return (
+        f"CREATE ROLE {_quoted_identifier(role)} NOLOGIN NOINHERIT NOSUPERUSER "
+        "NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+    )
 
 
 def ensure_private_directory(path: Path) -> Path:
@@ -151,13 +306,16 @@ def encrypt_stream(source: BinaryIO, artifact: Path, passphrase: str,
 
 def decrypt_stream(artifact: Path, passphrase: str, receiver: Sequence[str],
                    receiver_env: dict[str, str] | None = None,
-                   homedir: Path | None = None) -> dict[str, int | str]:
+                   homedir: Path | None = None,
+                   allow_consumer_early_exit: bool = False,
+                   consumer_label: str | None = None) -> dict[str, int | str]:
     """Decrypt into a consumer pipe while hashing; never persists cleartext."""
     own_home = homedir is None
     gpg_home = homedir or _gpg_homedir()
     ensure_private_directory(gpg_home)
     digest = hashlib.sha256()
     plain_bytes = 0
+    consumer_closed_early = False
     try:
         gpg = _with_passphrase_fd([
             "gpg", "--homedir", str(gpg_home), "--batch", "--yes",
@@ -171,9 +329,18 @@ def decrypt_stream(artifact: Path, passphrase: str, receiver: Sequence[str],
             while chunk := gpg.stdout.read(CHUNK):
                 digest.update(chunk)
                 plain_bytes += len(chunk)
-                target.stdin.write(chunk)
+                if not consumer_closed_early:
+                    try:
+                        target.stdin.write(chunk)
+                    except BrokenPipeError:
+                        # Keep draining GnuPG so its exit status and diagnostic
+                        # distinguish decryption failure from consumer rejection.
+                        consumer_closed_early = True
             gpg.stdout.close()
-            target.stdin.close()
+            try:
+                target.stdin.close()
+            except BrokenPipeError:
+                consumer_closed_early = True
             gpg_error = gpg.stderr.read()
             gpg.stderr.close()
             target_error = target.stderr.read()
@@ -187,14 +354,31 @@ def decrypt_stream(artifact: Path, passphrase: str, receiver: Sequence[str],
             target.wait()
             raise
         if gpg_code:
-            raise BackupError("No se pudo descifrar o verificar el respaldo.")
-        if target_code:
-            raise BackupError("El consumidor PostgreSQL rechazó el respaldo descifrado.")
+            raise BackupError("DESCIFRADO: GnuPG no pudo autenticar o descifrar el respaldo.")
+        if consumer_closed_early and target_code == 0 and allow_consumer_early_exit:
+            # pg_restore --list and schema-only inventory can exit after their
+            # requested sections without consuming table data blocks. GnuPG
+            # was still drained fully above, so authentication and plaintext
+            # hash cover the complete archive.
+            pass
+        elif consumer_closed_early or target_code:
+            consumer_name = (consumer_label or (Path(receiver[0]).name if receiver else "consumidor")).lower()
+            diagnostic = target_error.decode("utf-8", "replace").lower()
+            format_errors = (
+                "did not find magic string", "unsupported version", "not a valid archive",
+                "invalid archive", "could not read from input file", "input file does not appear",
+            )
+            if consumer_name == "pg_restore" and any(marker in diagnostic for marker in format_errors):
+                raise BackupError("FORMATO: pg_restore no reconoció el flujo como archivo PostgreSQL válido.")
+            if consumer_closed_early and target_code == 0:
+                raise BackupError("CONSUMIDOR: el proceso cerró la entrada antes de recibir el flujo completo.")
+            safe_detail = sanitized_pg_restore_diagnostic(target_error) if consumer_name == "pg_restore" else "consumer_failure"
+            raise BackupError(f"CONSUMIDOR: {consumer_name} rechazó el flujo (código {target_code}; causa={safe_detail}).")
         if gpg_error and b"WARNING" in gpg_error.upper():
             raise BackupError("GnuPG reportó una advertencia al descifrar.")
         return {"plaintext_sha256": digest.hexdigest(), "plaintext_bytes": plain_bytes}
     except BrokenPipeError as exc:
-        raise BackupError("El consumidor cerró el flujo; no se guardó SQL descifrado.") from exc
+        raise BackupError("CONSUMIDOR: la entrada cerró durante la transferencia del archivo descifrado.") from exc
     finally:
         if own_home:
             _remove_gpg_homedir(gpg_home)
@@ -436,7 +620,10 @@ def verify_artifact(artifact: Path, passphrase: str, gpg_home: Path | None = Non
     restore = pg_binary("pg_restore")
     # pg_restore reads stdin when no archive path is given; a literal "-" is
     # treated as a filename by PostgreSQL 17 and fails with ENOENT.
-    result = decrypt_stream(artifact, passphrase, [restore, "--list"], homedir=gpg_home)
+    result = decrypt_stream(
+        artifact, passphrase, [restore, "--list"], homedir=gpg_home,
+        allow_consumer_early_exit=True,
+    )
     if result["plaintext_sha256"] != data["plaintext_sha256"]:
         raise BackupError("SHA-256 del archivo descifrado no coincide.")
     return result
@@ -495,6 +682,100 @@ def validate_disposable_restore_target(target_url: str, workdir_value: str,
     return pg_env, workdir, project_id
 
 
+def inspect_restore_roles(artifact: Path, passphrase: str, target_env: dict[str, str],
+                          manifest: dict[str, object]) -> dict[str, list[str]]:
+    """Stream schema-only SQL through a role scanner; never stores decrypted SQL."""
+    pg_restore = pg_binary("pg_restore")
+    psql = shutil.which("psql")
+    if not psql:
+        raise BackupError("No se encontró psql.")
+    role_query = subprocess.run(
+        [psql, "-X", "-A", "-t", "-c", "SELECT rolname FROM pg_roles ORDER BY rolname"],
+        env=postgres_environment(target_env), capture_output=True, text=True, timeout=30,
+    )
+    if role_query.returncode:
+        raise BackupError("No se pudieron consultar roles del destino local.")
+    existing_roles = set(role_query.stdout.splitlines())
+
+    with tempfile.TemporaryDirectory(prefix="qr-backup-restore-role-scan-") as directory:
+        scan_dir = Path(directory)
+        os.chmod(scan_dir, 0o700)
+        report = scan_dir / "role-references.json"
+        scanner = [
+            sys.executable, str(Path(__file__).resolve()),
+            "_scan_restore_roles", str(report),
+        ]
+        pipeline = (
+            f"{shlex.quote(pg_restore)} --exit-on-error --schema-only --file=- | "
+            + " ".join(shlex.quote(part) for part in scanner)
+        )
+        result = decrypt_stream(
+            artifact, passphrase,
+            ["bash", "-o", "pipefail", "-c", pipeline],
+            allow_consumer_early_exit=True, consumer_label="pg_restore",
+        )
+        if result["plaintext_sha256"] != manifest["plaintext_sha256"]:
+            raise BackupError("El SHA-256 del respaldo descifrado no coincide durante el inventario de roles.")
+        try:
+            role_refs = json.loads(report.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            raise BackupError("No se pudo leer el inventario saneado de roles del respaldo.") from None
+
+    acl_roles = set(role_refs.get("acl_roles", []))
+    owner_roles = set(role_refs.get("owner_roles", []))
+    schema_refs = set(role_refs.get("schemas", []))
+    extension_refs = set(role_refs.get("extensions", []))
+    print("ROLES referenciados por ACL/privilegios predeterminados: "
+          + (", ".join(sorted(acl_roles)) if acl_roles else "ninguno"))
+    print("ROLES propietarios del archivo (restauración usa --no-owner): "
+          + (", ".join(sorted(owner_roles)) if owner_roles else "ninguno"))
+    print("ESQUEMAS del respaldo: " + (", ".join(sorted(schema_refs)) if schema_refs else "ninguno"))
+    print("EXTENSIONES del respaldo: " + (", ".join(sorted(extension_refs)) if extension_refs else "ninguna"))
+    available_extensions = subprocess.run(
+        [psql, "-X", "-A", "-t", "-c", "SELECT name FROM pg_available_extensions ORDER BY name"],
+        env=postgres_environment(target_env), capture_output=True, text=True, timeout=30,
+    )
+    if available_extensions.returncode:
+        raise BackupError("No se pudo consultar la disponibilidad de extensiones PostgreSQL.")
+    missing_extensions = sorted(extension_refs - set(available_extensions.stdout.splitlines()))
+    if missing_extensions:
+        raise BackupError("La imagen PostgreSQL local carece de extensiones requeridas: " + ", ".join(missing_extensions))
+    template_env = {**target_env, "PGDATABASE": "template1"}
+    template_schemas_result = subprocess.run(
+        [psql, "-X", "-A", "-t", "-c",
+         "SELECT nspname FROM pg_namespace WHERE nspname NOT LIKE 'pg_%' AND nspname <> 'information_schema' ORDER BY nspname"],
+        env=postgres_environment(template_env), capture_output=True, text=True, timeout=30,
+    )
+    if template_schemas_result.returncode:
+        raise BackupError("No se pudieron consultar los esquemas base de la plantilla local.")
+    template_schemas = set(template_schemas_result.stdout.splitlines())
+    schema_collisions = sorted((schema_refs & template_schemas) - {"public"})
+    if schema_collisions:
+        raise BackupError("La plantilla local heredaría esquemas que colisionan con el respaldo: " + ", ".join(schema_collisions))
+    missing_acl_roles = sorted(acl_roles - existing_roles)
+    missing_owner_roles = sorted(owner_roles - existing_roles)
+    for role in missing_acl_roles:
+        statement = _restricted_role_ddl(role)
+        created = subprocess.run(
+            [psql, "-X", "-v", "ON_ERROR_STOP=1", "-d", "postgres", "-c", statement],
+            env=postgres_environment(target_env), capture_output=True, text=True, timeout=30,
+        )
+        if created.returncode:
+            raise BackupError("No se pudo preparar un principal ACL faltante con privilegios restringidos.")
+
+    if missing_acl_roles:
+        print("ROLES ACL faltantes creados localmente como NOLOGIN y sin privilegios administrativos: "
+              + ", ".join(missing_acl_roles))
+    else:
+        print(f"ROLES ACL: {len(acl_roles)} referencias; todas existen en el destino.")
+    if missing_owner_roles:
+        # The selected restore mode intentionally assigns restored objects to
+        # the target admin and does not require source object-owner roles.
+        print("ROLES de propietario ausentes que no se requieren por --no-owner: "
+              + ", ".join(missing_owner_roles))
+    return role_refs
+
+
 def restore_local(artifact: Path, target_url: str, database_name: str,
                   passphrase: str, workdir_value: str) -> int:
     pg_env, _workdir, _project_id = validate_disposable_restore_target(
@@ -507,6 +788,13 @@ def restore_local(artifact: Path, target_url: str, database_name: str,
                              text=True, timeout=30)
     if version.returncode or not version.stdout.strip().startswith("17"):
         raise BackupError("El destino debe ser PostgreSQL 17 local.")
+    superuser = subprocess.run(
+        [psql, "-X", "-A", "-t", "-c",
+         "SELECT r.rolsuper FROM pg_roles r WHERE r.rolname = current_user"],
+        env=postgres_environment(pg_env), capture_output=True, text=True, timeout=30,
+    )
+    if superuser.returncode or superuser.stdout.strip() != "t":
+        raise BackupError("El destino debe usar el rol administrador Supabase del contenedor desechable para restaurar ACL fielmente.")
     exists = subprocess.run([psql, "-X", "-A", "-t", "-d", "postgres", "-c",
                              f"select 1 from pg_database where datname='{database_name}'"],
                             env=postgres_environment(pg_env), capture_output=True,
@@ -514,7 +802,9 @@ def restore_local(artifact: Path, target_url: str, database_name: str,
     if exists.returncode or exists.stdout.strip():
         raise BackupError("La base destino ya existe o no se pudo comprobar; no se sobrescribe.")
     pg_restore = pg_binary("pg_restore")
+    manifest = read_manifest(artifact)
     verify_artifact(artifact, passphrase)
+    inspect_restore_roles(artifact, passphrase, pg_env, manifest)
     created = subprocess.run([psql, "-X", "-v", "ON_ERROR_STOP=1", "-d", "postgres",
                               "-c", f'CREATE DATABASE "{database_name}"'],
                              env=postgres_environment(pg_env), capture_output=True,
@@ -589,6 +879,8 @@ def build_parser() -> argparse.ArgumentParser:
     restore.add_argument("--workdir", required=True,
                          help="workdir temporal Supabase con ref qr_backup_restore_<nonce>")
     restore.add_argument("--database-name", required=True)
+    scanner = sub.add_parser("_scan_restore_roles", help=argparse.SUPPRESS)
+    scanner.add_argument("output_path")
     return parser
 
 
@@ -615,6 +907,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 raise BackupError(f"Falta la variable {args.target_env} para un destino local loopback.")
             phrase = prompt_passphrase(confirm=False)
             return restore_local(artifact, target, args.database_name, phrase, args.workdir)
+        if args.command == "_scan_restore_roles":
+            return _scan_restore_role_stdin(Path(args.output_path).expanduser().resolve())
         raise BackupError("Seleccione una operación conocida.")
     except BackupError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

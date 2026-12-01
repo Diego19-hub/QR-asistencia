@@ -53,6 +53,17 @@ test("Testing deployment documents GHCR access and binds the app behind Caddy", 
   assert.match(workflow, /steps\.image\.outputs\.digest/);
   assert.match(workflow, /workflow_run\.head_sha/);
   assert.match(compose, /127\.0\.0\.1:3000:3000/);
+  assert.doesNotMatch(compose, /^\s*env_file:/m);
+  assert.match(compose, /HELP_TELEGRAM_REPORTS_ENABLED:\s*["']false["']/);
+  assert.match(compose, /QR_LEGAL_DOCUMENTS_PUBLISHED:\s*["']false["']/);
+  assert.doesNotMatch(compose, /QR_TESTING_DATABASE_URL|QR_TESTING_CA_CERT|QR_TESTING_BACKUP_APPROVAL_ID|GEMINI_API_KEY|TELEGRAM_BOT_TOKEN|QR_OFFLINE_SIGNING_PRIVATE_KEY/);
+  const appRuntimeEnvironment = compose.split("    environment:")[1]?.split("    ports:")[0] ?? "";
+  assert.match(appRuntimeEnvironment, /NEXT_PUBLIC_SUPABASE_URL:/);
+  assert.match(appRuntimeEnvironment, /APP_BASE_URL:/);
+  assert.doesNotMatch(appRuntimeEnvironment, /QR_ASISTENCIA_DOMAIN|DATABASE_URL|BACKUP|GEMINI|TELEGRAM_BOT_TOKEN|OFFLINE_SIGNING/);
+  const runtimeExample = await readFile(new URL("../.env.testing.runtime.example", import.meta.url), "utf8");
+  assert.match(runtimeExample, /\.env\.testing\.runtime/);
+  assert.doesNotMatch(runtimeExample, /QR_TESTING_DATABASE_URL|QR_TESTING_CA_CERT|QR_TESTING_BACKUP_APPROVAL_ID/);
   assert.match(caddy, /reverse_proxy app:3000/);
 });
 

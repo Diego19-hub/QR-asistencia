@@ -20,11 +20,16 @@ from scripts.qr_testing_backup import (
     ROOT,
     TESTING_REF,
     decrypt_bytes,
+    decrypt_stream,
     encrypt_stream,
     main,
     parse_database_url,
     postgres_environment,
     safe_output_dir,
+    collect_restore_role_references,
+    _scan_restore_role_stdin,
+    _restricted_role_ddl,
+    sanitized_pg_restore_diagnostic,
     validate_project,
     validate_disposable_restore_target,
     validate_ca_certificate,
@@ -33,6 +38,67 @@ from scripts.qr_testing_backup import (
 
 
 class BackupSafetyTests(unittest.TestCase):
+    def test_restore_role_scanner_writes_only_private_metadata(self):
+        with tempfile.TemporaryDirectory(prefix="qr-restore-role-scan-") as folder:
+            output = Path(folder) / "refs.json"
+            with patch("scripts.qr_testing_backup.sys.stdin", io.StringIO(
+                'ALTER DEFAULT PRIVILEGES FOR ROLE "source_default" IN SCHEMA public GRANT SELECT ON TABLES TO custom_reader;\n'
+            )):
+                self.assertEqual(_scan_restore_role_stdin(output), 0)
+            refs = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(refs["acl_roles"], ["custom_reader", "source_default"])
+            self.assertNotIn("GRANT", output.read_text(encoding="utf-8"))
+            self.assertEqual(os.stat(output).st_mode & 0o777, 0o600)
+
+    def test_restore_role_inventory_and_restricted_missing_acl_role(self):
+        refs = collect_restore_role_references('''
+ALTER TABLE public.sample OWNER TO source_owner;
+ALTER DEFAULT PRIVILEGES FOR ROLE "default_owner" IN SCHEMA public GRANT SELECT ON TABLES TO authenticated;
+GRANT USAGE ON SCHEMA public TO anon, "custom reader" WITH GRANT OPTION GRANTED BY acl_grantor;
+REVOKE ALL ON FUNCTION public.f() FROM service_role;
+CREATE POLICY synthetic_policy ON public.sample TO policy_reader, authenticated USING (true);
+GRANT "membership source", membership_peer TO membership_target WITH ADMIN OPTION GRANTED BY acl_grantor;
+REVOKE ADMIN OPTION FOR membership_peer FROM membership_target;
+CREATE SCHEMA synthetic_acl;
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+  GRANT SELECT ON TABLE body_text TO should_not_be_a_role;
+''')
+        self.assertEqual(refs["owner_roles"], ["source_owner"])
+        self.assertEqual(refs["acl_roles"], ["acl_grantor", "anon", "authenticated", "custom reader", "default_owner", "membership source", "membership_peer", "membership_target", "policy_reader", "service_role"])
+        self.assertEqual(refs["schemas"], ["synthetic_acl"])
+        self.assertEqual(refs["extensions"], ["uuid-ossp"])
+        ddl = _restricted_role_ddl("custom reader")
+        for restriction in ("NOLOGIN", "NOINHERIT", "NOSUPERUSER", "NOCREATEDB", "NOCREATEROLE", "NOREPLICATION", "NOBYPASSRLS"):
+            self.assertIn(restriction, ddl)
+        with self.assertRaisesRegex(BackupError, "rol interno PostgreSQL"):
+            _restricted_role_ddl("pg_read_all_data")
+        with self.assertRaisesRegex(BackupError, "rol base de Supabase"):
+            _restricted_role_ddl("anon")
+
+    def test_pg_restore_diagnostic_is_categorized_without_echoing_sensitive_context(self):
+        diagnostic = sanitized_pg_restore_diagnostic(
+            b'ERROR: extension "private_ext" is not available; DETAIL: connection password=never-log; SQL state: 0A000; row=person@example.invalid'
+        )
+        self.assertEqual(diagnostic, "extension_unavailable;sqlstate=0a000")
+        self.assertNotIn("private_ext", diagnostic)
+        self.assertNotIn("never-log", diagnostic)
+        self.assertNotIn("person@example.invalid", diagnostic)
+        self.assertEqual(
+            sanitized_pg_restore_diagnostic(b'ERROR: role "supabase_admin" does not exist'),
+            "role_missing",
+        )
+        self.assertEqual(
+            sanitized_pg_restore_diagnostic(b'ERROR: schema "auth" does not exist'),
+            "schema_missing",
+        )
+        self.assertEqual(
+            sanitized_pg_restore_diagnostic(
+                b'ERROR: permission denied\nCommand was: ALTER DEFAULT PRIVILEGES FOR ROLE "supabase_admin" IN SCHEMA private_data GRANT SELECT ON TABLES TO authenticated;\nSQL state: 42501'
+            ),
+            "permission_denied;operation=alter_default_privileges;sqlstate=42501",
+        )
+        self.assertEqual(sanitized_pg_restore_diagnostic(b'unknown restore failure'), "pg_restore_failure")
+
     def test_default_is_simulation_and_never_invokes_external_commands(self):
         with patch("scripts.qr_testing_backup.subprocess.run", side_effect=AssertionError("external command invoked")):
             self.assertEqual(main([]), 0)
@@ -173,6 +239,63 @@ class BackupSafetyTests(unittest.TestCase):
                 with self.assertRaises(BackupError):
                     verify_artifact(artifact, "synthetic-long-passphrase")
                 pg_binary.assert_not_called()
+
+    def test_decrypt_stream_reports_consumer_format_failure_without_masking_gpg(self):
+        with tempfile.TemporaryDirectory(prefix="qr-backup-pipe-") as folder:
+            root = Path(folder)
+            binary = root / "bin"
+            binary.mkdir(mode=0o700)
+            artifact = root / "synthetic.gpg"
+            artifact.write_bytes(b"synthetic encrypted fixture")
+            gpg = binary / "gpg"
+            gpg.write_text(
+                "#!/usr/bin/env python3\n"
+                "import os,sys\n"
+                "for _ in range(64): sys.stdout.buffer.write(b'x' * 65536)\n"
+                "sys.stdout.flush()\n"
+                "if os.getenv('QR_SYNTHETIC_GPG_FAIL') == '1':\n"
+                " sys.stderr.write('synthetic authentication failure')\n"
+                " raise SystemExit(2)\n",
+                encoding="utf-8",
+            )
+            gpg.chmod(0o700)
+            pg_restore = binary / "pg_restore"
+            pg_restore.write_text(
+                "#!/usr/bin/env python3\n"
+                "import os,sys\n"
+                "if os.getenv('QR_SYNTHETIC_PG_RESTORE_SUCCESS') == '1':\n"
+                " sys.stdin.buffer.read(5)\n"
+                " raise SystemExit(0)\n"
+                "if os.getenv('QR_SYNTHETIC_PG_RESTORE_ROLE_FAIL') == '1':\n"
+                " sys.stderr.write('pg_restore: error: ERROR: role \"private_role_never_log\" does not exist\\nCommand was: ALTER DEFAULT PRIVILEGES FOR ROLE \"private_role_never_log\" IN SCHEMA private_data GRANT SELECT ON TABLES TO authenticated;\\nSQL state: 42704\\npassword=never-log@example.invalid')\n"
+                " raise SystemExit(1)\n"
+                "sys.stderr.write('pg_restore: error: did not find magic string in file header')\n"
+                "raise SystemExit(1)\n",
+                encoding="utf-8",
+            )
+            pg_restore.chmod(0o700)
+            with patch.dict(os.environ, {"PATH": f"{binary}:{os.environ.get('PATH', '')}"}, clear=False):
+                with patch.dict(os.environ, {"QR_SYNTHETIC_PG_RESTORE_SUCCESS": "1"}, clear=False):
+                    with self.assertRaisesRegex(BackupError, "CONSUMIDOR: el proceso cerró"):
+                        decrypt_stream(artifact, "synthetic-long-passphrase", ["pg_restore", "--list"])
+                    result = decrypt_stream(
+                        artifact, "synthetic-long-passphrase", ["pg_restore", "--list"],
+                        allow_consumer_early_exit=True,
+                    )
+                    expected = b"x" * (64 * 65536)
+                    self.assertEqual(result["plaintext_bytes"], len(expected))
+                    self.assertEqual(result["plaintext_sha256"], hashlib.sha256(expected).hexdigest())
+                with self.assertRaisesRegex(BackupError, "FORMATO: pg_restore no reconoció"):
+                    decrypt_stream(artifact, "synthetic-long-passphrase", ["pg_restore", "--list"])
+                with patch.dict(os.environ, {"QR_SYNTHETIC_PG_RESTORE_ROLE_FAIL": "1"}, clear=False):
+                    with self.assertRaisesRegex(BackupError, "causa=role_missing;operation=alter_default_privileges;sqlstate=42704") as error:
+                        decrypt_stream(artifact, "synthetic-long-passphrase", ["pg_restore", "--list"])
+                    self.assertNotIn("private_role_never_log", str(error.exception))
+                    self.assertNotIn("never-log@example.invalid", str(error.exception))
+                with patch.dict(os.environ, {"QR_SYNTHETIC_GPG_FAIL": "1"}, clear=False):
+                    with self.assertRaisesRegex(BackupError, "DESCIFRADO: GnuPG"):
+                        decrypt_stream(artifact, "synthetic-long-passphrase", ["pg_restore", "--list"])
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["bin", "synthetic.gpg"])
 
     def test_gpg_encryption_round_trip_integrity_and_permissions(self):
         if not shutil.which("gpg"):

@@ -3,15 +3,23 @@ services:
     build:
       context: .
       args:
-        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:?Set the Testing project URL in .env.testing}
-        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:?Set the Testing publishable key in .env.testing}
-    env_file:
-      - .env.testing
+        NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:?Set the Testing project URL in the application runtime configuration}
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:?Set the Testing publishable key in the application runtime configuration}
     environment:
       NODE_ENV: production
       HOSTNAME: 0.0.0.0
       PORT: 3000
       NODE_OPTIONS: --max-old-space-size=2048
+      # Explicit application runtime allowlist. Never attach backup credentials here.
+      NEXT_PUBLIC_SUPABASE_URL: ${NEXT_PUBLIC_SUPABASE_URL:?Set the Testing project URL}
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY:?Set the Testing publishable key}
+      APP_BASE_URL: ${APP_BASE_URL:?Set the canonical Testing HTTPS origin}
+      SUPABASE_SERVICE_ROLE_KEY: ${SUPABASE_SERVICE_ROLE_KEY:-}
+      QR_CREDENTIAL_ENCRYPTION_KEY: ${QR_CREDENTIAL_ENCRYPTION_KEY:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      INVITATION_FROM_EMAIL: ${INVITATION_FROM_EMAIL:-}
+      HELP_TELEGRAM_REPORTS_ENABLED: "false"
+      QR_LEGAL_DOCUMENTS_PUBLISHED: "false"
     ports:
       - "127.0.0.1:3000:3000"
     mem_limit: 3g

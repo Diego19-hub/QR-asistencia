@@ -320,7 +320,10 @@ SELECT 'source-ready';
         code, output = public_cli(["restore-local", "--artifact", str(artifact), "--workdir", str(workdir),
                                    "--database-name", DATABASE_NAME], env=interrupted_env, answers=(PASSPHRASE,))
         absent = sql(f"SELECT 1 FROM pg_database WHERE datname='{DATABASE_NAME}'") == ""
-        check("interrupción de pg_restore elimina la base parcial", code == 2 and absent and "rechazó el respaldo" in output)
+        check("interrupción de pg_restore elimina la base parcial",
+              code == 2 and absent and "CONSUMIDOR: pg_restore rechazó el flujo" in output
+              and "causa=pg_restore_failure" in output,
+              f"exit={code}; base_ausente={absent}; resultado={output[-500:].replace(chr(10), ' | ')}")
 
         invalid_probe = run(["docker", "exec", "-i", CONTAINER, "sh", "-c",
                              "cat > /tmp/invalid-ca.crt"], input_bytes=b"not a certificate\n", check_rc=False)
