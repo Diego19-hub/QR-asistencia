@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Bell, CalendarDays, Clock3, History, LogOut, MessageSquareWarning, RefreshCw, ShieldCheck, UserRound, WalletCards } from "lucide-react";
 import QRCode from "qrcode";
 import Image from "next/image";
@@ -53,6 +53,7 @@ function timestamp(value: string | null | undefined, timezone?: string | null) {
 }
 
 export function EmployeePortal({ legalDocumentsAvailable = false }: { legalDocumentsAvailable?: boolean }) {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const [payload, setPayload] = useState<PortalPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -96,6 +97,11 @@ export function EmployeePortal({ legalDocumentsAvailable = false }: { legalDocum
       try {
         const response = await fetch(`/api/employee/credential?employeeId=${encodeURIComponent(item.employee.id)}`, { cache: "no-store", signal: controller.signal });
         const body = await response.json() as { status?: string; token?: string; recoverable?: boolean; error?: { message?: string } };
+        if (response.status === 401) {
+          setCredentialQr(null);
+          router.replace(`/login?next=${encodeURIComponent("/mi-qr")}`);
+          return;
+        }
         if (!response.ok) throw new Error(body.error?.message ?? "No fue posible cargar tu credencial.");
         let dataUrl: string | null = null;
         if (body.status === "active" && body.token) {
@@ -113,7 +119,7 @@ export function EmployeePortal({ legalDocumentsAvailable = false }: { legalDocum
       }
     })();
     return () => controller.abort();
-  }, [item, tab]);
+  }, [item, router, tab]);
   function selectTab(next: Tab) {
     if (tab === "credencial" || next === "credencial") setCredentialQr(null);
     if (next === "credencial" && item) setCredentialMeta({ employeeId: item.employee.id, loading: true, message: "", recoverable: null });

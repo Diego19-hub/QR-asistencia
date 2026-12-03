@@ -2,7 +2,12 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getSupabaseConfig, hasSupabaseConfig } from "./env";
-import { isRememberSessionEnabled, REMEMBER_SESSION_COOKIE, withSessionCookieLifetime } from "./session-cookie-policy";
+import {
+  isRememberSessionEnabled,
+  REMEMBER_SESSION_COOKIE,
+  rememberSessionPreferenceCookieOptions,
+  withSessionCookieLifetime,
+} from "./session-cookie-policy";
 
 export async function updateSession(request: NextRequest) {
   if (!hasSupabaseConfig()) {
@@ -35,7 +40,12 @@ export async function updateSession(request: NextRequest) {
   });
 
   // Refreshes expired tokens and verifies the signed claims.
-  await supabase.auth.getClaims();
+  const { data: auth } = await supabase.auth.getClaims();
+  // Keep the opt-in policy alive for 30 days after the user's latest
+  // authenticated activity. Do not renew it for anonymous or invalid sessions.
+  if (rememberSession && auth?.claims?.sub) {
+    response.cookies.set(REMEMBER_SESSION_COOKIE, "1", rememberSessionPreferenceCookieOptions(secureCookies));
+  }
 
   return response;
 }

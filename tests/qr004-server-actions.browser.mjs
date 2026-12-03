@@ -223,6 +223,9 @@ export async function launchServerActionBrowser(appUrl) {
       const result = await page.call("Network.getAllCookies");
       return result.cookies.filter((cookie) => cookie.domain.includes(new URL(origin).hostname));
     }
+    async function clearCookies() {
+      await page.call("Network.clearBrowserCookies");
+    }
     async function waitForActiveMembership(expectedId) {
       return waitForCookieValue(getCookies, "qr_active_membership_id", expectedId);
     }
@@ -232,7 +235,7 @@ export async function launchServerActionBrowser(appUrl) {
       return evaluate(`fetch(${JSON.stringify(targetUrl.pathname + targetUrl.search)}, { cache: 'no-store' }).then(async r => ({ status: r.status, body: await r.json() }))`);
     }
     return {
-      navigate, runForm, click, clickButtonText, waitForPath, bodyText, getCookies, waitForActiveMembership, fetchJson,
+      navigate, runForm, click, clickButtonText, waitForPath, bodyText, getCookies, clearCookies, waitForActiveMembership, fetchJson,
       evaluate,
       currentUrl: () => evaluate("location.href"),
       close: async () => {

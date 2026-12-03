@@ -5,6 +5,16 @@ export function isRememberSessionEnabled(value: string | undefined) {
   return value === "1";
 }
 
+export function rememberSessionPreferenceCookieOptions(secure: boolean) {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure,
+    path: "/",
+    maxAge: REMEMBER_SESSION_MAX_AGE_SECONDS,
+  };
+}
+
 /** Overrides @supabase/ssr's long default cookie lifetime with an explicit choice. */
 export function withSessionCookieLifetime<T extends { maxAge?: number }>(options: T, remember: boolean): T {
   const next = { ...options };

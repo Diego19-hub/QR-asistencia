@@ -135,7 +135,7 @@ const rpcSecurityCiExpected = new Map([
 ]);
 let temp;
 let startAttempted = false;
-let appServer, actionBrowser, dbPool, service, apiUrl, anonKey, serviceKey, dbUrl, appUrl, mailpitUrl, appOutput = "";
+let appServer, actionBrowser, qrSecondBrowser, dbPool, service, apiUrl, anonKey, serviceKey, dbUrl, appUrl, mailpitUrl, appOutput = "";
 let resendServer, resendUrl, appPortReservation, nextPort;
 const resendMessages = [];
 const resendFailRecipients = new Set();
@@ -1477,8 +1477,34 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     // memory and is never included in output or diagnostics.
     actionBrowser = await launchServerActionBrowser(appUrl);
     await actionBrowser.navigate("/login");
+    await actionBrowser.click("#rememberSession");
     await actionBrowser.runForm("form", { email: employeeA.email, password: employeeA.password });
     await actionBrowser.waitForPath("/mi-qr");
+    const verifyRememberedAuthCookie = async (browser) => {
+      const cookies = await browser.getCookies();
+      const authCookies = cookies.filter((cookie) => /^sb-.+-auth-token(?:\.\d+)?$/.test(cookie.name));
+      const nowSeconds = Date.now() / 1000;
+      verify.ok(authCookies.some((cookie) => cookie.expires >= nowSeconds + 29 * 24 * 60 * 60 && cookie.expires <= nowSeconds + 31 * 24 * 60 * 60),
+        "checked remember-session choice gives the Supabase Auth cookie a 30-day expiry");
+      verify.ok(cookies.some((cookie) => cookie.name === "qr_remember_session" && cookie.expires >= nowSeconds + 29 * 24 * 60 * 60),
+        "server-side refresh preference is persisted for the same period");
+    };
+    const waitForCredentialTab = async (browser = actionBrowser) => {
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        if (await browser.evaluate("[...document.querySelectorAll('button')].some(button => button.innerText.includes('Credencial'))")) return;
+        await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+      }
+      throw new Error("employee portal did not hydrate its credential navigation within the bounded local wait");
+    };
+    await verifyRememberedAuthCookie(actionBrowser);
+    const initialRememberPreference = (await actionBrowser.getCookies()).find((cookie) => cookie.name === "qr_remember_session");
+    await new Promise((resolveWait) => setTimeout(resolveWait, 1_100));
+    await actionBrowser.navigate("/mi-qr");
+    await waitForCredentialTab();
+    const renewedRememberPreference = (await actionBrowser.getCookies()).find((cookie) => cookie.name === "qr_remember_session");
+    verify.ok(renewedRememberPreference?.expires > (initialRememberPreference?.expires ?? 0),
+      "a valid authenticated request rolls the remember-session cookie expiry forward");
     const portalReadyDeadline = Date.now() + 15_000;
     while (Date.now() < portalReadyDeadline) {
       const ready = await actionBrowser.evaluate("document.body.innerText.includes('Hola,') && [...document.querySelectorAll('button')].some(button => button.innerText.includes('Credencial'))");
@@ -1496,6 +1522,54 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       throw new Error("employee portal did not render the active QR image within the bounded local wait");
     };
     const renderedQrBeforeRotation = await waitForRenderedQr(null);
+    const persistentStorageContainsToken = await actionBrowser.evaluate(`[localStorage, sessionStorage].some(storage => Object.keys(storage).some(key => (storage.getItem(key) ?? '').includes(${JSON.stringify(issued.token)})))`);
+    verify.equal(persistentStorageContainsToken, false, "the raw QR token is not persisted in Web Storage");
+
+    // A reload and a fresh browser session recover the same persisted active
+    // token. The QR remains server-backed and cookie-scoped; no credential is
+    // copied into Web Storage or a client-side persistent store.
+    await actionBrowser.navigate("/mi-qr");
+    await waitForCredentialTab();
+    await actionBrowser.clickButtonText("Credencial");
+    const renderedQrAfterReload = await waitForRenderedQr(null);
+    verify.equal(renderedQrAfterReload, renderedQrBeforeRotation, "reloading the employee portal renders the same active QR");
+
+    // Reproduce the reported stale-client state: a rendered portal remains
+    // visible after its Auth cookies disappear. The protected QR request must
+    // leave that stale screen for login instead of showing a false in-page
+    // instruction while appearing authenticated.
+    await actionBrowser.clickButtonText("Inicio");
+    await actionBrowser.clearCookies();
+    await actionBrowser.clickButtonText("Credencial");
+    await actionBrowser.waitForPath("/login?next=%2Fmi-qr", "expired employee session did not return to login");
+    await actionBrowser.runForm("form", { email: employeeA.email, password: employeeA.password });
+    await actionBrowser.waitForPath("/mi-qr");
+    const nonPersistentCookies = await actionBrowser.getCookies();
+    verify.equal(nonPersistentCookies.some((cookie) => cookie.name === "qr_remember_session"), false,
+      "unchecked preference remains disabled after reauthentication on a shared device");
+    verify.ok(nonPersistentCookies.some((cookie) => /^sb-.+-auth-token(?:\.\d+)?$/.test(cookie.name) && cookie.expires < 0),
+      "unchecked Auth session stays a browser-session cookie");
+    await waitForCredentialTab();
+    await actionBrowser.clickButtonText("Credencial");
+    const renderedQrAfterRelogin = await waitForRenderedQr(null);
+    verify.equal(renderedQrAfterRelogin, renderedQrBeforeRotation, "a new Auth session recovers the same active QR without reissuing it");
+
+    qrSecondBrowser = await launchServerActionBrowser(appUrl);
+    await qrSecondBrowser.navigate("/login");
+    await qrSecondBrowser.click("#rememberSession");
+    await qrSecondBrowser.runForm("form", { email: employeeA.email, password: employeeA.password });
+    await qrSecondBrowser.waitForPath("/mi-qr");
+    await verifyRememberedAuthCookie(qrSecondBrowser);
+    await waitForCredentialTab(qrSecondBrowser);
+    await qrSecondBrowser.clickButtonText("Credencial");
+    const secondDeviceDeadline = Date.now() + 15_000;
+    let renderedQrOnSecondDevice = null;
+    while (Date.now() < secondDeviceDeadline) {
+      const current = await qrSecondBrowser.evaluate("document.querySelector('img[alt=\\\"Tu credencial QR activa\\\"]')?.getAttribute('src') ?? null");
+      if (typeof current === "string" && current.startsWith("data:image/png;base64,")) { renderedQrOnSecondDevice = current; break; }
+      await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+    }
+    verify.equal(renderedQrOnSecondDevice, renderedQrBeforeRotation, "a separate browser profile recovers the same active QR");
 
     const activeEnvelope = activeRecord.encrypted_token;
     const legacyHash = activeRecord.token_hash;
@@ -1540,12 +1614,29 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     verify.equal((await response.json()).token, replacement.token, "repeated portal reads return the same active QR");
     verify.deepEqual(await qrSnapshot(), afterPortalRefresh, "employee reads do not reissue, revoke, or create audit entries");
 
+    const credentialBeforeDeactivation = await qrSnapshot();
+    const deactivateEmployee = await service.from("employees").update({ active: false }).eq("id", employeeA.employeeId).eq("company_id", companyA);
+    verify.equal(deactivateEmployee.error, null, "local fixture can exercise employee deactivation");
+    response = await request(`/api/employee/credential?employeeId=${employeeA.employeeId}`, { user: employeeA });
+    verify.equal(response.status, 403, "deactivated employee cannot recover a QR");
+    const afterDeactivation = await qrSnapshot();
+    verify.deepEqual(afterDeactivation.qr, credentialBeforeDeactivation.qr, "deactivation preserves the original QR record");
+    verify.deepEqual(afterDeactivation.audit.filter((row) => row.action.startsWith("EMPLOYEE_QR_")),
+      credentialBeforeDeactivation.audit.filter((row) => row.action.startsWith("EMPLOYEE_QR_")),
+      "deactivation does not alter QR issuance, regeneration, or revocation audit evidence");
+    const reactivateEmployee = await service.from("employees").update({ active: true }).eq("id", employeeA.employeeId).eq("company_id", companyA);
+    verify.equal(reactivateEmployee.error, null, "local fixture is restored before credential lifecycle checks continue");
+    response = await request(`/api/employee/credential?employeeId=${employeeA.employeeId}`, { user: employeeA });
+    verify.equal(response.status, 200);
+    verify.equal((await response.json()).token, replacement.token, "reactivation restores access to the same active QR without replacing it");
+    const afterEmployeeDeactivationCycle = await qrSnapshot();
+
     await stopNext();
     await startNext(serviceKey, null);
     response = await request(`/api/employee/credential?employeeId=${employeeA.employeeId}`, { user: employeeA });
     verify.equal(response.status, 503, "missing encryption key fails closed for an existing active QR");
     verify.equal((await response.json()).error?.code, "credential_recovery_unavailable");
-    verify.deepEqual(await qrSnapshot(), afterPortalRefresh, "missing-key reads preserve credential and audit state");
+    verify.deepEqual(await qrSnapshot(), afterEmployeeDeactivationCycle, "missing-key reads preserve credential and audit state");
     await stopNext();
     await startNext();
 
@@ -1561,6 +1652,12 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     const revokedPortalCredential = await response.json();
     verify.equal(revokedPortalCredential.status, "revoked");
     verify.equal("token" in revokedPortalCredential, false, "revoked QR is not exposed by the employee portal");
+    await qrSecondBrowser.clickButtonText("Cerrar sesión");
+    await qrSecondBrowser.waitForPath("/login", "employee sign-out did not return to login");
+    const signedOutCredentialResponse = await qrSecondBrowser.fetchJson(`/api/employee/credential?employeeId=${employeeA.employeeId}`);
+    verify.equal(signedOutCredentialResponse.status, 401, "employee sign-out invalidates access to the QR API");
+    verify.equal((await qrSecondBrowser.getCookies()).some((cookie) => cookie.name === "qr_remember_session"), false,
+      "employee sign-out clears the persistent-session preference marker");
     process.stdout.write(`PASS isolated employee QR credential HTTP/Auth lifecycle: ${qrAssertions} assertions; no scan, PIN verification, attendance, or remote database\n`);
   } else if (authorizationRacesOnly) {
     // Targeted local-only R10-05 coverage: administrative access route guards,
@@ -4742,6 +4839,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
 } catch (error) {
   primaryError = error;
 } finally {
+  try { await qrSecondBrowser?.close(); } catch (error) { cleanupErrors.push(error); }
   try { await actionBrowser?.close(); } catch (error) { cleanupErrors.push(error); }
   try { await stopNext(); } catch (error) { cleanupErrors.push(error); }
   if (appPortReservation) {
