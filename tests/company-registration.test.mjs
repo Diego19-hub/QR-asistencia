@@ -70,12 +70,13 @@ test("login links to first-company registration and no-membership login continue
 });
 
 test("first-company signup keeps an authenticated session for 30 days and persists company for that identity", async () => {
-  const [actions, form, adminShell, companySettings, cookiePreference, authConfig] = await Promise.all([
+  const [actions, form, adminShell, companySettings, cookiePreference, cookiePolicy, authConfig] = await Promise.all([
     readFile(new URL("src/app/(auth)/crear-empresa/actions.ts", root), "utf8"),
     readFile(new URL("src/app/(auth)/crear-empresa/registration-form.tsx", root), "utf8"),
     readFile(new URL("src/components/admin/admin-shell.tsx", root), "utf8"),
     readFile(new URL("src/components/admin/company-settings.tsx", root), "utf8"),
     readFile(new URL("src/lib/supabase/session-cookie-preference.ts", root), "utf8"),
+    readFile(new URL("src/lib/supabase/session-cookie-policy.ts", root), "utf8"),
     readFile(new URL("supabase/config.toml", root), "utf8"),
   ]);
   assert.match(actions, /signupClient\.auth\.signUp\(\{[\s\S]*?email: parsed\.data\.email,[\s\S]*?password: parsed\.data\.password/);
@@ -99,7 +100,9 @@ test("first-company signup keeps an authenticated session for 30 days and persis
   assert.match(form, /Persona física con actividad empresarial/);
   assert.match(form, /Persona moral/);
   assert.match(form, /no su vigencia ante el SAT/);
-  assert.match(cookiePreference, /REMEMBER_SESSION_MAX_AGE_SECONDS/);
+  assert.match(cookiePreference, /from "\.\/session-cookie-policy"/);
+  assert.match(cookiePolicy, /REMEMBER_SESSION_MAX_AGE_SECONDS\s*=\s*30\s*\*\s*24\s*\*\s*60\s*\*\s*60/);
+  assert.match(cookiePolicy, /maxAge:\s*REMEMBER_SESSION_MAX_AGE_SECONDS/);
   assert.match(authConfig, /^jwt_expiry = 3600$/m);
   assert.match(form, /Razón social \*[\s\S]*?<input name="legalName"[^>]*required/);
   assert.match(adminShell, /Razón social \*<input name="legalName" required/);

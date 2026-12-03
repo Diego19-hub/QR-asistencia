@@ -13,7 +13,9 @@ test("healthz returns only a cache-disabled liveness status", async () => {
 
 test("Testing container uses pinned Node 24, low-privilege runtime, and PDFKit AFM validation", async () => {
   const dockerfile = await readFile(new URL("../Dockerfile", import.meta.url), "utf8");
+  const nodeVersion = await readFile(new URL("../.nvmrc", import.meta.url), "utf8");
   assert.match(dockerfile, /FROM node:24\.21\.0-bookworm-slim@sha256:[a-f0-9]{64} AS runtime/);
+  assert.equal(nodeVersion.trim(), "24.21.0");
   assert.match(dockerfile, /USER node/);
   assert.match(dockerfile, /Helvetica\.afm/);
   assert.match(dockerfile, /\/api\/healthz/);
@@ -27,7 +29,10 @@ test("GHCR workflow publishes only an AMD64 image after enforcing the Testing pr
   assert.match(workflow, /vars\.NEXT_PUBLIC_SUPABASE_URL != ''/);
   assert.match(workflow, /vars\.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY != ''/);
   assert.match(workflow, /workflow_run:[\s\S]*workflows:\s*\[CI\]/);
+  assert.match(workflow, /workflow_run\.head_repository\.full_name == github\.repository/);
   assert.match(workflow, /workflow_run\.conclusion == 'success'/);
+  assert.match(workflow, /workflow_run\.head_branch == 'main'/);
+  assert.match(workflow, /workflow_run\.event == 'push'/);
   assert.match(workflow, /workflow_run\.head_sha/);
   assert.doesNotMatch(workflow, /^  push:/m);
   assert.match(workflow, /https:\/\/llxyziffgtqnzlguxhyt\.supabase\.co/);
@@ -40,6 +45,31 @@ test("GHCR workflow publishes only an AMD64 image after enforcing the Testing pr
   const buildArgs = workflow.split("build-args:")[1]?.split("\n\n      - name:")[0];
   assert.ok(buildArgs);
   assert.doesNotMatch(buildArgs, /PASSWORD|SERVICE_ROLE|RESEND|DATABASE_URL/i);
+});
+
+test("CI jobs run the shared preflight groups and never make mandatory checks optional", async () => {
+  const [workflow, preflight] = await Promise.all([
+    readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"),
+    readFile(new URL("../scripts/ci-preflight.mjs", import.meta.url), "utf8"),
+  ]);
+  for (const job of ["quality", "integrations", "e2e"]) {
+    assert.match(workflow, new RegExp(`^  ${job}:`, "m"));
+    assert.match(workflow, new RegExp(`npm run ci:preflight -- --group ${job === "quality" ? "quality" : job === "e2e" ? "e2e" : "integrations"}`));
+  }
+  assert.doesNotMatch(workflow, /continue-on-error\s*:\s*true/);
+  assert.match(workflow, /actions\/upload-artifact@v4/);
+  assert.match(workflow, /if:\s*failure\(\)/);
+  for (const stage of [
+    "lint", "typecheck", "unit and contract tests", "production build",
+    "backup restore tooling", "report export lease", "security matrix",
+    "employee credential recovery",
+    "invitation onboarding", "RPC CI security", "Phase 10 residual authorization",
+    "authorization races", "authenticated E2E groups",
+  ]) assert.ok(preflight.includes(stage), `shared preflight is missing ${stage}`);
+  assert.match(preflight, /test:employee-credential-recovery:local/);
+  assert.match(preflight, /failedStage/);
+  assert.match(preflight, /exitCode/);
+  assert.doesNotMatch(preflight, /JSON\.stringify\(process\.env|SUPABASE_SERVICE_ROLE_KEY|DATABASE_URL/);
 });
 
 test("Testing deployment documents GHCR access and binds the app behind Caddy", async () => {

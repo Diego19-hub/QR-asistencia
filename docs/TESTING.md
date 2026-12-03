@@ -5,7 +5,7 @@
 - `npm run lint`, `npm run typecheck`, `npm run build`.
 - `npm run test` ejecuta las suites Node definidas para asistencia, reportes, escáner, PIN, credenciales, portal, accesos, correo y despliegue.
 - Hay scripts separados para integraciones de reportes y JWT; algunos necesitan credenciales/servicios locales.
-- CI ejecuta instalación limpia, lint, typecheck, `npm run test`, integración local de lease y build.
+- CI instala dependencias de forma limpia en tres jobs independientes (quality/build, integraciones desechables y E2E), todos con Node indicado en `.nvmrc`. Cada job invoca el mismo `npm run ci:preflight -- --group <grupo>` usado localmente. Para publicar, ejecutar en serie `npm ci && npm run ci:preflight` desde la raíz; `all` incluye lint, typecheck, `npm test`, backup/restore local, lease de reportes, matrices de seguridad, recuperación persistente de credenciales QR-054, E2E y build. No ejecutes los grupos Docker en paralelo en la misma máquina.
 
 Consulta los scripts actuales en `package.json`; esta lista puede cambiar. No ejecutes pruebas que necesiten base de datos hasta confirmar que la instancia es local, aislada y desechable.
 

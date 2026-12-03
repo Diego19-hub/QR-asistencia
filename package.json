@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
+    "ci:preflight": "node scripts/ci-preflight.mjs",
     "test": "npm run test:attendance && npm run test:reports && npm run test:scanner && npm run test:pin-lockout && npm run test:credentials && npm run test:employee-portal && npm run test:user-access && npm run test:auth-flow && npm run test:company-creation && npm run test:company-registration && npm run test:employee-sensitive-data && npm run test:ui-basics && npm run test:deployment && npm run test:backup-tool && npm run test:server-action-cookie-sync && npm run test:schedule-assignment-history && npm run test:help",
     "test:attendance": "node --experimental-strip-types --test tests/attendance-presentation.test.mjs tests/attendance-history-pagination.test.mjs tests/attendance-history-period.test.mjs",
     "test:scanner": "node --test tests/scanner-context.test.mjs",

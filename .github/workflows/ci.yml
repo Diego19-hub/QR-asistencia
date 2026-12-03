@@ -12,47 +12,83 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Lint, typecheck, unit tests, and build
+        run: npm run ci:preflight -- --group quality
+        env:
+          CI_ARTIFACTS_DIR: ${{ runner.temp }}/qr-ci-diagnostics/quality
+      - name: Upload sanitized failure summary
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-failure-quality-${{ github.run_id }}
+          path: ${{ runner.temp }}/qr-ci-diagnostics/quality/ci-failure-summary.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  integrations:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24.21.0
+          node-version-file: .nvmrc
           cache: npm
       - uses: browser-actions/setup-chrome@v2
         id: setup-chrome
         with:
           install-dependencies: true
       - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm run test
-      - run: npm run test:backup-tool:restore-local
-      - run: npm run test:reports:lease:local
-      - run: npm run test:security:matrix:local
+      - name: Disposable database, security, and authorization regressions
+        run: npm run ci:preflight -- --group integrations
         env:
           QR004_CHROME_BIN: ${{ steps.setup-chrome.outputs.chrome-path }}
           QR004_CHROME_NO_SANDBOX: "1"
-      - name: Invitation onboarding Auth/HTTP integration (local disposable stack)
-        run: npm run test:security:invitation-onboarding:local
+          CI_ARTIFACTS_DIR: ${{ runner.temp }}/qr-ci-diagnostics/integrations
+      - name: Upload sanitized failure summary
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-failure-integrations-${{ github.run_id }}
+          path: ${{ runner.temp }}/qr-ci-diagnostics/integrations/ci-failure-summary.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: browser-actions/setup-chrome@v2
+        id: setup-chrome
+        with:
+          install-dependencies: true
+      - run: npm ci
+      - name: Authenticated E2E groups on disposable Supabase stacks
+        run: npm run ci:preflight -- --group e2e
         env:
           QR004_CHROME_BIN: ${{ steps.setup-chrome.outputs.chrome-path }}
           QR004_CHROME_NO_SANDBOX: "1"
-      - run: npm run test:security:rpc-ci:local
-      - name: QR-004 Phase 10 residual authorization (60 pgTAP assertions)
-        run: npm run test:security:phase10-residual:local
-      - name: QR-004 targeted authorization and race integration (local disposable stack)
-        run: npm run test:security:authorization-races:local
-        env:
-          QR004_CHROME_BIN: ${{ steps.setup-chrome.outputs.chrome-path }}
-          QR004_CHROME_NO_SANDBOX: "1"
-      - run: npm run test:e2e
-        env:
-          QR004_CHROME_BIN: ${{ steps.setup-chrome.outputs.chrome-path }}
-          QR004_CHROME_NO_SANDBOX: "1"
-      - run: npm run build
-        env:
-          NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
-          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: sb_publishable_ci_placeholder
+          CI_ARTIFACTS_DIR: ${{ runner.temp }}/qr-ci-diagnostics/e2e
+      - name: Upload sanitized failure summary
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-failure-e2e-${{ github.run_id }}
+          path: ${{ runner.temp }}/qr-ci-diagnostics/e2e/ci-failure-summary.json
+          if-no-files-found: ignore
+          retention-days: 7

@@ -43,6 +43,16 @@ QR-asistencia es una aplicación empresarial construida con Next.js App Router, 
 - No elimines código o pruebas críticas ni afectes funciones de producción.
 - Documenta candidatos y evidencia en `docs/CODE-CLEANUP.md`; las eliminaciones requieren aprobación para el módulo correspondiente.
 
+## Integración continua y prevalidación de publicación
+
+- Mantén `.nvmrc`, `actions/setup-node` y la etapa Node del `Dockerfile` alineados. Antes de una publicación, usa Node 24.21.0: `nvm use 24.21.0`.
+- Ejecuta desde la raíz, en un árbol de trabajo revisado: `npm ci && npm run ci:preflight`. El preflight replica todas las comprobaciones obligatorias de `.github/workflows/ci.yml` y corre sus grupos en serie para no competir por memoria, puertos o Docker local. Los grupos para diagnóstico son `npm run ci:preflight -- --group quality`, `npm run ci:preflight -- --group integrations` y `npm run ci:preflight -- --group e2e`; omitir `--group` ejecuta `all` y es la prevalidación de publicación.
+- Las pruebas de integración/E2E deben usar los runners desechables existentes, conservar la comprobación de propiedad en cleanup y no detener recursos Docker previos. No paralelices esos grupos en la misma máquina.
+- GitHub Actions separa calidad/build, integraciones desechables y E2E en runners independientes. Un fallo en cualquiera debe dejar fallido el workflow completo; no uses `continue-on-error`, omitas gates ni alteres aserciones obligatorias.
+- GHCR Testing se activa mediante `workflow_run` de CI. Solo puede publicar cuando el workflow entero concluye `success`, corresponde a un `push` de `main` en el repositorio previsto y la configuración pública apunta al proyecto Testing. Verifica que todos los jobs obligatorios estén verdes; no uses ejecuciones de pull request como permiso para publicar.
+- El preflight de integraciones incluye `npm run test:employee-credential-recovery:local` además de las pruebas unitarias de credenciales; conserva ambas capas de QR-054.
+- Los artefactos de diagnóstico de fallo deben contener únicamente grupo/etapa, código de salida, duración y metadatos de plataforma/Node. No subas `.env`, logs crudos, trazas del navegador, respuestas HTTP, dumps de base de datos, tokens ni capturas que puedan contener credenciales o información personal.
+
 ## Skills del proyecto
 
 Las skills viven en `.agents/skills/` y deben mantenerse enfocadas en su descripción, con frontmatter YAML válido. Al modificarlas, valida su estructura y consistencia con estas reglas. Las instrucciones del usuario y el alcance autorizado prevalecen sobre sugerencias de una skill.
