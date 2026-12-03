@@ -20,6 +20,7 @@ const e2eBaseOnly = process.argv.includes("--e2e-base-only");
 const e2eConfirmationsDisabled = process.argv.includes("--e2e-confirmations-disabled");
 const e2eGrepIndex = process.argv.indexOf("--e2e-grep");
 const e2eGrep = e2eGrepIndex >= 0 ? process.argv[e2eGrepIndex + 1] : undefined;
+const passwordRecoveryE2eOnly = e2eOnly && /recuperación de contraseña/i.test(e2eGrep ?? "");
 const attendanceCalendarE2eOnly = e2eOnly && /calendario laboral recorre filtros/i.test(e2eGrep ?? "");
 const attendancePersonalHistoryE2eOnly = e2eOnly && /historial personal del trabajador/i.test(e2eGrep ?? "");
 const attendanceCorrectionsE2eOnly = e2eOnly && /corrección y disputa recorren/i.test(e2eGrep ?? "");
@@ -142,6 +143,7 @@ let invitationFlowFixtures;
 let attendanceSessionA, attendanceSessionB, foreignBranchSession;
 let disputeAdjustmentId;
 let autonomousTerminalE2eFixtures;
+let passwordRecoveryFixture;
 
 function safeCli(args, timeout = 900_000) {
   const env = { ...process.env, SUPABASE_TELEMETRY_DISABLED: "1", CI: "1" };
@@ -603,6 +605,10 @@ try {
   const defaultSiteUrl = 'site_url = "http://127.0.0.1:3000"';
   assert.ok(config.includes(defaultSiteUrl), "temporary Auth site_url setting exists");
   config = config.replace(defaultSiteUrl, `site_url = "${appUrl}"`);
+  const defaultRedirectUrls = 'additional_redirect_urls = ["https://127.0.0.1:3000", "http://127.0.0.1:3000/auth/callback?next=%2Frestablecer-contrasena"]';
+  assert.ok(config.includes(defaultRedirectUrls), "temporary Auth redirect allowlist setting exists");
+  config = config.replace(defaultRedirectUrls, `additional_redirect_urls = ["https://127.0.0.1:3000", "${appUrl}/auth/callback?next=%2Frestablecer-contrasena"]`);
+  assert.ok(config.includes(`${appUrl}/auth/callback?next=%2Frestablecer-contrasena`), "recovery callback is allowlisted only for this disposable local application origin");
   config = config.replace('project_id = "codigo_QR"', `project_id = "${projectId}"`)
     .replace("port = 54321", `port = ${base}`).replace("port = 54322", `port = ${base + 1}`)
     .replace("shadow_port = 54320", `shadow_port = ${base + 2}`).replace("port = 54323", `port = ${base + 3}`)
@@ -1123,6 +1129,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       return snapshot;
     };
     const unassigned = await createHttpIdentity(`e2e-unassigned-${randomUUID()}@qr-asistencia.invalid`);
+    if (passwordRecoveryE2eOnly) passwordRecoveryFixture = await createHttpUser("e2e-password-recovery", "owner", companyA);
     let dossierInactiveEmployeeId = "";
     if (attendanceDossierE2eOnly) {
       const inserted = await service.from("employees").insert({ company_id: companyA, branch_id: branchA, employee_number: `DOSSIER-${randomUUID()}`, first_name: "Synthetic", last_name: "Inactive", active: false }).select("id").single();
@@ -1289,6 +1296,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       QR005_EMPLOYEE_EMAIL: employeeA.email,
       QR005_EMPLOYEE_PASSWORD: employeeA.password,
       QR005_EMPLOYEE_A_ID: employeeA.employeeId,
+      ...(passwordRecoveryFixture ? { QR005_RECOVERY_EMAIL: passwordRecoveryFixture.email, QR005_RECOVERY_PASSWORD: passwordRecoveryFixture.password } : {}),
       ...(correctionSessionId ? { QR005_CORRECTION_SESSION_ID: correctionSessionId } : {}),
       ...(foreignAdjustmentId ? { QR005_FOREIGN_ADJUSTMENT_ID: foreignAdjustmentId } : {}),
       QR005_UNLINKED_EMPLOYEE_EMAIL: unlinkedEmployee.email,

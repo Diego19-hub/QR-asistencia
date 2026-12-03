@@ -9,19 +9,20 @@ import { arePublicLegalDocumentsAvailable } from "@/lib/legal/public-documents";
 import { LegalDocumentLinks } from "@/components/legal/legal-document-links";
 
 type LoginPageProps = {
-  searchParams: Promise<{ error?: string; next?: string; confirmed?: string }>;
+  searchParams: Promise<{ error?: string; next?: string; confirmed?: string; password?: string; sessions?: string }>;
 };
 
 const errorMessages: Record<string, string> = {
   invalid: "Escribe tu correo y contraseña.",
   credentials: "No se pudo iniciar sesión. Revisa tus datos e inténtalo de nuevo.",
+  auth: "El enlace de recuperación no es válido, expiró o ya se utilizó. Solicita uno nuevo.",
   service: "No fue posible conectar con el servicio de autenticación. Inténtalo más tarde.",
   "no-company": "Tu cuenta aún no está asignada a una empresa. Si quieres crear la primera, usa “Crear empresa”.",
   invite: "No fue posible validar el enlace de invitación. Solicita que lo reenvíen.",
 };
 
 export default async function LoginPage({ searchParams }: LoginPageProps) {
-  const { error, next: requestedNext, confirmed } = await searchParams;
+  const { error, next: requestedNext, confirmed, password, sessions } = await searchParams;
   const next = accessReturnDestination(requestedNext);
   const message = error ? errorMessages[error] : undefined;
   const legalDocumentsAvailable = arePublicLegalDocumentsAvailable();
@@ -147,6 +148,14 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
           </button>
         </form>
 
+        <p className="mt-6 text-center text-sm leading-6 text-slate-600">
+          <Link href="/recuperar-contrasena" className="font-semibold text-blue-700 underline underline-offset-2">¿Olvidaste tu contraseña?</Link>
+        </p>
+        {password === "updated" ? (
+          <p role="status" className="mt-3 rounded-lg bg-emerald-50 px-3.5 py-3 text-sm text-emerald-900">
+            La contraseña se actualizó. Inicia sesión con tu nueva contraseña.{sessions === "warning" ? " No pudimos cerrar las demás sesiones; vuelve a solicitar la recuperación o contacta a soporte." : ""}
+          </p>
+        ) : null}
         <p className="mt-6 text-center text-sm leading-6 text-slate-600">
           ¿No tienes empresa? <Link href="/crear-empresa" className="font-semibold text-blue-700 underline underline-offset-2">Crear empresa</Link>
         </p>

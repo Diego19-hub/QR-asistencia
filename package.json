@@ -46,6 +46,7 @@
     "test:security:invitation-onboarding:local": "node tests/qr004-auth-matrix.local.integration.mjs --invitation-flow-only",
     "test:e2e:autonomous-terminal:local": "node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-grep 'terminal autónoma (registra asistencias|suspende captura offline)'",
     "test:e2e:owner-scanner:local": "node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-grep 'Owner abre el escáner desde su menú'",
+    "test:e2e:password-recovery:local": "node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-grep 'recuperación de contraseña'",
     "test:e2e": "node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-base-only && node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-grep 'calendario laboral recorre filtros' && node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-grep 'corrección y disputa recorren' && node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-grep 'historial personal del trabajador' && npm run test:e2e:autonomous-terminal:local",
     "test:e2e:local": "node tests/qr004-auth-matrix.local.integration.mjs --e2e-only",
     "test:company-registration:e2e": "node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-confirmations-disabled",

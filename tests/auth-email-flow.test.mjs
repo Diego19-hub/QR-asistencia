@@ -47,6 +47,7 @@ test("Auth redirects use APP_BASE_URL and a closed set of paths", () => {
   assert.equal(redirect.getAuthRedirectUrl("confirm", appUrl, "production").href, `${appUrl}/auth/confirm`);
   assert.equal(redirect.getAuthRedirectUrl("callback-invitation", appUrl, "production").href, `${appUrl}/auth/callback?next=%2Finvitacion`);
   assert.equal(redirect.getAuthRedirectUrl("callback-registration", appUrl, "production").href, `${appUrl}/auth/callback?next=%2Fcrear-empresa`);
+  assert.equal(redirect.getAuthRedirectUrl("callback-recovery", appUrl, "production").href, `${appUrl}/auth/callback?next=%2Frestablecer-contrasena`);
   assert.equal(redirect.getAuthRedirectUrl("../evil", appUrl, "production"), null);
   assert.equal(redirect.getAuthRedirectUrl("confirm", "https://user:pass@asistencia-test.duob.tech", "production"), null);
   assert.equal(redirect.getAuthRedirectUrl("confirm", "https://asistencia-test.duob.tech/other", "production"), null);
@@ -107,6 +108,8 @@ test("Auth routes verify server-side and never redirect using request.url or tok
     assert.match(source, /Location", location/);
     assert.doesNotMatch(source, /access_token|refresh_token/);
   }
+  assert.match(confirm, /type === "signup" \? "callback-registration" : "invitation"/);
+});
 
 test("first-company signup creates a session without confirmation and retains invitation email handling", async () => {
   const [config, inviteTemplate, companyPage, companyActions, migration] = await Promise.all([
@@ -137,7 +140,35 @@ test("first-company signup creates a session without confirmation and retains in
   assert.doesNotMatch(migration, /p_user_id|p_owner_user_id|p_role/);
   assert.match(migration, /pg_advisory_xact_lock/);
 });
-  assert.match(confirm, /type === "signup" \? "callback-registration" : "invitation"/);
+
+test("Password recovery uses a closed PKCE callback, generic responses, a recovery-only cookie and global sign-out", async () => {
+  const [callback, actions, resetPage, requestPage, loginPage, config] = await Promise.all([
+    readFile(new URL("../src/app/auth/callback/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/(auth)/recuperar-contrasena/actions.ts", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/(auth)/restablecer-contrasena/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/(auth)/recuperar-contrasena/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/app/(auth)/login/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../supabase/config.toml", import.meta.url), "utf8"),
+  ]);
+  assert.match(actions, /resetPasswordForEmail\(email\.trim\(\), \{ redirectTo: redirectTo\.href \}\)/);
+  assert.match(actions, /redirect\(generic\)/);
+  assert.match(actions, /get\("qr_password_recovery"\)/);
+  assert.match(actions, /auth\.getUser\(\)/);
+  assert.match(actions, /recovery_sent_at/);
+  assert.match(actions, /isValidInvitationPassword\(password, confirmation\)/);
+  assert.match(actions, /updateUser\(\{ password \}\)/);
+  assert.match(actions, /signOut\(\{ scope: "global" \}\)/);
+  assert.match(callback, /requestedNext === "\/restablecer-contrasena"/);
+  assert.match(callback, /exchangeCodeForSession\(code\)/);
+  assert.match(callback, /httpOnly: true[\s\S]*maxAge: 900/);
+  assert.match(callback, /recovery_sent_at/);
+  assert.match(resetPage, /qr_password_recovery/);
+  assert.match(resetPage, /auth\.getUser\(\)/);
+  assert.match(resetPage, /recovery_sent_at/);
+  assert.match(requestPage, /Si la cuenta existe, enviaremos un enlace de recuperación/);
+  assert.match(loginPage, /¿Olvidaste tu contraseña\?/);
+  assert.match(config, /additional_redirect_urls = \[[^\]]*\/auth\/callback\?next=%2Frestablecer-contrasena/);
+  assert.doesNotMatch(actions, /service_role|console\.(?:log|error).*email/i);
 });
 
 test("Invitation setup revalidates Auth identity and pending recipient before changing password or profile", async () => {
