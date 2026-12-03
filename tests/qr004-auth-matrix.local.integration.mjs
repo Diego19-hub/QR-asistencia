@@ -826,6 +826,14 @@ try {
   const otherBranchA = otherBranchAResult.data.id;
   const ownerA = await createHttpUser("owner-a", "owner", companyA);
   const adminA = await createHttpUser("admin-a", "owner", companyA);
+  if (e2eBaseOnly) {
+    // The help E2E exercises effective-permission filtering. QR-050 made this
+    // account an Owner, so explicitly remove overtime access for this run.
+    const limitedHelpPermission = await service.from("membership_permission_overrides").insert({
+      company_id: companyA, membership_id: adminA.memberships[0].id, permission_code: "overtime.manage", allowed: false,
+    });
+    if (limitedHelpPermission.error) throw new Error("could not prepare the synthetic least-privilege help fixture");
+  }
   const adminB = await createHttpUser("admin-b", "owner", companyB);
   const supervisorA = await createHttpUser("supervisor-a", "supervisor", companyA);
   const supervisorB = await createHttpUser("supervisor-b", "supervisor", companyB);
@@ -2282,17 +2290,18 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     response = await request(`/api/admin/access?companyId=${companyA}`, {
       user: ownerA, method: "PATCH", body: { action: "change-role", membershipId: actionRaceUser.memberships[0].id, role: "supervisor" },
     });
-    verify.equal(response.status, 200, "owner can change the synthetic account role while its Auth session remains active");
-    verify.equal((await actionBrowser.fetchJson(`/api/company?companyId=${companyA}`)).status, 403, "role change invalidates stale administrative authority despite the active-membership cookie");
+    verify.equal(response.status, 403, "owner cannot demote an Owner membership through the role-change API");
+    verify.equal((await dbPool.query("select role::text from public.company_memberships where id=$1", [actionRaceUser.memberships[0].id])).rows[0]?.role, "owner", "rejected Owner role change preserves the membership");
+    verify.equal((await actionBrowser.fetchJson(`/api/company?companyId=${companyA}`)).status, 200, "rejected Owner role change preserves the authorized active session");
     await actionBrowser.navigate(`/qr004-action-harness?adminMembershipId=${encodeURIComponent(actionRaceUser.memberships[0].id)}`);
     await actionBrowser.runForm("#set-admin-membership");
-    verify.equal((await actionBrowser.getCookies()).find((cookie) => cookie.name === "qr_active_membership_id")?.value, actionRaceUser.memberships[0].id, "setAdminMembership does not replace the stale cookie after its membership loses admin role");
-    verify.equal((await actionBrowser.fetchJson(`/api/company?companyId=${companyA}`)).status, 403, "failed admin membership action cannot restore privilege after role revocation");
+    verify.equal((await actionBrowser.getCookies()).find((cookie) => cookie.name === "qr_active_membership_id")?.value, actionRaceUser.memberships[0].id, "Owner can retain its own active company selection");
+    verify.equal((await actionBrowser.fetchJson(`/api/company?companyId=${companyA}`)).status, 200, "server revalidates and preserves Owner access after the denied role change");
     await actionBrowser.navigate(`/qr004-action-harness?membershipId=${encodeURIComponent(actionRaceUser.memberships[0].id)}`);
     await actionBrowser.runForm("#choose-membership");
-    await actionBrowser.waitForPath("/scanner");
-    verify.equal((await actionBrowser.fetchJson(`/api/company?companyId=${companyA}`)).status, 403, "choosing an active supervisor membership does not restore administrative API access");
-    process.stdout.write("PASS real Next Server Actions: tenant selection, role-change stale-cookie denial, role-correct destination and server reauthorization\n");
+    await actionBrowser.waitForPath("/admin");
+    verify.equal((await actionBrowser.fetchJson(`/api/company?companyId=${companyA}`)).status, 200, "choosing an active Owner membership preserves the authorized administrative context");
+    process.stdout.write("PASS real Next Server Actions: tenant selection, Owner role-change denial, role-correct destination and server reauthorization\n");
 
     const raceEmail = `r1005-revocation-race-${randomUUID()}@qr-asistencia.invalid`;
     const raceInvite = await adminA.client.rpc("create_company_user_invitation", { p_company_id: companyA, p_email: raceEmail, p_role: "employee", p_employee_id: null });

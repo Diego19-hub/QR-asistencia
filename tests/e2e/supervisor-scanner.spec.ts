@@ -143,7 +143,7 @@ test("supervisor sin sucursal no habilita navegador ni puede llamar al escaneo",
   });
   await qr.signIn(page, qr.fixture("NO_BRANCH_SUPERVISOR_EMAIL"), qr.fixture("NO_BRANCH_SUPERVISOR_PASSWORD"));
   await expect(page.getByRole("heading", { name: "Escáner del supervisor" })).toBeVisible();
-  await expect(page.getByText("Sin sucursal asignada.")).toBeVisible();
+  await expect(page.getByText("Sin sucursales activas.")).toBeVisible();
   const context = await page.evaluate(async () => {
     const response = await fetch("/api/supervisor/scanner/context", { method: "POST", cache: "no-store" });
     const body = await response.json();
@@ -202,7 +202,7 @@ test("cambiar de empresa auto-habilita solo el nuevo contexto y libera la cámar
 test("supervisor sin sucursal conserva la denegación de contexto", async ({ page, qr }) => {
   await qr.signIn(page, qr.fixture("NO_BRANCH_SUPERVISOR_EMAIL"), qr.fixture("NO_BRANCH_SUPERVISOR_PASSWORD"));
   await expect(page).toHaveURL(/\/scanner(?:\?|$)/);
-  await expect(page.getByText("Sin sucursal asignada.")).toBeVisible();
+  await expect(page.getByText("Sin sucursales activas.")).toBeVisible();
 });
 
 test("quitar la sucursal revoca el dispositivo y bloquea el endpoint de escaneo", async ({ page, browser, qr }) => {
@@ -237,7 +237,7 @@ test("quitar la sucursal revoca el dispositivo y bloquea el endpoint de escaneo"
     });
     expect(refreshed).toMatchObject({ status: 200, context: { authorized: false, branches: [] } });
     await page.reload();
-    await expect(page.getByText("Sin sucursal asignada.")).toBeVisible();
+    await expect(page.getByText("Sin sucursales activas.")).toBeVisible();
     const deniedScan = await page.evaluate(async (companyId) => {
       const response = await fetch("/api/attendance/scan", {
         method: "POST", headers: { "Content-Type": "application/json" },

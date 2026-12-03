@@ -2,16 +2,16 @@
 -- Synthetic fixtures only. No scan, PIN, QR, or attendance operation is invoked.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(59);
+SELECT plan(60);
 
 -- Bootstrap is intentionally performed before any company fixture exists.
 INSERT INTO auth.users(id,aud,role,email,encrypted_password,email_confirmed_at,created_at,updated_at) VALUES
  ('a1000000-0000-4000-8000-000000000001','authenticated','authenticated','bootstrap-owner@example.invalid','','now()','now()','now()'),
- ('a1000000-0000-4000-8000-000000000002','authenticated','authenticated','admin-a@example.invalid','','now()','now()','now()'),
+ ('a1000000-0000-4000-8000-000000000002','authenticated','authenticated','owner-a@example.invalid','','now()','now()','now()'),
  ('a1000000-0000-4000-8000-000000000003','authenticated','authenticated','supervisor-a@example.invalid','','now()','now()','now()'),
  ('a1000000-0000-4000-8000-000000000004','authenticated','authenticated','owner-b@example.invalid','','now()','now()','now()'),
- ('a1000000-0000-4000-8000-000000000005','authenticated','authenticated','multi-admin@example.invalid','','now()','now()','now()'),
- ('a1000000-0000-4000-8000-000000000006','authenticated','authenticated','inactive-admin@example.invalid','','now()','now()','now()'),
+ ('a1000000-0000-4000-8000-000000000005','authenticated','authenticated','multi-supervisor@example.invalid','','now()','now()','now()'),
+ ('a1000000-0000-4000-8000-000000000006','authenticated','authenticated','inactive-owner@example.invalid','','now()','now()','now()'),
  ('a1000000-0000-4000-8000-000000000007','authenticated','authenticated','employee-a@example.invalid','','now()','now()','now()'),
  ('a1000000-0000-4000-8000-000000000008','authenticated','authenticated','owner-successor@example.invalid','','now()','now()','now()');
 
@@ -25,7 +25,7 @@ SELECT set_config('request.jwt.claim.role','authenticated',true);
 SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"a1000000-0000-4000-8000-000000000002"}',true);
 SELECT set_config('request.jwt.claim.sub','a1000000-0000-4000-8000-000000000002',true);
 SET LOCAL ROLE authenticated;
-SELECT throws_ok($$SELECT * FROM public.bootstrap_first_company('a2000000-0000-4000-8000-000000000099','a1000000-0000-4000-8000-000000000002','Unauthorized bootstrap',null,null)$$,'42501',null,'authenticated admin cannot invoke the service-only bootstrap wrapper');
+SELECT throws_ok($$SELECT * FROM public.bootstrap_first_company('a2000000-0000-4000-8000-000000000099','a1000000-0000-4000-8000-000000000002','Unauthorized bootstrap',null,null)$$,'42501',null,'authenticated Owner cannot invoke the service-only bootstrap wrapper');
 RESET ROLE;
 
 SELECT set_config('request.jwt.claim.role','service_role',true);
@@ -58,13 +58,16 @@ INSERT INTO public.company_memberships(id,company_id,user_id,role,active) VALUES
  ('a5000000-0000-4000-8000-000000000001','a3000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000002','owner',true),
  ('a5000000-0000-4000-8000-000000000002','a3000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000003','supervisor',true),
  ('a5000000-0000-4000-8000-000000000003','a3000000-0000-4000-8000-000000000002','a1000000-0000-4000-8000-000000000004','owner',true),
- ('a5000000-0000-4000-8000-000000000004','a3000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000005','owner',true),
- ('a5000000-0000-4000-8000-000000000005','a3000000-0000-4000-8000-000000000002','a1000000-0000-4000-8000-000000000005','owner',true),
+ ('a5000000-0000-4000-8000-000000000004','a3000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000005','supervisor',true),
+ ('a5000000-0000-4000-8000-000000000005','a3000000-0000-4000-8000-000000000002','a1000000-0000-4000-8000-000000000005','supervisor',true),
  ('a5000000-0000-4000-8000-000000000006','a3000000-0000-4000-8000-000000000002','a1000000-0000-4000-8000-000000000006','owner',false),
  ('a5000000-0000-4000-8000-000000000007','a3000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000007','employee',true),
  ('a5000000-0000-4000-8000-000000000008','a3000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000008','owner',true),
  ('a5000000-0000-4000-8000-000000000009','a3000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000004','owner',false);
 INSERT INTO public.supervisors(company_id,membership_id) VALUES ('a3000000-0000-4000-8000-000000000001','a5000000-0000-4000-8000-000000000002');
+INSERT INTO public.supervisors(company_id,membership_id) VALUES
+ ('a3000000-0000-4000-8000-000000000001','a5000000-0000-4000-8000-000000000004'),
+ ('a3000000-0000-4000-8000-000000000002','a5000000-0000-4000-8000-000000000005');
 INSERT INTO public.supervisor_branches(company_id,membership_id,branch_id) VALUES ('a3000000-0000-4000-8000-000000000001','a5000000-0000-4000-8000-000000000002','a4000000-0000-4000-8000-000000000001');
 INSERT INTO public.membership_permission_overrides(company_id,membership_id,permission_code,allowed) VALUES
  ('a3000000-0000-4000-8000-000000000001','a5000000-0000-4000-8000-000000000001','company.manage',false),
@@ -89,11 +92,11 @@ RESET ROLE;
 SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"a1000000-0000-4000-8000-000000000002"}',true);
 SELECT set_config('request.jwt.claim.sub','a1000000-0000-4000-8000-000000000002',true);
 SET LOCAL ROLE authenticated;
-SELECT ok(NOT private.is_company_owner('a3000000-0000-4000-8000-000000000001'),'admin is not treated as company owner');
-SELECT ok(private.has_company_permission('a3000000-0000-4000-8000-000000000001','company.read'),'active admin can read its own company');
-SELECT ok(NOT private.has_company_permission('a3000000-0000-4000-8000-000000000001','company.manage'),'explicit false override revokes admin management permission');
-SELECT ok(NOT private.has_company_permission('a3000000-0000-4000-8000-000000000002','company.read'),'admin cannot read a company without membership');
-SELECT ok(private.can_manage_branch('a3000000-0000-4000-8000-000000000001','a4000000-0000-4000-8000-000000000001','schedules.manage'),'company.read plus schedules.manage authorizes admin branch management independent of company.manage');
+SELECT ok(private.is_company_owner('a3000000-0000-4000-8000-000000000001'),'active Owner retains owner identity');
+SELECT ok(private.has_company_permission('a3000000-0000-4000-8000-000000000001','company.read'),'active Owner can read its own company');
+SELECT ok(NOT private.has_company_permission('a3000000-0000-4000-8000-000000000001','company.manage'),'explicit false override revokes Owner management permission');
+SELECT ok(NOT private.has_company_permission('a3000000-0000-4000-8000-000000000002','company.read'),'Owner cannot read a company without membership');
+SELECT ok(private.can_manage_branch('a3000000-0000-4000-8000-000000000001','a4000000-0000-4000-8000-000000000001','schedules.manage'),'company.read plus schedules.manage authorizes Owner branch management independent of company.manage');
 RESET ROLE;
 
 SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"a1000000-0000-4000-8000-000000000007"}',true);
@@ -115,15 +118,16 @@ RESET ROLE;
 SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"a1000000-0000-4000-8000-000000000005"}',true);
 SELECT set_config('request.jwt.claim.sub','a1000000-0000-4000-8000-000000000005',true);
 SET LOCAL ROLE authenticated;
-SELECT ok(private.has_company_permission('a3000000-0000-4000-8000-000000000001','company.read') AND private.has_company_permission('a3000000-0000-4000-8000-000000000002','company.read'),'multiple active memberships authorize only their respective companies');
-SELECT ok(NOT private.has_company_permission('a3000000-0000-4000-8000-000000000001','overtime.manage'),'admin role does not gain owner-only overtime permission');
+SELECT ok(private.has_company_permission('a3000000-0000-4000-8000-000000000001','employees.read') AND private.has_company_permission('a3000000-0000-4000-8000-000000000002','employees.read'),'multiple active Supervisor memberships authorize permissions in their respective companies');
+SELECT ok(NOT private.has_company_permission('a3000000-0000-4000-8000-000000000001','company.read') AND NOT private.has_company_permission('a3000000-0000-4000-8000-000000000002','company.read'),'Supervisor memberships do not gain company-wide read permission');
+SELECT ok(NOT private.has_company_permission('a3000000-0000-4000-8000-000000000001','overtime.manage'),'Supervisor role does not gain Owner-only overtime permission');
 RESET ROLE;
 
 SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"a1000000-0000-4000-8000-000000000006"}',true);
 SELECT set_config('request.jwt.claim.sub','a1000000-0000-4000-8000-000000000006',true);
 SET LOCAL ROLE authenticated;
 SELECT ok(NOT private.has_company_permission('a3000000-0000-4000-8000-000000000002','company.read'),'inactive membership grants no company permission');
-SELECT ok(NOT private.is_company_owner('a3000000-0000-4000-8000-000000000002'),'inactive admin membership is not owner');
+SELECT ok(NOT private.is_company_owner('a3000000-0000-4000-8000-000000000002'),'inactive owner membership does not confer ownership');
 RESET ROLE;
 
 SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"a1000000-0000-4000-8000-000000000003"}',true);
@@ -171,23 +175,25 @@ RESET ROLE;
 SELECT is((SELECT name FROM public.branches WHERE id='a4000000-0000-4000-8000-000000000003'),'B Branch One','cross-company rejected update leaves the foreign branch unchanged');
 SELECT is((SELECT count(*)::integer FROM public.audit_log WHERE company_id='a3000000-0000-4000-8000-000000000002'),current_setting('qr10.foreign_audit_before')::integer,'cross-company rejected update emits no audit row');
 
-SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"a1000000-0000-4000-8000-000000000005"}',true);
-SELECT set_config('request.jwt.claim.sub','a1000000-0000-4000-8000-000000000005',true);
+SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"a1000000-0000-4000-8000-000000000008"}',true);
+SELECT set_config('request.jwt.claim.sub','a1000000-0000-4000-8000-000000000008',true);
 SET LOCAL ROLE authenticated;
 SELECT ok(NOT has_table_privilege('authenticated','public.company_memberships','INSERT') AND NOT has_table_privilege('authenticated','public.company_memberships','UPDATE') AND NOT has_table_privilege('authenticated','public.company_memberships','DELETE'),'clients cannot write memberships directly outside the administrative RPC contract');
-SELECT throws_ok($$SELECT public.change_company_membership_role('a3000000-0000-4000-8000-000000000001','a5000000-0000-4000-8000-000000000008','owner')$$,'22023',null,'membership role RPC rejects owner assignment');
-SELECT throws_ok($$SELECT public.deactivate_company_membership('a3000000-0000-4000-8000-000000000001','a5000000-0000-4000-8000-000000000008')$$,'42501',null,'admin cannot deactivate an owner membership');
+SELECT throws_ok($$SELECT public.change_company_membership_role('a3000000-0000-4000-8000-000000000001','a5000000-0000-4000-8000-000000000004','owner')$$,'22023',null,'membership role RPC rejects owner assignment');
+SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"a1000000-0000-4000-8000-000000000005"}',true);
+SELECT set_config('request.jwt.claim.sub','a1000000-0000-4000-8000-000000000005',true);
+SELECT throws_ok($$SELECT public.deactivate_company_membership('a3000000-0000-4000-8000-000000000001','a5000000-0000-4000-8000-000000000008')$$,'42501',null,'Supervisor cannot deactivate an Owner membership');
 RESET ROLE;
 SELECT set_config('request.jwt.claim.role','authenticated',true);
-SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"a1000000-0000-4000-8000-000000000002"}',true);
-SELECT set_config('request.jwt.claim.sub','a1000000-0000-4000-8000-000000000002',true);
+SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"a1000000-0000-4000-8000-000000000004"}',true);
+SELECT set_config('request.jwt.claim.sub','a1000000-0000-4000-8000-000000000004',true);
 -- The last-owner invariant is an internal trigger guard; this superuser test
 -- harness exercises it with an authenticated actor claim, not as a client DML path.
 SET LOCAL ROLE postgres;
-SELECT throws_ok($$UPDATE public.company_memberships SET active=false WHERE id='a5000000-0000-4000-8000-000000000008'$$,'23514',null,'owner guard trigger rejects internal deactivation of the last owner');
-SELECT throws_ok($$DELETE FROM public.company_memberships WHERE id='a5000000-0000-4000-8000-000000000008'$$,'23514',null,'owner guard trigger preserves the last owner for an internal delete path');
+SELECT throws_ok($$UPDATE public.company_memberships SET active=false WHERE id='a5000000-0000-4000-8000-000000000003'$$,'23514',null,'owner guard trigger rejects internal deactivation of the last owner');
+SELECT throws_ok($$DELETE FROM public.company_memberships WHERE id='a5000000-0000-4000-8000-000000000003'$$,'23514',null,'owner guard trigger preserves the last owner for an internal delete path');
 RESET ROLE;
-SELECT is((SELECT count(*)::integer FROM public.company_memberships WHERE company_id='a3000000-0000-4000-8000-000000000001' AND role='owner' AND active),1,'owner guard denials preserve the active owner');
+SELECT is((SELECT count(*)::integer FROM public.company_memberships WHERE company_id='a3000000-0000-4000-8000-000000000002' AND role='owner' AND active),1,'owner guard denials preserve the active owner');
 
 SELECT * FROM finish();
 ROLLBACK;

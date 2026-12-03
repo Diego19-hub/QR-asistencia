@@ -42,6 +42,10 @@ INSERT INTO public.company_memberships(id,company_id,user_id,role,active) VALUES
  ('f9130000-0000-4000-8000-000000000001','f9100000-0000-4000-8000-000000000001','f9120000-0000-4000-8000-000000000001','owner',true);
 RESET ROLE;
 SELECT set_config('request.jwt.claim.role','',true);
+-- Seed remaining synthetic Owner memberships under the trusted test harness;
+-- all application RPC checks below run after the claim returns to authenticated.
+SELECT set_config('request.jwt.claim.role','service_role',true);
+SET LOCAL ROLE service_role;
 INSERT INTO public.company_memberships(id,company_id,user_id,role,active) VALUES
  ('f9130000-0000-4000-8000-000000000002','f9100000-0000-4000-8000-000000000001','f9120000-0000-4000-8000-000000000002','owner',true),
  ('f9130000-0000-4000-8000-000000000003','f9100000-0000-4000-8000-000000000002','f9120000-0000-4000-8000-000000000003','owner',true),
@@ -54,6 +58,8 @@ INSERT INTO public.company_memberships(id,company_id,user_id,role,active) VALUES
  ('f9130000-0000-4000-8000-000000000010','f9100000-0000-4000-8000-000000000002','f9120000-0000-4000-8000-000000000010','owner',true),
  ('f9130000-0000-4000-8000-000000000011','f9100000-0000-4000-8000-000000000002','f9120000-0000-4000-8000-000000000013','supervisor',true),
  ('f9130000-0000-4000-8000-000000000012','f9100000-0000-4000-8000-000000000001','f9120000-0000-4000-8000-000000000014','employee',false);
+RESET ROLE;
+SELECT set_config('request.jwt.claim.role','',true);
 
 INSERT INTO public.employees(id,company_id,branch_id,employee_number,first_name,last_name,auth_user_id) VALUES
  ('f9140000-0000-4000-8000-000000000001','f9100000-0000-4000-8000-000000000001','f9110000-0000-4000-8000-000000000001','QR91-A1','Synthetic','Employee A','f9120000-0000-4000-8000-000000000005'),

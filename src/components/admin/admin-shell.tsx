@@ -152,8 +152,8 @@ export function AdminShell({
             <div className="hidden text-xs text-slate-400 sm:block">Panel <span className="mx-2 text-slate-300">/</span><span className="font-medium text-slate-700">{pageLabel}</span></div>
             <div className="text-xs font-semibold text-slate-700 sm:hidden">{pageLabel}</div>
           </div>
-          <div className="flex items-center gap-3">
-            <label className="flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-600">
+          <div className="flex min-w-0 items-center gap-1 sm:gap-3">
+            <label className="flex h-10 min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 text-xs text-slate-600 sm:px-3">
               <Building2 size={15} className="text-blue-700" />
               <select aria-label="Empresa activa" value={companyId} disabled={changingCompany} onChange={async (event) => {
                 const selected = companies.find((item) => item.companyId === event.target.value);
@@ -171,7 +171,7 @@ export function AdminShell({
                 } finally {
                   setChangingCompany(false);
                 }
-              }} className="max-w-44 cursor-pointer appearance-none bg-transparent pr-1 text-xs font-semibold text-slate-800 outline-none disabled:cursor-wait disabled:opacity-60">
+              }} className="max-w-24 min-w-0 cursor-pointer truncate appearance-none bg-transparent pr-1 text-xs font-semibold text-slate-800 outline-none disabled:cursor-wait disabled:opacity-60 sm:max-w-44">
                 {companies.map((item) => <option key={item.companyId} value={item.companyId}>{item.companyName}</option>)}
               </select><ChevronDown size={13} className="text-slate-400" />
             </label>
