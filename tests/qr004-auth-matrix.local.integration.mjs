@@ -4655,9 +4655,16 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   assert.equal(dailyLimitedSummary.metrics.authorized_overtime_minutes, null, "authorized overtime is not exposed without overtime.manage");
   assert.match(dailyLimitedSummary.unavailable_indicators.authorized_overtime_minutes, /overtime.manage/);
   await service.from("membership_permission_overrides").delete().eq("company_id", companyA).eq("membership_id", adminA.memberships[0].id).eq("permission_code", "overtime.manage");
-  const summarySource = await dbPool.query(`select count(*)::int as sessions, coalesce(sum(effective_work_minutes),0)::bigint as worked_minutes, coalesce(sum(case when status='closed' then detected_overtime_minutes else 0 end),0)::bigint as detected_overtime_minutes from public.attendance_session_totals where company_id=$1 and employee_id=$2 and local_work_date between '2018-01-01' and '2033-12-31'`, [companyA, pagedEmployeeId]);
+  const summarySource = await dbPool.query(`select count(*)::int as sessions,
+    coalesce(sum(effective_work_minutes) filter (where status='closed'),0)::bigint as closed_worked_minutes,
+    floor(greatest(0::numeric, extract(epoch from ($3::timestamptz - (
+      select s.started_at from public.attendance_sessions s where s.company_id=$1 and s.id=$4
+    ))))/60)::bigint as open_worked_minutes_at_summary,
+    coalesce(sum(case when status='closed' then detected_overtime_minutes else 0 end),0)::bigint as detected_overtime_minutes
+    from public.attendance_session_totals where company_id=$1 and employee_id=$2
+      and local_work_date between '2018-01-01' and '2033-12-31'`, [companyA, pagedEmployeeId, attendanceSummary.computed_at, openSummarySession.data.id]);
   assert.equal(Number(summarySource.rows[0].sessions), attendanceSummary.coverage.sessions, "aggregate count matches the source rows");
-  assert.equal(Number(attendanceSummary.metrics.worked_minutes), Number(summarySource.rows[0].worked_minutes), "aggregate work time matches attendance_session_totals");
+  assert.equal(Number(attendanceSummary.metrics.worked_minutes), Number(summarySource.rows[0].closed_worked_minutes) + Number(summarySource.rows[0].open_worked_minutes_at_summary), "aggregate work time matches closed attendance_session_totals and the open session evaluated at the summary snapshot time");
   assert.equal(Number(attendanceSummary.metrics.detected_overtime_minutes), Number(summarySource.rows[0].detected_overtime_minutes), "detected overtime matches source calculations");
   await dbPool.query("analyze public.attendance_sessions");
   const planResult = await dbPool.query(`explain (analyze, buffers, format json) select sum(effective_work_minutes),sum(all_break_minutes),sum(detected_overtime_minutes) from public.attendance_session_totals where company_id=$1 and local_work_date between '2018-01-01' and '2033-12-31'`, [companyA]);

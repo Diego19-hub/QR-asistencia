@@ -61,11 +61,14 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   const ownerNotifications = await page.request.get(new URL("/api/attendance/notifications?filter=unread", qr.baseUrl).toString());
   expect(ownerNotifications.status()).toBe(200);
   const ownerNotificationData = await ownerNotifications.json() as { items: Array<{ adjustment_id: string; event_type: string }> };
-  expect(ownerNotificationData.items.some((item) => item.adjustment_id === adjustmentId && item.event_type === "request_created")).toBe(true);
+  expect(ownerNotificationData.items.filter((item) => item.adjustment_id === adjustmentId && item.event_type === "request_created")).toHaveLength(1);
   await page.goto("/admin/notificaciones");
   const ownerNotificationCenter = page.getByRole("region", { name: "Notificaciones" });
-  await expect(ownerNotificationCenter.getByText("Nueva solicitud de corrección vinculada a tu alcance.")).toBeVisible();
-  await ownerNotificationCenter.locator(`a[href*="notificationAdjustment=${adjustmentId}"]`).click();
+  const targetOwnerNotificationLink = ownerNotificationCenter.locator(`a[href*="notificationAdjustment=${adjustmentId}"]`);
+  await expect(targetOwnerNotificationLink).toHaveCount(1);
+  const targetOwnerNotification = targetOwnerNotificationLink.locator("xpath=ancestor::li[1]");
+  await expect(targetOwnerNotification).toContainText("Nueva solicitud de corrección vinculada a tu alcance.");
+  await targetOwnerNotificationLink.click();
   await expect(page.getByRole("region", { name: "Correcciones y disputas" }).getByText("Aclarar los movimientos originales", { exact: false }).first()).toBeVisible();
 
   await page.getByRole("button", { name: "Cerrar sesión" }).click();
