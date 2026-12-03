@@ -500,6 +500,13 @@ Revisión estática de árbol, manifiestos, documentación y configuración de C
 - **Verificaciones:** `npm run lint` — 0 errores, 1 advertencia preexistente (`CalendarDays` sin uso en `src/components/attendance/attendance-calendar.tsx:4`, fuera del alcance); `npm run typecheck` — PASS; `git diff --check` — PASS. No se repitieron pruebas SQL, matrices de seguridad ni unitarias previamente aprobadas.
 - **Dictamen:** corregida localmente y verificada en E2E. No hubo commit, push, cambios de base remota, ni despliegue; Testing y Producción permanecen NO-GO hasta su flujo de aprobación/publicación.
 
+## QR-053.2 — Corrección de CI de recuperación — 2026-12-03
+
+- **Evidencia CI:** `gh run list` mapeó CI #263 al run `47142330588`, commit `bfc6f53b07544cb1fb687e62fbf81c6d3dc0f1e0`, rama `main`. `gh run view 47142330588 --log-failed` identificó un único fallo en el E2E base: `Missing synthetic QR-005 fixture: RECOVERY_EMAIL` (también `RECOVERY_PASSWORD`). La prueba de recuperación se ejecutaba sin `--e2e-grep`, pero el runner solo sembraba/exportaba el usuario sintético si encontraba el filtro específico; Playwright reintentó la misma prueba y falló igual. No fue defecto de SMTP, Auth, callback ni CI/macOS-Ubuntu.
+- **Cambio mínimo:** `tests/qr004-auth-matrix.local.integration.mjs` ahora crea y pasa la identidad sintética de recuperación tanto en E2E sin filtro (incluido `--e2e-base-only` de CI) como en la ejecución focalizada. No se modificaron la aplicación, la prueba, controles ni aserciones.
+- **Validación focalizada:** `node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-base-only` PASS: 52 aprobadas, 1 omitida intencionalmente por QR-047; incluye el E2E completo de recuperación con Supabase Auth/Mailpit local. Runner confirmó limpieza de su stack y preservación de recursos Docker ajenos. `node --check tests/qr004-auth-matrix.local.integration.mjs`, ESLint focalizado y `git diff --check` PASS.
+- **Etapas CI:** en run #263, `npm ci`, lint, typecheck, `npm test`, backup local, lease de reportes, matriz de seguridad, onboarding, RPC-CI, phase10 y carreras aprobaron. El paso E2E falló por el fixture anterior; `npm run build` quedó skip. Build local con las variables públicas placeholder de CI aprobó (Next.js 16.4.6, 61 páginas estáticas generadas). La causa está corregida en el árbol local; no se hizo commit/push ni se reejecutó CI. Para confirmar GitHub CI verde se requiere una nueva ejecución del workflow con el cambio publicado por el propietario. Sin cambios remotos ni despliegue; Testing/Producción NO-GO.
+
 ## QR-050.1 — Habilitación del escáner para Owner — 2026-12-02
 
 - **Estado:** hecha localmente; las garantías del escáner Owner se preservan con QR-050.2.

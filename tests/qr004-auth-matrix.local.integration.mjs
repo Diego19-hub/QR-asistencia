@@ -1129,7 +1129,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       return snapshot;
     };
     const unassigned = await createHttpIdentity(`e2e-unassigned-${randomUUID()}@qr-asistencia.invalid`);
-    if (passwordRecoveryE2eOnly) passwordRecoveryFixture = await createHttpUser("e2e-password-recovery", "owner", companyA);
+    if (passwordRecoveryE2eOnly || !e2eGrep) passwordRecoveryFixture = await createHttpUser("e2e-password-recovery", "owner", companyA);
     let dossierInactiveEmployeeId = "";
     if (attendanceDossierE2eOnly) {
       const inserted = await service.from("employees").insert({ company_id: companyA, branch_id: branchA, employee_number: `DOSSIER-${randomUUID()}`, first_name: "Synthetic", last_name: "Inactive", active: false }).select("id").single();
