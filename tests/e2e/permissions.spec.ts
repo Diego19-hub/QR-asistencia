@@ -11,6 +11,17 @@ test("supervisor autorizado abre el escáner y un rol insuficiente no entra a ad
   await expect(page.getByText("Tu cuenta aún no está asignada a una empresa.", { exact: false })).toBeVisible();
 });
 
+test("Owner abre el escáner desde su menú y autoriza una sucursal de su empresa", async ({ page, qr }) => {
+  await qr.signIn(page, qr.fixture("OWNER_EMAIL"), qr.fixture("OWNER_PASSWORD"));
+  await expect(page).toHaveURL(/\/admin(?:\?|$)/);
+  await page.getByRole("link", { name: "Escáner", exact: true }).click();
+  await expect(page).toHaveURL(/\/scanner(?:\?|$)/);
+  await expect(page.getByRole("heading", { name: "Escáner del propietario" })).toBeVisible();
+  await page.getByLabel("Sucursal para registrar asistencia").selectOption(qr.fixture("BRANCH_A_ID"));
+  await expect(page.getByText("Dispositivo autorizado")).toBeVisible();
+  await expect(page.getByText(`${qr.fixture("COMPANY_A_NAME")} ·`, { exact: false })).toBeVisible();
+});
+
 test("cuentas sin membresía activa no alcanzan rutas protegidas", async ({ page, qr }) => {
   for (const key of ["NO_MEMBERSHIP", "INACTIVE_MEMBERSHIP", "INACTIVE_EMPLOYEE"]) {
     await page.context().clearCookies();

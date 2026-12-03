@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { hasCompletedInvitationAccountSetup, INVITATION_FULL_NAME_MAX_LENGTH, INVITATION_FULL_NAME_MIN_LENGTH, INVITATION_PASSWORD_MAX_LENGTH, INVITATION_PASSWORD_MIN_LENGTH } from "@/lib/access/invitation-password";
 import { acceptInvitation, setInvitationPassword } from "./actions";
 
-const roleNames: Record<string, string> = { admin: "Administrador", supervisor: "Supervisor", employee: "Empleado" };
+const roleNames: Record<string, string> = { supervisor: "Supervisor", employee: "Empleado" };
 
 export default async function InvitationPage({ searchParams }: { searchParams: Promise<{ error?: string; accepted?: string; setup?: string; password?: string }> }) {
   const query = await searchParams;
@@ -16,7 +16,7 @@ export default async function InvitationPage({ searchParams }: { searchParams: P
   const invitations = Array.isArray(data) ? data as Array<{ id: string; companyId: string; companyName: string; role: string; email: string; expiresAt: string; shareLinkAvailable?: boolean }> : [];
   const errors: Record<string, string> = {
     invalid: "La invitación no es válida.",
-    forbidden: "La invitación ya no puede aceptarse. Contacta al administrador de la empresa.",
+    forbidden: "La invitación ya no puede aceptarse. Contacta a Owner de la empresa.",
     expired: "La invitación venció o fue revocada. Solicita una nueva.",
     invitation: "No encontramos una invitación pendiente para este correo. Solicita que revisen o reenvíen la invitación.",
     email: "Confirma el correo desde el enlace recibido antes de configurar tu cuenta.",
@@ -29,7 +29,7 @@ export default async function InvitationPage({ searchParams }: { searchParams: P
   const errorMessage = query.error ? errors[query.error] : undefined;
   if (!invitations.length && !errorMessage) {
     const { data: memberships } = await supabase.from("company_memberships").select("id,role").eq("user_id", auth.user.id).eq("active", true);
-    if (memberships?.length === 1) redirect(memberships[0].role === "owner" || memberships[0].role === "admin" ? "/admin" : memberships[0].role === "supervisor" ? "/scanner" : "/mi-qr");
+    if (memberships?.length === 1) redirect(memberships[0].role === "owner" ? "/admin" : memberships[0].role === "supervisor" ? "/scanner" : memberships[0].role === "employee" ? "/mi-qr" : "/login?error=no-company");
     if (memberships && memberships.length > 1) redirect("/seleccionar-empresa");
     redirect("/login?error=no-company");
   }
@@ -51,7 +51,7 @@ export default async function InvitationPage({ searchParams }: { searchParams: P
       {!emailVerified ? <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Confirma primero el correo con el enlace de invitación recibido. Si venció o no llegó, solicita que reenvíen la invitación.</p> : null}
       {needsPasswordSetup ? <form action={setInvitationPassword} className="mt-6 space-y-3 rounded-xl border border-blue-100 bg-blue-50 p-4">
         <h2 className="text-sm font-semibold text-blue-950">Completa tu perfil de acceso</h2>
-        <p className="text-xs leading-5 text-blue-900">El nombre se guarda solo como dato de presentación. La contraseña se valida con la política vigente de Supabase Auth; nunca se envía al administrador ni se guarda en el perfil.</p>
+        <p className="text-xs leading-5 text-blue-900">El nombre se guarda solo como dato de presentación. La contraseña se valida con la política vigente de Supabase Auth; nunca se envía a Owner ni se guarda en el perfil.</p>
         <label className="block text-xs font-semibold text-slate-700">Nombre completo<input name="fullName" type="text" minLength={INVITATION_FULL_NAME_MIN_LENGTH} maxLength={INVITATION_FULL_NAME_MAX_LENGTH} autoComplete="name" required className="mt-1 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" defaultValue={typeof auth.user.user_metadata?.full_name === "string" ? auth.user.user_metadata.full_name : ""} /></label>
         <label className="block text-xs font-semibold text-slate-700">Contraseña<input name="password" type="password" minLength={INVITATION_PASSWORD_MIN_LENGTH} maxLength={INVITATION_PASSWORD_MAX_LENGTH} autoComplete="new-password" required className="mt-1 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" /></label>
         <label className="block text-xs font-semibold text-slate-700">Confirmar contraseña<input name="confirmation" type="password" minLength={INVITATION_PASSWORD_MIN_LENGTH} maxLength={INVITATION_PASSWORD_MAX_LENGTH} autoComplete="new-password" required className="mt-1 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" /></label>
@@ -60,10 +60,10 @@ export default async function InvitationPage({ searchParams }: { searchParams: P
       <div className="mt-6 space-y-3">{invitations.map((invitation) => <form key={invitation.id} action={acceptInvitation} className="rounded-xl border border-slate-200 p-4">
         <input type="hidden" name="invitationId" value={invitation.id} />
         <p className="font-semibold text-slate-900">{invitation.companyName}</p>
-        <p className="mt-1 text-sm text-slate-700">Acceso: {roleNames[invitation.role] ?? "Usuario"}</p>
+        <p className="mt-1 text-sm text-slate-700">Acceso: {roleNames[invitation.role] ?? "Rol histórico no disponible"}</p>
         <p className="mt-2 text-xs text-slate-600">Vence: {new Date(invitation.expiresAt).toLocaleDateString("es-MX")}</p>
         {invitation.shareLinkAvailable ? <p className="mt-2 text-xs leading-5 text-emerald-800">Puedes aceptar aquí desde tu cuenta con correo confirmado o usar el enlace individual de WhatsApp. El primer método que completes invalida el otro.</p> : <p className="mt-2 text-xs text-slate-500">Acepta con la cuenta cuyo correo recibió la invitación.</p>}
-        <button disabled={needsPasswordSetup || !emailVerified} className="mt-4 h-10 rounded-lg bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">Aceptar invitación</button>
+        <button disabled={needsPasswordSetup || !emailVerified || !(invitation.role in roleNames)} className="mt-4 h-10 rounded-lg bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">Aceptar invitación</button>
       </form>)}</div>
     </section>
   </main>;

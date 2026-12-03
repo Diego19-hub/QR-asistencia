@@ -42,7 +42,7 @@ export async function POST(request: Request) {
   });
   if (error) {
     if (error.code === "P0002") return json({ error: { code: "invitation_unavailable", message: "La invitación no está disponible. Verifica que siga vigente y que esté dirigida a tu correo confirmado." } }, 404);
-    if (error.code === "42501") return json({ error: { code: "invitation_forbidden", message: "No se pudo aceptar la invitación. Confirma tu correo o contacta al administrador." } }, 403);
+    if (error.code === "42501") return json({ error: { code: "invitation_forbidden", message: "No se pudo aceptar la invitación. Confirma tu correo o contacta al equipo de soporte." } }, 403);
     if (error.code === "23505") return json({ error: { code: "membership_exists", message: "Tu cuenta ya tiene acceso a esta empresa." } }, 409);
     return json({ error: { code: "invitation_accept_failed", message: "No fue posible completar la invitación. Inténtalo de nuevo." } }, 503);
   }

@@ -23,14 +23,14 @@ export type HelpDiagnostic = {
 };
 
 const catalog: Array<{ id: HelpDiagnosticId; title: string; href: string; roles: string[] }> = [
-  { id: "employees", title: "Empleados", href: "/admin/empleados", roles: ["owner", "admin"] },
-  { id: "qr_credential", title: "Credencial QR", href: "/admin/empleados", roles: ["owner", "admin", "employee"] },
-  { id: "schedules", title: "Horarios", href: "/admin/horarios", roles: ["owner", "admin"] },
-  { id: "branches", title: "Sucursales", href: "/admin/configuracion", roles: ["owner", "admin"] },
-  { id: "terminals", title: "Terminales", href: "/admin/supervisores", roles: ["owner", "admin"] },
-  { id: "permissions", title: "Permisos", href: "/admin/configuracion#avanzada", roles: ["owner", "admin", "supervisor", "employee"] },
-  { id: "attendance", title: "Asistencias", href: "/admin/asistencias", roles: ["owner", "admin", "supervisor", "employee"] },
-  { id: "reports", title: "Límites de reportes", href: "/admin/reportes", roles: ["owner", "admin"] },
+  { id: "employees", title: "Empleados", href: "/admin/empleados", roles: ["owner"] },
+  { id: "qr_credential", title: "Credencial QR", href: "/admin/empleados", roles: ["owner", "employee"] },
+  { id: "schedules", title: "Horarios", href: "/admin/horarios", roles: ["owner"] },
+  { id: "branches", title: "Sucursales", href: "/admin/configuracion", roles: ["owner"] },
+  { id: "terminals", title: "Terminales", href: "/admin/supervisores", roles: ["owner"] },
+  { id: "permissions", title: "Permisos", href: "/admin/configuracion#avanzada", roles: ["owner", "supervisor", "employee"] },
+  { id: "attendance", title: "Asistencias", href: "/admin/asistencias", roles: ["owner", "supervisor", "employee"] },
+  { id: "reports", title: "Límites de reportes", href: "/admin/reportes", roles: ["owner"] },
 ];
 
 export function availableHelpDiagnostics(access: HelpAccess) {
@@ -59,7 +59,7 @@ function result(id: HelpDiagnosticId, status: HelpDiagnostic["status"], summary:
 }
 
 function unavailable(id: HelpDiagnosticId, href: string) {
-  return result(id, "unavailable", "No se pudo comprobar esta información con los permisos o datos disponibles. No se infiere que exista un problema.", ["Vuelve a intentarlo. Si continúa, solicita a una persona administradora que revise el acceso al módulo."], href);
+  return result(id, "unavailable", "No se pudo comprobar esta información con los permisos o datos disponibles. No se infiere que exista un problema.", ["Vuelve a intentarlo. Si continúa, solicita a una Owner que revise el acceso al módulo."], href);
 }
 
 function hasRoute(context: HelpDiagnosticContext, href: string) {
@@ -88,7 +88,7 @@ export async function runHelpDiagnostic(
     const href = authorizedHelpHref(context.access);
     return routes.length
       ? result(id, "ok", `La sesión actual tiene acceso efectivo a ${routes.length} área(s) disponibles. La autorización se resolvió en el servidor.`, ["Abre únicamente un módulo incluido en el menú autorizado."], href)
-      : result(id, "issue", "La sesión no tiene un módulo privado autorizado en el contexto actual.", ["Solicita a una persona administradora que revise el permiso necesario y, para usar el escáner, la autorización del dispositivo."], href, "El servidor no encontró rutas privadas habilitadas para la membresía activa.");
+      : result(id, "issue", "La sesión no tiene un módulo privado autorizado en el contexto actual.", ["Solicita a una Owner que revise el permiso necesario y, para usar el escáner, la autorización del dispositivo."], href, "El servidor no encontró rutas privadas habilitadas para la membresía activa.");
   }
 
   if (id === "reports") {
@@ -106,7 +106,7 @@ export async function runHelpDiagnostic(
       if (error || !data || typeof data !== "object") return unavailable(id, "/mi-qr");
       const credentialStatus = (data as { status?: unknown }).status;
       if (credentialStatus === "active") return result(id, "ok", "La credencial QR propia aparece activa según el servidor.", ["Si el escáner no la reconoce, abre Mi QR y vuelve a mostrar la credencial vigente."], "/mi-qr");
-      if (credentialStatus === "not_issued" || credentialStatus === "revoked") return result(id, "issue", credentialStatus === "revoked" ? "El servidor confirma que la credencial propia está revocada." : "El servidor confirma que todavía no se ha emitido una credencial QR propia.", ["Solicita a una persona administradora que emita o renueve tu QR.", "Después vuelve a ejecutar este diagnóstico."], "/mi-qr", "El estado devuelto por la RPC de credencial no es activo.");
+      if (credentialStatus === "not_issued" || credentialStatus === "revoked") return result(id, "issue", credentialStatus === "revoked" ? "El servidor confirma que la credencial propia está revocada." : "El servidor confirma que todavía no se ha emitido una credencial QR propia.", ["Solicita a una Owner que emita o renueve tu QR.", "Después vuelve a ejecutar este diagnóstico."], "/mi-qr", "El estado devuelto por la RPC de credencial no es activo.");
       return unavailable(id, "/mi-qr");
     }
     if (!hasRoute(context, "/admin/empleados")) return unavailable(id, href);

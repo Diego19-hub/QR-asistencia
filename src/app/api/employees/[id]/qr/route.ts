@@ -22,7 +22,7 @@ function privateCredentialResponse(body: Record<string, unknown>, status = 200) 
 function encryptionKeyError() {
   return privateCredentialResponse({ error: {
     code: "credential_encryption_unavailable",
-    message: "La recuperación segura de QR no está configurada. El administrador debe configurar QR_CREDENTIAL_ENCRYPTION_KEY en el servidor con 64 caracteres hexadecimales (32 bytes). No se emitió ni mostró ninguna credencial.",
+    message: "La recuperación segura de QR no está configurada. El equipo técnico debe configurar QR_CREDENTIAL_ENCRYPTION_KEY en el servidor con 64 caracteres hexadecimales (32 bytes). No se emitió ni mostró ninguna credencial.",
   } }, 503);
 }
 

@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { chooseMembership } from "./actions";
 import { accessReturnDestination, destinationForAccessRole, loginPathForAccessDestination } from "@/lib/access/access-links";
 
-const roleLabels: Record<string, string> = { owner: "Propietario", admin: "Administrador", supervisor: "Supervisor", employee: "Empleado" };
+const roleLabels: Record<string, string> = { owner: "Propietario", supervisor: "Supervisor", employee: "Empleado" };
 
 export default async function SelectCompanyPage({ searchParams }: { searchParams: Promise<{ error?: string; next?: string }> }) {
   const { error: errorCode, next: requestedNext } = await searchParams;
@@ -16,8 +16,10 @@ export default async function SelectCompanyPage({ searchParams }: { searchParams
     .select("id,company_id,role").eq("user_id", auth.user.id).eq("active", true);
   if (error) redirect("/login?error=service");
   if (!memberships?.length) redirect("/login?error=no-company");
-  if (memberships.length === 1) redirect(destinationForAccessRole(memberships[0].role, next));
-  const { data: companies, error: companyError } = await supabase.from("companies").select("id,name").in("id", memberships.map((item) => item.company_id));
+  const supportedMemberships = memberships.filter((membership) => ["owner", "supervisor", "employee"].includes(membership.role));
+  if (!supportedMemberships.length) redirect("/login?error=no-company");
+  if (supportedMemberships.length === 1) redirect(destinationForAccessRole(supportedMemberships[0].role, next));
+  const { data: companies, error: companyError } = await supabase.from("companies").select("id,name").in("id", supportedMemberships.map((item) => item.company_id));
   if (companyError) redirect("/login?error=service");
   const names = new Map((companies ?? []).map((company) => [company.id, company.name]));
   return <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10">
@@ -26,7 +28,7 @@ export default async function SelectCompanyPage({ searchParams }: { searchParams
       <h1 className="mt-2 text-2xl font-bold text-slate-950">Elige empresa y rol</h1>
       <p className="mt-2 text-sm leading-6 text-slate-600">Tu cuenta tiene más de una membresía activa. Elige explícitamente con qué empresa quieres continuar.</p>
       {errorCode ? <p role="alert" className="mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">La opción dejó de estar disponible. Actualiza la página e inténtalo de nuevo.</p> : null}
-      <div className="mt-6 space-y-3">{memberships.map((membership) => <form key={membership.id} action={chooseMembership}>
+      <div className="mt-6 space-y-3">{supportedMemberships.map((membership) => <form key={membership.id} action={chooseMembership}>
         <input type="hidden" name="membershipId" value={membership.id} />
         {next ? <input type="hidden" name="next" value={next} /> : null}
         <button className="flex w-full items-center justify-between rounded-xl border border-slate-200 p-4 text-left transition hover:border-blue-300 hover:bg-blue-50 focus:outline-none focus:ring-2 focus:ring-blue-500">

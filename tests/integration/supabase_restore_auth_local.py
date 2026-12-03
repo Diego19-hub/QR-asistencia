@@ -31,8 +31,8 @@ REMOTE_PROJECT_IDS = {"llxyziffgtqnzlguxhyt", "jawdrhewabqajxnswhkn"}
 PREFIX = "qr95d"
 EXPECTED = 56
 EMAILS = {
-    "admin_a": "restore-admin-a@qr-asistencia.invalid",
-    "admin_b": "restore-admin-b@qr-asistencia.invalid",
+    "owner_a": "restore-admin-a@qr-asistencia.invalid",
+    "supervisor_b": "restore-admin-b@qr-asistencia.invalid",
     "supervisor_a": "restore-supervisor-a@qr-asistencia.invalid",
     "unassigned": "restore-unassigned@qr-asistencia.invalid",
 }
@@ -290,22 +290,23 @@ def seed(project: str, user_ids: dict[str, str]) -> None:
       ('{IDS['branch_a2']}','{IDS['company_a']}','A2','America/Mexico_City'),
       ('{IDS['branch_b1']}','{IDS['company_b']}','B1','America/Mexico_City');
     insert into public.company_memberships(id,company_id,user_id,role,active) values
-      ('{uuid.uuid4()}','{IDS['company_a']}','{user_ids['admin_a']}','admin',true),
-      ('{uuid.uuid4()}','{IDS['company_b']}','{user_ids['admin_b']}','admin',true),
+      ('{uuid.uuid4()}','{IDS['company_a']}','{user_ids['owner_a']}','owner',true),
+      ('{uuid.uuid4()}','{IDS['company_b']}','{user_ids['supervisor_b']}','supervisor',true),
       ('{uuid.uuid4()}','{IDS['company_a']}','{user_ids['supervisor_a']}','supervisor',true);
     insert into public.employees(id,company_id,branch_id,employee_number,first_name,last_name,active) values
       ('{IDS['employee_a1']}','{IDS['company_a']}','{IDS['branch_a1']}','REST-A1','Restore','Alpha',true),
       ('{IDS['employee_a2']}','{IDS['company_a']}','{IDS['branch_a2']}','REST-A2','Restore','Beta',true),
       ('{IDS['employee_b1']}','{IDS['company_b']}','{IDS['branch_b1']}','REST-B1','Restore','Gamma',true);
     insert into public.supervisors(company_id,membership_id) select company_id,id from public.company_memberships where user_id='{user_ids['supervisor_a']}';
-    insert into public.supervisors(company_id,membership_id) select company_id,id from public.company_memberships where user_id='{user_ids['admin_b']}';
+    insert into public.supervisors(company_id,membership_id) select company_id,id from public.company_memberships where user_id='{user_ids['supervisor_b']}';
     insert into public.supervisor_branches(company_id,membership_id,branch_id) select m.company_id,m.id,'{IDS['branch_a1']}' from public.company_memberships m where m.user_id='{user_ids['supervisor_a']}';
+    insert into public.supervisor_branches(company_id,membership_id,branch_id) select m.company_id,m.id,'{IDS['branch_b1']}' from public.company_memberships m where m.user_id='{user_ids['supervisor_b']}';
     insert into public.authorized_devices(id,company_id,branch_id,membership_id,label,active)
       select '{IDS['device_a1']}','{IDS['company_a']}','{IDS['branch_a1']}',m.id,'synthetic A1',true from public.company_memberships m where m.user_id='{user_ids['supervisor_a']}';
     insert into public.authorized_devices(id,company_id,branch_id,membership_id,label,active)
       select '{IDS['device_a2']}','{IDS['company_a']}','{IDS['branch_a2']}',m.id,'synthetic A2',true from public.company_memberships m where m.user_id='{user_ids['supervisor_a']}';
     insert into public.authorized_devices(id,company_id,branch_id,membership_id,label,active)
-      select '{IDS['device_b1']}','{IDS['company_b']}','{IDS['branch_b1']}',m.id,'synthetic B1',true from public.company_memberships m where m.user_id='{user_ids['admin_b']}';
+      select '{IDS['device_b1']}','{IDS['company_b']}','{IDS['branch_b1']}',m.id,'synthetic B1',true from public.company_memberships m where m.user_id='{user_ids['supervisor_b']}';
     insert into private.device_token_hashes(device_id,token_hash) values
       ('{IDS['device_a1']}',extensions.digest(convert_to({q(DEVICE['a1'])},'UTF8'),'sha256')),
       ('{IDS['device_a2']}',extensions.digest(convert_to({q(DEVICE['a2'])},'UTF8'),'sha256')),
@@ -360,15 +361,15 @@ def source_checks(users: dict[str, str]) -> dict[str, str]:
     seed("source", users)
     # 13-20: row isolation via authenticated PostgREST JWTs.
     tokens = {role: login("source", role)[0] for role in EMAILS}
-    for role, company_id, expected in (("admin_a", IDS["company_a"], 1),
-                                       ("admin_b", IDS["company_b"], 1),
+    for role, company_id, expected in (("owner_a", IDS["company_a"], 1),
+                                       ("supervisor_b", IDS["company_b"], 1),
                                        ("supervisor_a", IDS["company_a"], 1),
                                        ("unassigned", IDS["company_a"], 0)):
         status, rows, _ = rest("source", "attendance_sessions", token=tokens[role],
                                query=f"?select=id&company_id=eq.{company_id}")
         count = len(rows) if isinstance(rows, list) else -1
         check("source_rls_" + role, status == 200 and count == expected)
-    for role, company_id in (("admin_a", IDS["company_b"]), ("admin_b", IDS["company_a"]),
+    for role, company_id in (("owner_a", IDS["company_b"]), ("supervisor_b", IDS["company_a"]),
                              ("supervisor_a", IDS["company_b"])):
         status, rows, _ = rest("source", "attendance_sessions", token=tokens[role],
                                query=f"?select=id&company_id=eq.{company_id}")
@@ -528,15 +529,15 @@ def target_checks(source_users: dict[str, str], restored: dict[str, str]) -> Non
         status, profile, _ = user_info("restore", token) if token else (0, None, {})
         check("target_jwt_" + role, status == 200 and isinstance(profile, dict) and profile.get("id") == restored[role])
     check("target_login_no_signup", db("restore", "select count(*) from auth.users where email like '%@qr-asistencia.invalid'").strip() == "4")
-    for role, company_id, expected in (("admin_a", IDS["company_a"], 1),
-                                       ("admin_b", IDS["company_b"], 1),
+    for role, company_id, expected in (("owner_a", IDS["company_a"], 1),
+                                       ("supervisor_b", IDS["company_b"], 1),
                                        ("supervisor_a", IDS["company_a"], 1),
                                        ("unassigned", IDS["company_a"], 0)):
         status, rows, _ = rest("restore", "attendance_sessions", token=tokens[role],
                                query=f"?select=id&company_id=eq.{company_id}")
         count = len(rows) if isinstance(rows, list) else -1
         check("target_rls_" + role, status == 200 and count == expected)
-    for role, company_id in (("admin_a", IDS["company_b"]), ("admin_b", IDS["company_a"]),
+    for role, company_id in (("owner_a", IDS["company_b"]), ("supervisor_b", IDS["company_a"]),
                              ("supervisor_a", IDS["company_b"])):
         status, rows, _ = rest("restore", "attendance_sessions", token=tokens[role],
                                query=f"?select=id&company_id=eq.{company_id}")
@@ -566,11 +567,11 @@ def target_checks(source_users: dict[str, str], restored: dict[str, str]) -> Non
         "p_idempotency_key": str(uuid.uuid4()), "p_break_rule_id": None}, sup)
     check("target_legacy_rpc_rejected", status in (401, 403))
     status, payload, _ = rpc("restore", "get_employee_credential_status", {
-        "p_company_id": IDS["company_a"], "p_employee_id": IDS["employee_a1"]}, tokens["admin_a"])
+        "p_company_id": IDS["company_a"], "p_employee_id": IDS["employee_a1"]}, tokens["owner_a"])
     check("target_credential_status", status == 200 and isinstance(payload, dict))
-    quota = rpc("restore", "consume_report_export_quota", {"p_company_id": IDS["company_a"]}, tokens["admin_a"])
+    quota = rpc("restore", "consume_report_export_quota", {"p_company_id": IDS["company_a"]}, tokens["owner_a"])
     check("target_quota_own", quota[0] == 200)
-    check("target_quota_cross_tenant", rpc("restore", "consume_report_export_quota", {"p_company_id": IDS["company_b"]}, tokens["admin_a"])[0] in (401, 403))
+    check("target_quota_cross_tenant", rpc("restore", "consume_report_export_quota", {"p_company_id": IDS["company_b"]}, tokens["owner_a"])[0] in (401, 403))
     check("target_quota_unassigned", rpc("restore", "consume_report_export_quota", {"p_company_id": IDS["company_a"]}, tokens["unassigned"])[0] in (401, 403))
     security = db("restore", "select (select relrowsecurity from pg_class where oid='private.report_export_rate_limits'::regclass)::text || '|' || has_function_privilege('anon','public.record_attendance_event(uuid,text,text,public.attendance_event_type,uuid,uuid)','EXECUTE')::text || '|' || has_function_privilege('authenticated','public.record_attendance_event(uuid,text,text,public.attendance_event_type,uuid,uuid)','EXECUTE')::text")
     check("target_security_catalog", security.strip() == "true|false|false")

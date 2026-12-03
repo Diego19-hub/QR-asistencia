@@ -6,12 +6,12 @@ import { createClient } from "@/lib/supabase/server";
 export const runtime = "nodejs";
 
 const bodySchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("preview"), companyId: z.string().uuid(), qrToken: z.string().min(40).max(60).regex(/^[A-Za-z0-9_-]+$/), pin: z.string().regex(/^(?:\d{6,12})?$/).default("") }).strict(),
-  z.object({ action: z.literal("confirm"), companyId: z.string().uuid(), qrToken: z.string().min(40).max(60).regex(/^[A-Za-z0-9_-]+$/), pin: z.string().regex(/^(?:\d{6,12})?$/).default(""), event: z.enum(["clock_in", "break_start", "break_end", "clock_out"]), idempotencyKey: z.string().uuid(), breakRuleId: z.string().uuid().nullable().optional() }).strict(),
+  z.object({ action: z.literal("preview"), companyId: z.string().uuid(), branchId: z.string().uuid().nullable().optional(), qrToken: z.string().min(40).max(60).regex(/^[A-Za-z0-9_-]+$/), pin: z.string().regex(/^(?:\d{6,12})?$/).default("") }).strict(),
+  z.object({ action: z.literal("confirm"), companyId: z.string().uuid(), branchId: z.string().uuid().nullable().optional(), qrToken: z.string().min(40).max(60).regex(/^[A-Za-z0-9_-]+$/), pin: z.string().regex(/^(?:\d{6,12})?$/).default(""), event: z.enum(["clock_in", "break_start", "break_end", "clock_out"]), idempotencyKey: z.string().uuid(), breakRuleId: z.string().uuid().nullable().optional() }).strict(),
 ]);
 
 const messages: Record<string, { status: number; message: string }> = {
-  "42501": { status: 403, message: "El supervisor o dispositivo no tiene autorización para esta sucursal." },
+  "42501": { status: 403, message: "El propietario, supervisor o dispositivo no tiene autorización para esta sucursal." },
   P0002: { status: 404, message: "No se reconoció el QR o el empleado no está activo." },
   P0001: { status: 429, message: "El PIN está bloqueado temporalmente. Intenta más tarde." },
   "22023": { status: 422, message: "El PIN, descanso o movimiento no es válido." },
@@ -47,7 +47,8 @@ export async function POST(request: Request) {
   }
   const pin = requirePin ? data.pin as string : null;
   const cookieStore = await cookies();
-  const deviceToken = cookieStore.get(`qr_device_${data.companyId}`)?.value;
+  const branchDeviceToken = data.branchId ? cookieStore.get(`qr_device_${data.companyId}_${data.branchId}`)?.value : undefined;
+  const deviceToken = branchDeviceToken ?? cookieStore.get(`qr_device_${data.companyId}`)?.value;
   if (!deviceToken) return Response.json({ error: { message: "Este dispositivo aún no está autorizado." } }, { status: 403 });
 
   const result = data.action === "preview"

@@ -4,10 +4,10 @@ Este documento resume las rutas observadas en el árbol del repositorio. Los con
 
 | Actor | Entrada | Destino observado | Componentes principales |
 |---|---|---|---|
-| Usuario administrativo | `/login`, `/auth/callback`, `/auth/confirm` | `/admin` o selección de empresa | `src/app/(auth)`, `src/app/(admin)`, `src/lib/access` |
+| Owner | `/login`, `/auth/callback`, `/auth/confirm` | `/admin` o selección de empresa | `src/app/(auth)`, `src/app/(admin)`, `src/lib/access` |
 | Supervisor | sesión, membresía activa y sucursal activa asignada; el servidor habilita el navegador al cargar el escáner | `/scanner` | `src/app/(supervisor)/scanner`, `/api/supervisor/scanner/context`, `/api/attendance/scan` |
 | Empleado | sesión autenticada | `/mi-qr` | `src/app/(employee)/mi-qr`, `/api/employee/portal`, rutas API de credenciales |
-| Administrador que invita | `/admin` | invitación por correo o enlace individual WhatsApp | `src/app/(admin)/admin`, `/api/admin/access`, `/api/admin/access/invitations/:id/share-link`, `src/lib/access` |
+| Owner que invita | `/admin` | invitación por correo o enlace individual WhatsApp | `src/app/(admin)/admin`, `/api/admin/access`, `/api/admin/access/invitations/:id/share-link`, `src/lib/access` |
 | Invitado por WhatsApp | enlace `/invitacion/compartida#t=…` | sesión Auth confirmada, luego empresa/rol autorizados | `/api/invitations/share/accept`, RPC `accept_company_user_share_invitation` |
 
 ## Revisión para cada flujo
@@ -31,7 +31,9 @@ Los enlaces son puntos de entrada, no credenciales. `/scanner` vuelve al login c
 
 ### Identidad de terminal autónoma (QR-039)
 
-La identidad de terminal reutiliza `public.authorized_devices` y `private.device_token_hashes`, con `device_type='autonomous_terminal'`, empresa y sucursal obligatorias y sin `membership_id` de supervisor. Owner/Admin activos con `devices.manage` pueden autorizarla para una sucursal activa; la RPC devuelve el secreto aleatorio una sola vez y la base conserva solo SHA-256. El listado no devuelve credenciales y la revocación conserva el hash como tombstone y audita el cambio. RLS oculta estas filas del acceso directo y bloquea su alta/edición/eliminación directa.
+La identidad de terminal reutiliza `public.authorized_devices` y `private.device_token_hashes`, con `device_type='autonomous_terminal'`, empresa y sucursal obligatorias y sin `membership_id` de supervisor. Owner activo con `devices.manage` puede autorizarla para una sucursal activa; la RPC devuelve el secreto aleatorio una sola vez y la base conserva solo SHA-256. El listado no devuelve credenciales y la revocación conserva el hash como tombstone y audita el cambio. RLS oculta estas filas del acceso directo y bloquea su alta/edición/eliminación directa.
+
+**Rol Admin retirado (QR-050.2):** solo Owner, Supervisor y Empleado son roles operativos. La base impide asignar Admin a membresías o invitaciones pendientes y elimina su catálogo de permisos. La etiqueta enum se conserva únicamente para invitaciones aceptadas/revocadas históricas; esos registros no conceden acceso y no se reescriben.
 
 QR-040 agrega `public.scan_autonomous_attendance_terminal` y `public.confirm_autonomous_attendance_terminal`, las únicas RPC `SECURITY DEFINER` ejecutables por `anon`. No reciben `company_id`: derivan empresa, terminal y sucursal de la credencial bearer; verifican terminal activa/no revocada, sucursal activa, QR vigente del empleado y pertenencia a esa sucursal. Delegan al mismo motor `scan_employee_attendance`/`confirm_employee_attendance`, conservando transiciones, descansos, instantáneas e idempotencia. El motor respeta `companies.require_employee_pin`: si está activo exige el PIN existente; no cambia la opción ni agrega un PIN. `attendance_events.device_id` conserva la terminal origen; `recorded_by` queda nulo para no atribuir eventos a una persona ficticia y un trigger impide incoherencias entre tipo de dispositivo y actor. Las RPC supervisor existentes conservan su ACL y rama de autorización. No hay UI definitiva, cola/offline ni sincronización posterior. La credencial es bearer persistente hasta revocación; debe custodiarse en el dispositivo y revocarse si este se pierde.
 

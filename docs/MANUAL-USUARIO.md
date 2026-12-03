@@ -11,7 +11,7 @@ Esta guía describe las pantallas y acciones encontradas en el código actual. L
 3. Opcionalmente, marca **Mantener sesión iniciada en este dispositivo**. En un dispositivo compartido, déjala desactivada.
 4. Pulsa **Entrar**.
 
-Si la cuenta tiene una invitación pendiente, la aplicación puede llevarte primero al flujo de invitación. Si no tiene una membresía activa, muestra un aviso para contactar a la administración. Si los datos no son aceptados, revisa que estés usando la cuenta correcta o solicita ayuda a la administración; no compartas tu contraseña.
+Si la cuenta tiene una invitación pendiente, la aplicación puede llevarte primero al flujo de invitación. Si no tiene una membresía activa, muestra un aviso para contactar a Owner. Si los datos no son aceptados, revisa que estés usando la cuenta correcta o solicita ayuda a Owner; no compartas tu contraseña.
 
 ### Elegir empresa y rol
 
@@ -19,7 +19,7 @@ Si la cuenta tiene una invitación pendiente, la aplicación puede llevarte prim
 - Si solo tienes una opción activa, la aplicación puede abrir directamente el espacio correspondiente a tu rol.
 - En el panel administrativo también hay un selector de empresa. Cambiarlo cambia el alcance de la pantalla a esa empresa; las acciones del servidor vuelven a comprobar la membresía y los permisos.
 
-Destinos habituales: Owner y Administrador → `/admin`; Supervisor → `/scanner`; Empleado → `/mi-qr`.
+Destinos habituales: Owner → `/admin`; Supervisor → `/scanner`; Empleado → `/mi-qr`.
 
 **Resultado esperado:** entras al espacio del rol activo; si hay varias membresías, eliges explícitamente empresa y rol. La selección no otorga permisos que no tenga esa membresía.
 
@@ -51,18 +51,18 @@ Cada empresa tiene su propio alcance de datos. Para volver a la anterior, elíge
 En **Configuración → Configuración avanzada → Usuarios y accesos** (`/admin/configuracion#avanzada`) puedes:
 
 - Consultar membresías de la empresa.
-- Invitar por correo con rol de Administrador, Supervisor o Empleado.
+- Invitar por correo con rol de Supervisor o Empleado.
 - Reenviar o revocar invitaciones.
 - Compartir manualmente un enlace individual de invitación cuando la interfaz lo ofrece. El enlace es para la persona destinataria y no sustituye la verificación de identidad.
 - Cambiar roles permitidos, desactivar accesos y vincular una membresía de empleado con un expediente.
 
-El Owner puede administrar también membresías de Administrador. Las invitaciones y cambios dependen de `company.manage`, de las reglas del rol y de la validación del servidor. La invitación no convierte a quien recibe el enlace en una persona autenticada automáticamente: debe completar el acceso con la identidad invitada.
+El Owner puede administrar membresías de Supervisor y Empleado. Las invitaciones y cambios dependen de `company.manage` y de la validación del servidor. La invitación no convierte a quien recibe el enlace en una persona autenticada automáticamente: debe completar el acceso con la identidad invitada.
 
-**Resultado esperado:** los cambios solo afectan las membresías de la empresa activa y quedan sujetos a las reglas de rol y auditoría del sistema. El Administrador no puede cambiar membresías Owner; Owner sí puede gestionar membresías Administrador.
+**Resultado esperado:** los cambios solo afectan las membresías de la empresa activa y quedan sujetos a las reglas de rol y auditoría del sistema. No se pueden invitar ni asignar otros roles.
 
-## 3. Administrador: empleados, invitaciones y horarios
+## 3. Owner: empleados, invitaciones y horarios
 
-El Administrador trabaja dentro de la empresa seleccionada y de los permisos efectivos de su membresía. El código de permisos base no le concede `overtime.manage`; una autorización revocada también puede limitar acciones que normalmente están disponibles para su rol.
+El Owner trabaja dentro de la empresa seleccionada y de los permisos efectivos de su membresía. Una autorización revocada puede limitar acciones de su rol.
 
 ### Empleados
 
@@ -73,7 +73,7 @@ El Administrador trabaja dentro de la empresa seleccionada y de los permisos efe
 5. Las credenciales QR se emiten o regeneran desde la administración; regenerar invalida la anterior.
 6. Para una baja lógica, usa **Desactivar** en el directorio y confirma. La opción **Reactivar** vuelve a habilitar un expediente inactivo. La baja conserva su historial de asistencia; no uses la baja para desvincular una cuenta por error.
 
-El NSS y el RFC personal son datos sensibles. Se consultan mediante una operación de servidor para Owner/Administrador con permiso de lectura de empleados; no aparecen en listados, reportes o mensajes de error. Los registros existentes pueden completar el NSS en el expediente. La razón social de empresa es opcional.
+El NSS y el RFC personal son datos sensibles. Se consultan mediante una operación de servidor para Owner con permiso de lectura de empleados; no aparecen en listados, reportes o mensajes de error. Los registros existentes pueden completar el NSS en el expediente. La razón social de empresa es opcional.
 
 La cuenta de acceso de una persona y su expediente de empleado son elementos relacionados, pero distintos. Para que una persona use el portal de empleado, la membresía debe estar vinculada a un expediente activo.
 
@@ -84,7 +84,7 @@ La cuenta de acceso de una persona y su expediente de empleado son elementos rel
 3. Envía la invitación. La pantalla informa si se envió un correo, si hace falta completar la cuenta o si hubo un error de entrega.
 4. Para una invitación pendiente puedes reenviar el correo, revocarla o generar un enlace manual para compartir, si la acción aparece habilitada.
 
-El Administrador puede administrar roles no propietarios conforme a la política de la empresa, pero no puede asignar ni administrar el rol Owner. No envíes enlaces a personas distintas de la invitada.
+El Owner puede administrar membresías de Supervisor y Empleado. No envíes enlaces a personas distintas de la invitada.
 
 ### Sucursales
 
@@ -104,7 +104,7 @@ El Administrador puede administrar roles no propietarios conforme a la política
 
 El servidor valida que sucursal y empleados pertenezcan a la empresa seleccionada y que la sucursal esté activa. La disponibilidad concreta de cada acción depende del permiso `schedules.manage`.
 
-**Resultado esperado:** queda guardada una plantilla o asignación para empleados de la sucursal activa seleccionada. Owner y Administrador pueden operar según sus permisos efectivos; otros roles no administran horarios desde este módulo.
+**Resultado esperado:** queda guardada una plantilla o asignación para empleados de la sucursal activa seleccionada. Owner puede operar según sus permisos efectivos; otros roles no administran horarios desde este módulo.
 
 ## 4. Supervisor: escáner y asistencia
 
@@ -118,7 +118,7 @@ El servidor valida que sucursal y empleados pertenezcan a la empresa seleccionad
 
 La asignación de una sucursal activa habilita automáticamente el navegador para esa membresía al abrir el escáner; no se requiere una aprobación administrativa adicional del navegador en el flujo actual. La autorización se limita a la empresa y sucursales asignadas. Quitar la asignación o desactivar la membresía bloquea el acceso a ese alcance.
 
-**Resultado esperado:** con membresía y sucursal activas aparece el contexto autorizado del escáner. Un Owner, Administrador o Empleado no obtiene acceso al escáner por su rol; debe existir una membresía activa de Supervisor.
+**Resultado esperado:** con membresía y sucursal activas aparece el contexto autorizado del escáner. Un Empleado no obtiene acceso al escáner por su rol; debe existir una membresía activa de Supervisor o Owner.
 
 ### Registrar un movimiento
 
@@ -137,11 +137,11 @@ El servidor valida la sesión de Supervisor, empresa, sucursal, dispositivo y es
 
 La terminal es un navegador autorizado para una sola empresa y sucursal; no inicia sesión como Supervisor. Requiere conexión a internet para validar cada operación.
 
-1. Un Owner o Administrador con permiso efectivo `devices.manage` abre **Supervisores y dispositivos** (`/admin/supervisores`), escribe el nombre de la terminal, selecciona una sucursal activa y pulsa **Autorizar terminal**.
+1. Un Owner con permiso efectivo `devices.manage` abre **Supervisores y dispositivos** (`/admin/supervisores`), escribe el nombre de la terminal, selecciona una sucursal activa y pulsa **Autorizar terminal**.
 2. En el dispositivo que funcionará como terminal, abre `/terminal`, pulsa **Escanear QR de vinculación** y apunta a la pantalla administrativa. El QR contiene una credencial secreta: muéstrala solo al dispositivo administrado; no la fotografíes ni compartas. Se muestra una sola vez y desaparece de la pantalla en dos minutos. Si se cerró sin vincular, revoca la terminal y autoriza una nueva.
 3. Permite el acceso a la cámara. La terminal muestra la sucursal autorizada. Pulsa **Iniciar escáner** y escanea el QR digital o gafete impreso vigente del empleado.
 4. Si la empresa requiere PIN, el empleado lo introduce en la terminal. Selecciona el movimiento permitido y confirma. Espera el mensaje del servidor antes de considerar registrado el movimiento.
-5. Para bloquearla, un Owner o Administrador con `devices.manage` vuelve a `/admin/supervisores` y usa **Revocar**. Una terminal revocada deja de registrar en la siguiente consulta al servidor; si el estado muestra terminal no autorizada, no intentes registrar movimientos.
+5. Para bloquearla, un Owner con `devices.manage` vuelve a `/admin/supervisores` y usa **Revocar**. Una terminal revocada deja de registrar en la siguiente consulta al servidor; si el estado muestra terminal no autorizada, no intentes registrar movimientos.
 
 La terminal usa el motor de asistencia existente y conserva la procedencia del dispositivo. La función offline está **suspendida y deshabilitada**: si se pierde la conexión, no registres ni consideres confirmada una captura; espera a recuperar conexión. La sincronización de capturas no está disponible. QR-042 fue reportada como probada manualmente por el propietario, pero este manual no acredita pruebas de hardware o cámara en cada dispositivo.
 
@@ -172,7 +172,7 @@ Si tienes más de un expediente asociado a membresías activas, el portal puede 
 
 Mostrar el QR no registra asistencia ni solicita PIN. El portal solo permite consultar el QR propio de la membresía activa vinculada.
 
-**Resultado esperado:** el Empleado ve solo los expedientes vinculados a sus membresías activas; no administra horarios ni asistencias desde este portal. Owner, Administrador y Supervisor no usan `/mi-qr` salvo que también tengan una membresía activa de Empleado.
+**Resultado esperado:** el Empleado ve solo los expedientes vinculados a sus membresías activas; no administra horarios ni asistencias desde este portal. Owner y Supervisor no usan `/mi-qr` salvo que también tengan una membresía activa de Empleado.
 
 ### Gafete físico QR
 
@@ -184,20 +184,20 @@ El gafete es una presentación imprimible de la credencial QR del empleado; usa 
 4. Al emitir un reemplazo, retira los gafetes anteriores y distribuye el nuevo al empleado correcto; el código anterior deja de servir.
 5. Si la credencial está revocada o sin emitir, solicita una emisión autorizada. No publiques la imagen: identifica al empleado y el QR es personal.
 
-La recuperación puede no estar disponible si la clave de cifrado del servidor no está configurada o si el QR antiguo se emitió antes del mecanismo de recuperación. En ese caso, solicita al administrador que revise la configuración o regenere la credencial; una regeneración invalida la anterior. La existencia de la opción de impresión está comprobada en el código, no la calidad de impresión de una impresora concreta.
+La recuperación puede no estar disponible si la clave de cifrado del servidor no está configurada o si el QR antiguo se emitió antes del mecanismo de recuperación. En ese caso, solicita a Owner que revise la configuración o regenere la credencial; una regeneración invalida la anterior. La existencia de la opción de impresión está comprobada en el código, no la calidad de impresión de una impresora concreta.
 
 ## 6. Configuración del PIN
 
 El requisito de PIN es opcional y está desactivado por defecto para las empresas existentes en la migración correspondiente.
 
-1. Entra como Owner o Administrador con permiso `company.manage`.
+1. Entra como Owner con permiso `company.manage`.
 2. Abre **Configuración → Asistencia** (`/admin/configuracion#asistencia`).
 3. Activa o desactiva **Requerir PIN del empleado**.
 4. El cambio se guarda y la pantalla muestra el resultado.
 
-Cuando está activado, el escáner requiere y valida el PIN del empleado antes de mostrar los movimientos disponibles. Cuando está desactivado, no se solicita ni se valida. Si aparece un mensaje que indica que la base de datos necesita una actualización, el ajuste no puede consultarse o guardarse hasta que el equipo administrador aplique y verifique la migración requerida en ese entorno. Esta guía no confirma el estado de ninguna base desplegada.
+Cuando está activado, el escáner requiere y valida el PIN del empleado antes de mostrar los movimientos disponibles. Cuando está desactivado, no se solicita ni se valida. Si aparece un mensaje que indica que la base de datos necesita una actualización, el ajuste no puede consultarse o guardarse hasta que el equipo técnico aplique y verifique la migración requerida en ese entorno. Esta guía no confirma el estado de ninguna base desplegada.
 
-**Resultado esperado:** la configuración de la empresa queda guardada y se aplica también en el servidor. Owner y Administrador con `company.manage` pueden cambiarla; Supervisor y Empleado no.
+**Resultado esperado:** la configuración de la empresa queda guardada y se aplica también en el servidor. Owner con `company.manage` puede cambiarla; Supervisor y Empleado no.
 
 ## 7. Asistencias, reportes y tiempo extra
 
@@ -210,7 +210,7 @@ Cuando está activado, el escáner requiere y valida el PIN del empleado antes d
 
 La consulta solo presenta datos de la empresa activa. El filtro de sucursal requiere una sucursal activa de esa empresa. La pantalla de registros consultada en el código permite ver y filtrar; **no muestra controles para confirmar o desconfirmar manualmente una asistencia**. Los movimientos se registran en el flujo de escáner.
 
-**Resultado esperado:** se muestran jornadas del ámbito autorizado y el detalle asociado. Owner y Administrador dependen de sus permisos `attendance.read`; Supervisor tiene consulta de asistencia según su rol y sucursal. El Empleado consulta únicamente su propio historial en `/mi-qr`.
+**Resultado esperado:** se muestran jornadas del ámbito autorizado y el detalle asociado. Owner depende de su permiso `attendance.read`; Supervisor tiene consulta de asistencia según su rol y sucursal. El Empleado consulta únicamente su propio historial en `/mi-qr`.
 
 ### Reportes y exportación
 
@@ -231,15 +231,15 @@ Abre **Asistencias → Horas extra** (`/admin/horas-extra`) para consultar exced
 
 - **No puedo iniciar sesión:** comprueba que el correo corresponde a la invitación o membresía activa. Si el enlace de invitación venció o no llegó, pide que revisen o reenvíen la invitación. No compartas la contraseña.
 - **No aparece una empresa o un rol:** abre **Cambiar empresa o rol** o `/seleccionar-empresa`. Si no aparece una opción, la membresía podría estar inactiva o no existir; contacta a la administración.
-- **No puedo abrir el panel administrativo:** Owner y Administrador pueden entrar al espacio administrativo, pero las acciones dependen de permisos efectivos. Un Supervisor o Empleado debe usar su espacio correspondiente.
+- **No puedo abrir el panel administrativo:** Owner puede entrar al espacio administrativo, pero las acciones dependen de permisos efectivos. Un Supervisor o Empleado debe usar su espacio correspondiente.
 - **No aparece una sucursal o no puedo usar el escáner:** solicita a la administración que confirme que tu membresía de Supervisor está activa y que tienes asignada una sucursal activa de la empresa seleccionada.
 - **El navegador no abre la cámara:** comprueba el permiso de cámara en el navegador y en los ajustes del dispositivo. La aplicación no puede saltarse ese permiso. Vuelve al escáner y usa la acción explícita para abrir la cámara.
 - **El escáner dice que el dispositivo no está autorizado o que falta una actualización:** actualiza la comprobación. Si el mensaje persiste, solicita que revisen la membresía, sucursal y migraciones requeridas para el entorno. No se resuelve aprobando un dispositivo de otra empresa.
 - **El QR dice “Aún no emitida”, está revocado o no aparece:** solicita a la administración que emita o regenere tu credencial. La regeneración invalida la credencial anterior.
-- **El escáner solicita un PIN:** la empresa tiene activado el requisito. Si no tienes PIN o no debería solicitarse, pide al Owner o Administrador con permiso `company.manage` que revise **Configuración → Asistencia**.
+- **El escáner solicita un PIN:** la empresa tiene activado el requisito. Si no tienes PIN o no debería solicitarse, pide a Owner con permiso `company.manage` que revise **Configuración → Asistencia**.
 - **La terminal autónoma dice que no está autorizada:** comprueba que el QR de vinculación se escaneó desde `/terminal`, que la sucursal siga activa y que la terminal no haya sido revocada. Si el código ya no se muestra, autoriza una terminal nueva; no compartas la credencial anterior.
 - **La terminal perdió internet:** los registros offline están deshabilitados. No des por registrada la asistencia; espera conexión y vuelve a consultar al servidor.
-- **No puedo recuperar, descargar o imprimir el QR:** comprueba que la credencial esté activa y permite ventanas emergentes al imprimir. Si aparece un error de recuperación, contacta al administrador; puede necesitar regenerar la credencial, lo que invalida el QR anterior.
+- **No puedo recuperar, descargar o imprimir el QR:** comprueba que la credencial esté activa y permite ventanas emergentes al imprimir. Si aparece un error de recuperación, contacta a Owner; puede necesitar regenerar la credencial, lo que invalida el QR anterior.
 - **Configuración muestra “No fue posible cargar los datos” o un error de servicio:** actualiza una vez. Si persiste, contacta a la administración con el nombre de la pantalla y el mensaje visible; no envíes capturas con datos personales o secretos.
 - **No aparece tu expediente en Mi QR:** pide que verifiquen que tu membresía de Empleado esté vinculada al expediente correcto y que el expediente esté activo.
 
@@ -253,8 +253,7 @@ En el menú lateral del panel administrativo o en la parte superior del portal d
 
 | Rol | Espacio habitual | Acciones confirmadas por el modelo/código |
 |---|---|---|
-| Owner | `/admin` | Permisos base de administración dentro de sus empresas; puede crear otra empresa y administrar membresías de Administrador. Las políticas y permisos efectivos siguen limitando cada operación al tenant. |
-| Administrador | `/admin` | Administración de empresa, empleados, accesos y horarios según permisos efectivos. El modelo base no incluye `overtime.manage` ni permite administrar el rol Owner. |
+| Owner | `/admin` | Permisos base de administración dentro de sus empresas; puede crear otra empresa y administrar membresías de Supervisor y Empleado. Las políticas y permisos efectivos siguen limitando cada operación al tenant. |
 | Supervisor | `/scanner` | Escanear y registrar movimientos dentro de empresas y sucursales activas asignadas, con autorización de dispositivo y cámara. Puede consultar información de asistencia permitida por su rol. |
 | Empleado | `/mi-qr` | Consultar su perfil vinculado, horario, asistencias, datos de horas extra y su propia credencial QR; no administra otros expedientes. |
 

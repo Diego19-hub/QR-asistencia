@@ -21,16 +21,16 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     .eq("user_id", user.id)
     .eq("active", true);
   if (membershipError) redirect("/login?error=service");
-  const adminMemberships = (memberships ?? []).filter((membership) => isAdministrativeRole(membership.role as MembershipRole));
-  if (!adminMemberships.length) redirect("/login?error=no-company");
+  const ownerMemberships = (memberships ?? []).filter((membership) => isAdministrativeRole(membership.role as MembershipRole));
+  if (!ownerMemberships.length) redirect("/login?error=no-company");
 
   const selectedId = (await cookies()).get("qr_active_membership_id")?.value;
-  const selectedMembership = selectedId ? adminMemberships.find((membership) => membership.id === selectedId) : null;
-  const soleMembership = memberships?.length === 1 && adminMemberships.length === 1 ? adminMemberships[0] : null;
+  const selectedMembership = selectedId ? ownerMemberships.find((membership) => membership.id === selectedId) : null;
+  const soleMembership = memberships?.length === 1 && ownerMemberships.length === 1 ? ownerMemberships[0] : null;
   const activeAdminMembership = selectedMembership ?? soleMembership;
   if (!activeAdminMembership) redirect("/seleccionar-empresa");
 
-  const companyIds = [...new Set(adminMemberships.map(({ company_id }) => company_id))];
+  const companyIds = [...new Set(ownerMemberships.map(({ company_id }) => company_id))];
   const { data: companyRows, error: companiesError } = await supabase
     .from("companies")
     .select("id, name")
@@ -38,7 +38,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   if (companiesError || !companyRows?.length) redirect("/login?error=service");
 
   const companyNames = new Map(companyRows.map(({ id, name }) => [id, name]));
-  const companies: CompanyOption[] = adminMemberships.flatMap((membership) => {
+  const companies: CompanyOption[] = ownerMemberships.flatMap((membership) => {
     const companyName = companyNames.get(membership.company_id);
     return companyName ? [{ membershipId: membership.id, companyId: membership.company_id, companyName, role: membership.role as CompanyOption["role"] }] : [];
   });
@@ -46,5 +46,5 @@ export default async function AdminLayout({ children }: { children: ReactNode })
 
   const initialCompany = companies.find((company) => company.companyId === activeAdminMembership.company_id);
   if (!initialCompany) redirect("/seleccionar-empresa");
-  return <AdminShell userName={user.email ?? "Administrador"} companies={companies} initialCompany={initialCompany}>{children}</AdminShell>;
+  return <AdminShell userName={user.email ?? "Owner"} companies={companies} initialCompany={initialCompany}>{children}</AdminShell>;
 }

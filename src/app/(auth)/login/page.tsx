@@ -151,7 +151,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
           ¿No tienes empresa? <Link href="/crear-empresa" className="font-semibold text-blue-700 underline underline-offset-2">Crear empresa</Link>
         </p>
         <p className="mt-3 text-center text-xs leading-5 text-slate-500">
-          Si ya perteneces a una empresa, solicita acceso a su administrador.
+          Si ya perteneces a una empresa, solicita acceso a Owner.
         </p>
         <div className="mt-6 border-t border-slate-100 pt-4">
           <LegalDocumentLinks enabled={legalDocumentsAvailable} />

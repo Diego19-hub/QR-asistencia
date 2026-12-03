@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     return Response.json({ error: {
       code: forbidden ? "supervisor_forbidden" : invalid ? "invalid_device_request" : "device_request_failed",
       message: forbidden
-        ? "Tu membresía de supervisor no tiene acceso a esta sucursal. Contacta al administrador."
+        ? "Tu membresía de supervisor no tiene acceso a esta sucursal. Contacta a Owner."
         : invalid
           ? "La solicitud de autorización tiene datos inválidos. Revisa la sucursal y el nombre del dispositivo."
           : "No fue posible solicitar autorización del dispositivo. Intenta de nuevo.",

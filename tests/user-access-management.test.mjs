@@ -17,20 +17,19 @@ test("invitation email is normalized and employee linking is optional", () => {
   assert.equal(parsed.employeeId, null);
 });
 
-test("only employee invitations accept an employee expediente id", () => {
+test("invitations accept only operational roles and only employees can link an expediente", () => {
   const id = "a93815a3-a625-4bb6-8e88-f563819603eb";
   assert.equal(invitationSchema.safeParse({ email: "worker@example.com", role: "employee", employeeId: id }).success, true);
   assert.equal(invitationSchema.safeParse({ email: "worker@example.com", role: "supervisor", employeeId: id }).success, false);
   assert.equal(invitationSchema.safeParse({ email: "bad", role: "employee" }).success, false);
   assert.equal(invitationSchema.safeParse({ email: "x@example.com", role: "owner" }).success, false);
+  assert.equal(invitationSchema.safeParse({ email: "x@example.com", role: "admin" }).success, false);
 });
 
-test("manager role policy prevents admins from granting or modifying admin access", () => {
-  assert.equal(canManageAssignedRole("admin", "employee", "supervisor"), true);
-  assert.equal(canManageAssignedRole("admin", "employee", "admin"), false);
-  assert.equal(canManageAssignedRole("admin", "admin", "employee"), false);
-  assert.equal(canManageAssignedRole("owner", "employee", "admin"), true);
-  assert.equal(canManageAssignedRole("admin", "owner", "employee"), false);
+test("Owner manages only non-owner operational memberships", () => {
+  assert.equal(canManageAssignedRole("owner", "employee", "supervisor"), true);
+  assert.equal(canManageAssignedRole("owner", "employee", "employee"), true);
+  assert.equal(canManageAssignedRole("owner", "owner", "employee"), false);
   assert.equal(canManageAssignedRole("supervisor", "employee", "employee"), false);
 });
 
@@ -49,21 +48,22 @@ test("membership actions accept only strict, tenant-scoped operation shapes", ()
 
 test("all memberships require explicit selection; no array-first routing", () => {
   const memberships = [
-    { companyId: "company-a", role: "admin", membershipId: "membership-a" },
+    { companyId: "company-a", role: "owner", membershipId: "membership-a" },
     { companyId: "company-b", role: "supervisor", membershipId: "membership-b" },
   ];
   assert.equal(selectInitialMembership(memberships).kind, "choose");
   assert.equal(selectInitialMembership(memberships, "membership-b").membership.role, "supervisor");
+  assert.deepEqual(selectInitialMembership([{ companyId: "company-a", role: "admin", membershipId: "legacy" }]), { kind: "none" });
   assert.deepEqual(selectInitialMembership([]), { kind: "none" });
   assert.equal(destinationForRole("owner"), "/admin");
-  assert.equal(destinationForRole("admin"), "/admin");
+  assert.equal(destinationForRole("admin"), "/login?error=no-company");
   assert.equal(destinationForRole("supervisor"), "/scanner");
   assert.equal(destinationForRole("employee"), "/mi-qr");
 });
 
-test("owner and admin share the administrative entry while other roles stay outside it", () => {
+test("only Owner enters the administrative workspace", () => {
   assert.equal(isAdministrativeRole("owner"), true);
-  assert.equal(isAdministrativeRole("admin"), true);
+  assert.equal(isAdministrativeRole("admin"), false);
   assert.equal(isAdministrativeRole("supervisor"), false);
   assert.equal(isAdministrativeRole("employee"), false);
 });

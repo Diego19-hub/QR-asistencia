@@ -21,8 +21,8 @@ INSERT INTO public.employees (id, company_id, branch_id, employee_number, first_
  ('40000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 'TEST-A', 'Fixture', 'Uno'),
  ('40000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002', '30000000-0000-4000-8000-000000000002', 'TEST-B', 'Fixture', 'Dos');
 INSERT INTO public.company_memberships (id, company_id, user_id, role, active) VALUES
- ('50000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'admin', true),
- ('50000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'admin', true);
+ ('50000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'owner', true),
+ ('50000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', 'owner', true);
 INSERT INTO public.supervisors (company_id, membership_id) VALUES
  ('20000000-0000-4000-8000-000000000001', '50000000-0000-4000-8000-000000000001');
 INSERT INTO public.supervisor_branches (company_id, membership_id, branch_id) VALUES
@@ -173,11 +173,11 @@ SELECT is((SELECT effective_work_minutes FROM public.attendance_period_totals WH
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000001', true);
-SELECT is((SELECT count(*)::integer FROM public.attendance_session_totals), 9, 'tenant A administrator sees only its nine sessions');
-SELECT is((SELECT count(*)::integer FROM public.attendance_session_totals WHERE company_id='20000000-0000-4000-8000-000000000002'), 0, 'tenant A administrator cannot read tenant B sessions');
+SELECT is((SELECT count(*)::integer FROM public.attendance_session_totals), 9, 'tenant A Owner sees only its nine sessions');
+SELECT is((SELECT count(*)::integer FROM public.attendance_session_totals WHERE company_id='20000000-0000-4000-8000-000000000002'), 0, 'tenant A Owner cannot read tenant B sessions');
 SELECT set_config('request.jwt.claim.sub', '10000000-0000-4000-8000-000000000002', true);
-SELECT is((SELECT count(*)::integer FROM public.attendance_session_totals), 1, 'tenant B administrator sees its one session only');
-SELECT is((SELECT count(*)::integer FROM public.attendance_session_totals WHERE company_id='20000000-0000-4000-8000-000000000001'), 0, 'tenant B administrator cannot read tenant A sessions');
+SELECT is((SELECT count(*)::integer FROM public.attendance_session_totals), 1, 'tenant B Owner sees its one session only');
+SELECT is((SELECT count(*)::integer FROM public.attendance_session_totals WHERE company_id='20000000-0000-4000-8000-000000000001'), 0, 'tenant B Owner cannot read tenant A sessions');
 
 SELECT * FROM finish();
 ROLLBACK;

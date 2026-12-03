@@ -43,15 +43,15 @@ INSERT INTO public.company_memberships(id,company_id,user_id,role,active) VALUES
 RESET ROLE;
 SELECT set_config('request.jwt.claim.role','',true);
 INSERT INTO public.company_memberships(id,company_id,user_id,role,active) VALUES
- ('f9130000-0000-4000-8000-000000000002','f9100000-0000-4000-8000-000000000001','f9120000-0000-4000-8000-000000000002','admin',true),
- ('f9130000-0000-4000-8000-000000000003','f9100000-0000-4000-8000-000000000002','f9120000-0000-4000-8000-000000000003','admin',true),
+ ('f9130000-0000-4000-8000-000000000002','f9100000-0000-4000-8000-000000000001','f9120000-0000-4000-8000-000000000002','owner',true),
+ ('f9130000-0000-4000-8000-000000000003','f9100000-0000-4000-8000-000000000002','f9120000-0000-4000-8000-000000000003','owner',true),
  ('f9130000-0000-4000-8000-000000000004','f9100000-0000-4000-8000-000000000001','f9120000-0000-4000-8000-000000000004','supervisor',true),
  ('f9130000-0000-4000-8000-000000000005','f9100000-0000-4000-8000-000000000001','f9120000-0000-4000-8000-000000000005','employee',true),
  ('f9130000-0000-4000-8000-000000000006','f9100000-0000-4000-8000-000000000002','f9120000-0000-4000-8000-000000000006','employee',true),
- ('f9130000-0000-4000-8000-000000000007','f9100000-0000-4000-8000-000000000001','f9120000-0000-4000-8000-000000000008','admin',false),
- ('f9130000-0000-4000-8000-000000000008','f9100000-0000-4000-8000-000000000001','f9120000-0000-4000-8000-000000000009','admin',true),
- ('f9130000-0000-4000-8000-000000000009','f9100000-0000-4000-8000-000000000001','f9120000-0000-4000-8000-000000000010','admin',true),
- ('f9130000-0000-4000-8000-000000000010','f9100000-0000-4000-8000-000000000002','f9120000-0000-4000-8000-000000000010','admin',true),
+ ('f9130000-0000-4000-8000-000000000007','f9100000-0000-4000-8000-000000000001','f9120000-0000-4000-8000-000000000008','owner',false),
+ ('f9130000-0000-4000-8000-000000000008','f9100000-0000-4000-8000-000000000001','f9120000-0000-4000-8000-000000000009','owner',true),
+ ('f9130000-0000-4000-8000-000000000009','f9100000-0000-4000-8000-000000000001','f9120000-0000-4000-8000-000000000010','owner',true),
+ ('f9130000-0000-4000-8000-000000000010','f9100000-0000-4000-8000-000000000002','f9120000-0000-4000-8000-000000000010','owner',true),
  ('f9130000-0000-4000-8000-000000000011','f9100000-0000-4000-8000-000000000002','f9120000-0000-4000-8000-000000000013','supervisor',true),
  ('f9130000-0000-4000-8000-000000000012','f9100000-0000-4000-8000-000000000001','f9120000-0000-4000-8000-000000000014','employee',false);
 
@@ -72,7 +72,7 @@ INSERT INTO public.authorized_devices(id,company_id,branch_id,membership_id,labe
 INSERT INTO public.company_user_invitations(id,company_id,email,role,invited_by,status,expires_at) VALUES
  ('f9160000-0000-4000-8000-000000000001','f9100000-0000-4000-8000-000000000001','qr91-invited-recipient@example.invalid','supervisor','f9120000-0000-4000-8000-000000000001','pending',now()+interval '1 day'),
  ('f9160000-0000-4000-8000-000000000002','f9100000-0000-4000-8000-000000000002','qr91-invited-recipient@example.invalid','employee','f9120000-0000-4000-8000-000000000003','pending',now()+interval '1 day'),
- ('f9160000-0000-4000-8000-000000000003','f9100000-0000-4000-8000-000000000001','qr91-admin-invite@example.invalid','admin','f9120000-0000-4000-8000-000000000001','pending',now()+interval '1 day'),
+ ('f9160000-0000-4000-8000-000000000003','f9100000-0000-4000-8000-000000000001','qr91-admin-invite@example.invalid','admin','f9120000-0000-4000-8000-000000000001','revoked',now()+interval '1 day'),
  ('f9160000-0000-4000-8000-000000000004','f9100000-0000-4000-8000-000000000001','qr91-expired-recipient@example.invalid','employee','f9120000-0000-4000-8000-000000000001','pending',now()-interval '1 day'),
  ('f9160000-0000-4000-8000-000000000005','f9100000-0000-4000-8000-000000000001','qr91-invited-recipient@example.invalid','employee','f9120000-0000-4000-8000-000000000001','revoked',now()+interval '1 day'),
  ('f9160000-0000-4000-8000-000000000006','f9100000-0000-4000-8000-000000000001','qr91-invited-recipient@example.invalid','employee','f9120000-0000-4000-8000-000000000001','accepted',now()+interval '1 day'),
@@ -94,7 +94,7 @@ SELECT set_config('qr91.qr_credential_count',(SELECT count(*)::text FROM private
 SELECT set_config('qr91.pin_credential_count',(SELECT count(*)::text FROM private.employee_pin_credentials),true);
 
 -- Invitation delivery: only active owner/admin with company.manage may view a
--- pending, unexpired invite. Admins may not read administrator invitations.
+-- pending, unexpired invite. Legacy Admin invitations remain historical and are not deliverable.
 SET LOCAL ROLE anon;
 SELECT set_config('request.jwt.claims','{"role":"anon"}',true);
 SELECT throws_ok($$SELECT * FROM public.get_company_user_invitation_for_delivery('f9100000-0000-4000-8000-000000000001','f9160000-0000-4000-8000-000000000001')$$,'42501',NULL,'anonymous invitation delivery request is denied');
@@ -102,7 +102,7 @@ RESET ROLE;
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"f9120000-0000-4000-8000-000000000001"}',true);
 SELECT is((SELECT count(*)::integer FROM public.get_company_user_invitation_for_delivery('f9100000-0000-4000-8000-000000000001','f9160000-0000-4000-8000-000000000001')),1,'owner A can read its pending delivery recipient');
-SELECT is((SELECT email FROM public.get_company_user_invitation_for_delivery('f9100000-0000-4000-8000-000000000001','f9160000-0000-4000-8000-000000000003')),'qr91-admin-invite@example.invalid','owner A may deliver an administrator invite');
+SELECT is((SELECT count(*)::integer FROM public.get_company_user_invitation_for_delivery('f9100000-0000-4000-8000-000000000001','f9160000-0000-4000-8000-000000000003')),0,'revoked historical Admin invitation cannot be delivered');
 SELECT is((SELECT count(*)::integer FROM public.get_company_user_invitation_for_delivery('f9100000-0000-4000-8000-000000000001','f9160000-0000-4000-8000-000000000004')),0,'expired invitation cannot disclose recipient data for delivery');
 SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"f9120000-0000-4000-8000-000000000002"}',true);
 SELECT is((SELECT count(*)::integer FROM public.get_company_user_invitation_for_delivery('f9100000-0000-4000-8000-000000000001','f9160000-0000-4000-8000-000000000001')),1,'active admin A with company.manage can read its pending invitation');

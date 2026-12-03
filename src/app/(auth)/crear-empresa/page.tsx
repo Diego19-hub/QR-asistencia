@@ -46,7 +46,7 @@ export default async function CreateCompanyPage({ searchParams }: PageProps) {
     if (membership.active && membership.role === "owner") redirect("/admin");
     return <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10"><section className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-8 shadow-xl">
       <h1 className="text-2xl font-semibold text-slate-950">Esta cuenta ya está vinculada</h1>
-      <p className="mt-3 text-sm leading-6 text-slate-700">Para crear otra empresa, inicia sesión con su cuenta Owner y usa “Crear otra empresa” desde el panel. Si tu acceso está inactivo, contacta al administrador de esa empresa.</p>
+      <p className="mt-3 text-sm leading-6 text-slate-700">Para crear otra empresa, inicia sesión con su cuenta Owner y usa “Crear otra empresa” desde el panel. Si tu acceso está inactivo, contacta a Owner de esa empresa.</p>
       <Link href="/login" className="mt-5 inline-flex min-h-11 items-center rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white">Volver a iniciar sesión</Link>
     </section></main>;
   }
@@ -54,7 +54,7 @@ export default async function CreateCompanyPage({ searchParams }: PageProps) {
   if (!auth.user.email_confirmed_at) {
     return <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10"><section className="w-full max-w-xl space-y-4 rounded-2xl border border-slate-200 bg-white p-8 shadow-xl">
       <h1 className="text-2xl font-semibold text-slate-950">No se pudo iniciar la sesión de registro</h1>
-      <p role="alert" className="text-sm leading-6 text-slate-700">El alta de primera empresa requiere que Supabase Auth permita registrarse sin confirmar el correo. Contacta al administrador para revisar esa configuración; no se creó una empresa incompleta.</p>
+      <p role="alert" className="text-sm leading-6 text-slate-700">El alta de primera empresa requiere que Supabase Auth permita registrarse sin confirmar el correo. Contacta a Owner para revisar esa configuración; no se creó una empresa incompleta.</p>
       <Link href="/login" className="inline-flex min-h-11 items-center rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white">Volver al inicio de sesión</Link>
     </section></main>;
   }

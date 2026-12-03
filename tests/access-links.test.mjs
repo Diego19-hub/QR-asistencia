@@ -60,8 +60,8 @@ test("login return destinations are a closed set and must match the membership r
   assert.equal(destinationForAccessRole("supervisor", "/scanner"), "/scanner");
   assert.equal(destinationForAccessRole("employee", "/scanner"), "/mi-qr");
   assert.equal(destinationForAccessRole("employee", "/mi-qr"), "/mi-qr");
-  assert.equal(destinationForAccessRole("admin", "/invitacion/compartida"), "/invitacion/compartida");
-  assert.equal(destinationForAccessRole("admin", "/scanner"), "/admin");
+  assert.equal(destinationForAccessRole("admin", "/invitacion/compartida"), "/login?error=no-company");
+  assert.equal(destinationForAccessRole("admin", "/scanner"), "/login?error=no-company");
 });
 
 test("copy uses the Clipboard API and falls back to the browser copy command", async () => {

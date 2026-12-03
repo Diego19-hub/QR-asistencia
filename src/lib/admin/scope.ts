@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 export type AdminCompany = {
   companyId: string;
   companyName: string;
-  role: "owner" | "admin";
+  role: "owner";
 };
 
 export type AdminScope = {
@@ -38,34 +38,34 @@ export async function resolveAdminScope(request: Request): Promise<ScopeResult> 
     return { ok: false, status: 503, code: "membership_lookup_failed", message: "No fue posible validar tus permisos." };
   }
 
-  const adminMemberships = (memberships ?? []).filter((membership) => isAdministrativeRole(membership.role as MembershipRole));
-  if (!adminMemberships.length) {
+  const ownerMemberships = (memberships ?? []).filter((membership) => isAdministrativeRole(membership.role as MembershipRole));
+  if (!ownerMemberships.length) {
     return { ok: false, status: 403, code: "admin_required", message: "Tu cuenta no tiene permisos administrativos." };
   }
 
   const selectedCompanyId = new URL(request.url).searchParams.get("companyId");
-  let selectedMembership = adminMemberships[0];
+  let selectedMembership = ownerMemberships[0];
   if (selectedCompanyId) {
-    const match = adminMemberships.find((membership) => membership.company_id === selectedCompanyId);
+    const match = ownerMemberships.find((membership) => membership.company_id === selectedCompanyId);
     if (!match) {
       return { ok: false, status: 403, code: "company_forbidden", message: "No tienes acceso administrativo a esa empresa." };
     }
     selectedMembership = match;
-  } else if (adminMemberships.length > 1) {
+  } else if (ownerMemberships.length > 1) {
     return { ok: false, status: 400, code: "company_required", message: "Selecciona una empresa para continuar." };
   }
 
   const { data: companies, error: companiesError } = await supabase
     .from("companies")
     .select("id, name")
-    .in("id", adminMemberships.map((membership) => membership.company_id));
+    .in("id", ownerMemberships.map((membership) => membership.company_id));
 
   if (companiesError) {
     return { ok: false, status: 503, code: "company_lookup_failed", message: "No fue posible cargar la empresa." };
   }
 
   const names = new Map((companies ?? []).map((company) => [company.id, company.name]));
-  const availableCompanies = adminMemberships
+  const availableCompanies = ownerMemberships
     .filter((membership) => names.has(membership.company_id))
     .map((membership) => ({
       companyId: membership.company_id,

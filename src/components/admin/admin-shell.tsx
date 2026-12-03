@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   Activity, Building2, CalendarClock, ChartNoAxesCombined, ChevronDown,
-  Bell, ClipboardList, LayoutDashboard, LogOut, Menu, Settings2, ShieldCheck, Users,
+  Bell, ClipboardList, LayoutDashboard, LogOut, Menu, ScanLine, Settings2, ShieldCheck, Users,
 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -22,6 +22,8 @@ const navigation = [
   { href: "/admin/notificaciones", label: "Notificaciones", icon: Bell },
   { href: "/admin/configuracion", label: "Configuración", icon: Settings2 },
 ];
+
+const ownerScannerNavigation = { href: "/scanner", label: "Escáner", icon: ScanLine };
 
 const attendanceNavigation = [
   { href: "/admin/asistencias", label: "Registros", icon: ClipboardList },
@@ -121,7 +123,7 @@ export function AdminShell({
       </div>
       <div className="px-4 pb-3"><p className="px-3 pb-2 text-[10px] font-bold uppercase tracking-[.16em] text-slate-500">Administración</p>
         <nav aria-label="Navegación administrativa" className="space-y-1">
-          {navigation.map(({ href, label, icon: Icon }) => {
+          {[...navigation, ...(company.role === "owner" ? [ownerScannerNavigation] : [])].map(({ href, label, icon: Icon }) => {
             const active = currentLink(href);
             return <Link key={href} href={href} aria-current={active ? "page" : undefined} onClick={() => setMobileOpen(false)} className={`flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 ${active ? "bg-blue-500 text-white shadow-lg shadow-blue-950/30" : "text-slate-300 hover:bg-white/8 hover:text-white"}`}>
               <Icon size={17} strokeWidth={1.8} /><span>{label}</span>{href === "/admin/notificaciones" ? <UnreadNotificationCount /> : null}
@@ -132,7 +134,7 @@ export function AdminShell({
       <div className="mt-auto border-t border-white/10 p-4">
         <div className="flex items-center gap-3 rounded-xl bg-white/5 p-3">
           <div className="grid size-9 shrink-0 place-items-center rounded-full bg-blue-400/20 text-xs font-bold text-blue-200">{userName.slice(0, 2).toUpperCase()}</div>
-          <div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{userName}</p><p className="mt-1 text-[10px] text-slate-400">{company.role === "owner" ? "Propietario" : "Administrador"}</p></div>
+          <div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{userName}</p><p className="mt-1 text-[10px] text-slate-400">Propietario</p></div>
         </div>
         <form action={signOut} className="mt-2"><button className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs text-slate-400 transition hover:bg-white/8 hover:text-white" type="submit"><LogOut size={16} />Cerrar sesión</button></form>
       </div>

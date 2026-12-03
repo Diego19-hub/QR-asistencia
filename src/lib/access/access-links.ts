@@ -1,5 +1,7 @@
+import type { MembershipRole } from "@/lib/access/user-management";
+
 export type AccessReturnDestination = "/scanner" | "/mi-qr" | "/invitacion/compartida";
-export type AccessRole = "owner" | "admin" | "supervisor" | "employee";
+export type AccessRole = MembershipRole;
 
 export function getPermanentAccessLinks(appOrigin: string) {
   const parsed = new URL(appOrigin);
@@ -27,11 +29,13 @@ export function accessReturnDestination(value: unknown): AccessReturnDestination
   return value === "/scanner" || value === "/mi-qr" || value === "/invitacion/compartida" ? value : null;
 }
 
-export function destinationForAccessRole(role: AccessRole, requested?: AccessReturnDestination | null) {
+export function destinationForAccessRole(role: AccessRole | string, requested?: AccessReturnDestination | null) {
+  if (role !== "owner" && role !== "supervisor" && role !== "employee") return "/login?error=no-company";
+  if (role !== "owner" && role !== "supervisor" && role !== "employee") return "/login?error=no-company";
   if (requested === "/invitacion/compartida") return requested;
   if (requested === "/scanner" && role === "supervisor") return requested;
   if (requested === "/mi-qr" && role === "employee") return requested;
-  if (role === "owner" || role === "admin") return "/admin";
+  if (role === "owner") return "/admin";
   return role === "supervisor" ? "/scanner" : "/mi-qr";
 }
 

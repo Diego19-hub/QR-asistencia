@@ -21,7 +21,7 @@ insert into auth.users(id,aud,role,email,encrypted_password,email_confirmed_at,c
  ('f2100000-0000-4000-8000-000000000004','authenticated','authenticated','physical-owner@synthetic.invalid','x',now(),now(),now());
 insert into public.companies(id,name,legal_name) values ('f2100000-0000-4000-8000-000000000102','Synthetic company B','QA legal name - Synthetic company B');
 insert into public.company_memberships(company_id,user_id,role,active)
- values('f2100000-0000-4000-8000-000000000102','f2100000-0000-4000-8000-000000000002','admin',true);
+ values('f2100000-0000-4000-8000-000000000102','f2100000-0000-4000-8000-000000000002','supervisor',true);
 
 select set_config('request.jwt.claims','{"role":"authenticated"}',true);
 select set_config('request.jwt.claim.role','authenticated',true);

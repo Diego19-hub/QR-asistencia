@@ -82,8 +82,8 @@ async function credentialStep(context: HelpDiagnosticContext, activeEmployees: n
 
 /** Recomputes setup from the current authenticated, RLS-scoped session; stores no progress. */
 export async function getCompanySetupProgress(context: HelpDiagnosticContext): Promise<CompanySetupProgress> {
-  if (!context.authenticated || !context.supabase || !context.companyId || !["owner", "admin"].includes(context.role ?? "")) {
-    return { status: "unavailable", steps: [step("company", "Configuración de la empresa", "required", "unavailable", "Solo Owner/Admin con permisos efectivos puede consultar el progreso. No se consultó información empresarial.")] };
+  if (!context.authenticated || !context.supabase || !context.companyId || context.role !== "owner") {
+    return { status: "unavailable", steps: [step("company", "Configuración de la empresa", "required", "unavailable", "Solo Owner con permisos efectivos puede consultar el progreso. No se consultó información empresarial.")] };
   }
 
   const allowed = new Set(availableHelpDiagnostics(context.access).map(({ id }) => id));

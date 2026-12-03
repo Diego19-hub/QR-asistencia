@@ -11,11 +11,14 @@ export default async function ScannerPage() {
   const { data: memberships, error: membershipError } = await supabase.from("company_memberships")
     .select("id,role").eq("user_id", data.user.id).eq("active", true);
   if (membershipError) redirect("/login?error=service");
-  const supervisorMemberships = (memberships ?? []).filter((membership) => membership.role === "supervisor");
   const selectedId = (await cookies()).get("qr_active_membership_id")?.value;
-  const selected = selectedId ? supervisorMemberships.find((membership) => membership.id === selectedId) : null;
-  const sole = memberships?.length === 1 && supervisorMemberships.length === 1 ? supervisorMemberships[0] : null;
-  if (!supervisorMemberships.length) redirect("/login?error=no-company");
-  if (!selected && !sole) redirect(companySelectionPathForAccessDestination("/scanner"));
+  const scannerMemberships = (memberships ?? []).filter((membership) => membership.role === "owner" || membership.role === "supervisor");
+  const selected = selectedId ? scannerMemberships.find((membership) => membership.id === selectedId) : null;
+  const sole = memberships?.length === 1 && scannerMemberships.length === 1 ? scannerMemberships[0] : null;
+  if (!scannerMemberships.length) redirect("/login?error=no-company");
+  if (!selected && !sole) {
+    if ((memberships ?? []).length > 1) redirect(companySelectionPathForAccessDestination("/scanner"));
+    redirect("/login?error=no-company");
+  }
   return <MobileScanner />;
 }

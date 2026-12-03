@@ -22,7 +22,7 @@ insert into public.companies(id,name,legal_name) values
  ('f1100000-0000-4000-8000-000000000102','Synthetic unrelated company','QA legal name - Synthetic unrelated company');
 insert into public.company_memberships(company_id,user_id,role,active) values
  ('f1100000-0000-4000-8000-000000000101','f1100000-0000-4000-8000-000000000001','owner',true),
- ('f1100000-0000-4000-8000-000000000102','f1100000-0000-4000-8000-000000000002','admin',true);
+ ('f1100000-0000-4000-8000-000000000102','f1100000-0000-4000-8000-000000000002','supervisor',true);
 
 select set_config('request.jwt.claims','{}',true);
 select set_config('request.jwt.claim.role','',true);

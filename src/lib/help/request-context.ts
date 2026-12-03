@@ -59,13 +59,13 @@ async function resolveHelpRequestContextInternal(): Promise<HelpDiagnosticContex
   if (!membership) return publicContext(`unselected:${auth.user.id}`, true);
 
   const role = membership.role as HelpRole;
-  if (!["owner", "admin", "supervisor", "employee"].includes(role)) {
+  if (!["owner", "supervisor", "employee"].includes(role)) {
     return publicContext(`invalid-role:${auth.user.id}:${membership.id}`, true);
   }
 
   const allowedRoutes: string[] = [];
   let supervisorBranchIds: string[] = [];
-  if (role === "owner" || role === "admin") {
+  if (role === "owner") {
     const checks = await Promise.all(permissionRoutes.map(async ([permission, route]) => {
       const result = await supabase.rpc("current_user_has_company_permission", {
         p_company_id: membership.company_id,

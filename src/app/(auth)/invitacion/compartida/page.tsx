@@ -22,7 +22,7 @@ export default async function SharedInvitationPage() {
         <p className="mt-3 text-sm leading-6 text-slate-600">Sesión autenticada. Acepta solo si esperabas esta invitación y la dirección de tu cuenta coincide con la invitación.</p>
       </>}
       <SharedInvitationAcceptance canAccept={Boolean(user?.email_confirmed_at)} />
-      <p className="mt-6 border-t border-slate-100 pt-4 text-xs leading-5 text-slate-500">Las invitaciones vencen y se usan una sola vez. Si el enlace dejó de funcionar, solicita otro a la persona administradora.</p>
+      <p className="mt-6 border-t border-slate-100 pt-4 text-xs leading-5 text-slate-500">Las invitaciones vencen y se usan una sola vez. Si el enlace dejó de funcionar, solicita otro a la Owner.</p>
     </section>
   </main>;
 }

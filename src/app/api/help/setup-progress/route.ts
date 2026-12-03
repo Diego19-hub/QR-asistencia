@@ -12,8 +12,8 @@ export async function GET(request: Request) {
   const headers = { "Cache-Control": "no-store, private" };
   if (!isAllowedRequestOrigin(request)) return Response.json({ error: "Origen no autorizado." }, { status: 403, headers });
   const context = await resolveHelpDiagnosticContext();
-  if (!["owner", "admin"].includes(context.access.role)) {
-    return Response.json({ error: "La configuración inicial está disponible para Owner/Admin." }, { status: context.authenticated ? 403 : 401, headers });
+  if (context.access.role !== "owner") {
+    return Response.json({ error: "La configuración inicial está disponible para Owner." }, { status: context.authenticated ? 403 : 401, headers });
   }
   const address = request.headers.get("cf-connecting-ip")?.trim() || request.headers.get("x-real-ip")?.trim() || "anonymous";
   const rateKey = createHash("sha256").update(address).digest("hex");

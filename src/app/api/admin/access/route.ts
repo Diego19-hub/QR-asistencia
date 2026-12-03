@@ -14,7 +14,22 @@ export async function GET(request: Request) {
     p_company_id: result.scope.company.companyId,
   });
   if (error) return apiError(error.code === "42501" ? "company_manage_required" : "access_list_failed", error.code === "42501" ? "No tienes permiso para administrar accesos." : "No fue posible cargar usuarios e invitaciones.", error.code === "42501" ? 403 : 503);
-  return Response.json(data ?? {}, { headers: { "Cache-Control": "no-store" } });
+  const payload = (data ?? {}) as {
+    users?: Array<Record<string, unknown>>;
+    invitations?: Array<Record<string, unknown>>;
+    [key: string]: unknown;
+  };
+  // Keep old accepted/revoked invitation evidence readable without exposing
+  // the retired role as an assignable API role or offering actions on it.
+  const users = (payload.users ?? []).map((user) => ({
+    ...user,
+    role: user.role === "admin" ? "legacy" : user.role,
+  }));
+  const invitations = (payload.invitations ?? []).map((invitation) => ({
+    ...invitation,
+    role: invitation.role === "admin" ? "legacy" : invitation.role,
+  }));
+  return Response.json({ ...payload, users, invitations }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: Request) {

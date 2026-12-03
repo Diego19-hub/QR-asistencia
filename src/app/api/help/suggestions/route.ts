@@ -20,7 +20,7 @@ export async function GET(request: Request) {
     const requestedPage = new URL(request.url).searchParams.get("page") ?? undefined;
     const currentPage = requestedPage && context.access.allowedRoutes.includes(requestedPage) ? requestedPage : undefined;
     const guides = manualHelpGuides(manual, context.access, currentPage);
-    const setupAvailable = ["owner", "admin"].includes(context.access.role)
+    const setupAvailable = context.access.role === "owner"
       && context.access.allowedRoutes.some((route) => ["/admin", "/admin/configuracion", "/admin/empleados", "/admin/horarios"].includes(route));
     return Response.json({ suggestions, guides, diagnostics: availableHelpDiagnostics(context.access), setupAvailable, scopeToken: context.scopeToken }, { headers: { "Cache-Control": "no-store, private" } });
   } catch {

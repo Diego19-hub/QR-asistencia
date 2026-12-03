@@ -29,6 +29,8 @@ const autonomousTerminalOfflineE2eOnly = e2eOnly && /terminal autónoma conserva
 const attendanceDossierE2eOnly = e2eOnly && (!e2eGrep || /expediente/i.test(e2eGrep) || e2eBaseOnly) && !attendancePersonalHistoryE2eOnly;
 const performanceOnly = process.argv.includes("--performance-only");
 const supervisorDeviceRlsOnly = process.argv.includes("--supervisor-device-rls-only");
+const ownerScannerOnly = process.argv.includes("--owner-scanner-only");
+const adminRoleRemovalOnly = process.argv.includes("--admin-role-removal-only");
 const autonomousTerminalOnly = process.argv.includes("--autonomous-terminal-only");
 const autonomousTerminalContextOnly = process.argv.includes("--autonomous-terminal-context-only");
 const autonomousTerminalOfflineOnly = process.argv.includes("--autonomous-terminal-offline-only");
@@ -47,7 +49,7 @@ const attendanceObligationsOnly = process.argv.includes("--attendance-obligation
 const attendanceClassificationOnly = process.argv.includes("--attendance-classification-only");
 const employeePortalOnly = process.argv.includes("--employee-portal-only");
 const attendanceIntegrityOnly = process.argv.includes("--attendance-integrity-only");
-const isolatedModes = [supervisorDeviceRlsOnly, autonomousTerminalOnly, autonomousTerminalContextOnly, autonomousTerminalOfflineOnly, privilegedRpcAuditOnly, phase9RpcOnly, rpcSecurityCiOnly, phase10ResidualOnly, authorizationRacesOnly, companyRegistrationOnly, companySensitiveDataOnly, employeeCredentialRecoveryOnly, attendanceImmutabilityOnly, attendanceHistoryOnly, attendanceObligationsOnly, attendanceClassificationOnly, employeePortalOnly, attendanceIntegrityOnly].filter(Boolean);
+const isolatedModes = [supervisorDeviceRlsOnly, ownerScannerOnly, adminRoleRemovalOnly, autonomousTerminalOnly, autonomousTerminalContextOnly, autonomousTerminalOfflineOnly, privilegedRpcAuditOnly, phase9RpcOnly, rpcSecurityCiOnly, phase10ResidualOnly, authorizationRacesOnly, companyRegistrationOnly, companySensitiveDataOnly, employeeCredentialRecoveryOnly, attendanceImmutabilityOnly, attendanceHistoryOnly, attendanceObligationsOnly, attendanceClassificationOnly, employeePortalOnly, attendanceIntegrityOnly].filter(Boolean);
 assert.ok(isolatedModes.length <= 1 && !(isolatedModes.length && (e2eOnly || performanceOnly)), "isolated security modes cannot be combined with another mode");
 assert.ok(!e2eBaseOnly || (e2eOnly && !e2eGrep), "base E2E mode requires the broad local E2E run without a custom grep");
 const browserOnly = e2eOnly || performanceOnly;
@@ -83,9 +85,11 @@ const generalSuites = [
   "autonomous_terminal_context_test.sql",
   "autonomous_terminal_offline_capabilities_test.sql",
   "qr004_scanner_authorization_test.sql",
+  "qr050_owner_scanner_test.sql",
   "schedule_integrity_test.sql",
 ];
 const rpcSecurityCiSuites = [
+  "qr050_admin_role_removal_test.sql",
   "qr007_supervisor_device_rls_test.sql",
   "autonomous_terminal_authorization_test.sql",
   "autonomous_terminal_attendance_test.sql",
@@ -112,12 +116,13 @@ const employeePortalSuites = ["employee_portal_rls_behavior_test.sql"];
 const employeePortalExpected = new Map([["employee_portal_rls_behavior_test.sql", 35]]);
 const attendanceIntegritySuites = ["attendance_integrity_test.sql"];
 const attendanceIntegrityExpected = new Map([["attendance_integrity_test.sql", 45]]);
-const suites = autonomousTerminalOfflineOnly ? ["autonomous_terminal_offline_capabilities_test.sql"] : autonomousTerminalContextOnly ? ["autonomous_terminal_context_test.sql"] : autonomousTerminalOnly ? ["autonomous_terminal_authorization_test.sql", "autonomous_terminal_attendance_test.sql"] : supervisorDeviceRlsOnly ? ["qr007_supervisor_device_rls_test.sql"]
+const suites = adminRoleRemovalOnly ? ["qr050_admin_role_removal_test.sql"] : ownerScannerOnly ? ["qr050_owner_scanner_test.sql"] : autonomousTerminalOfflineOnly ? ["autonomous_terminal_offline_capabilities_test.sql"] : autonomousTerminalContextOnly ? ["autonomous_terminal_context_test.sql"] : autonomousTerminalOnly ? ["autonomous_terminal_authorization_test.sql", "autonomous_terminal_attendance_test.sql"] : supervisorDeviceRlsOnly ? ["qr007_supervisor_device_rls_test.sql"]
   : privilegedRpcAuditOnly ? ["qr004_privileged_rpc_authorization_test.sql", "qr007_supervisor_device_rls_test.sql"]
     : phase9RpcOnly ? ["qr004_phase9_rpc_authorization_test.sql"]
       : rpcSecurityCiOnly ? rpcSecurityCiSuites
         : phase10ResidualOnly ? phase10ResidualSuites : authorizationRacesOnly ? [] : companyRegistrationOnly ? companyRegistrationSuites : companySensitiveDataOnly ? companySensitiveDataSuites : employeeCredentialRecoveryOnly ? employeeCredentialRecoverySuites : attendanceImmutabilityOnly ? attendanceImmutabilitySuites : attendanceClassificationOnly ? attendanceClassificationSuites : attendanceObligationsOnly ? attendanceObligationSuites : employeePortalOnly ? employeePortalSuites : attendanceIntegrityOnly ? attendanceIntegritySuites : attendanceHistoryOnly ? [] : generalSuites;
 const rpcSecurityCiExpected = new Map([
+  ["qr050_admin_role_removal_test.sql", 15],
   ["qr007_supervisor_device_rls_test.sql", 50],
   ["autonomous_terminal_authorization_test.sql", 50],
   ["autonomous_terminal_attendance_test.sql", 29],
@@ -562,7 +567,7 @@ try {
   const workdir = join(temp, "project");
   await mkdir(join(workdir, "supabase", "migrations"), { recursive: true });
   await mkdir(join(workdir, "supabase", "tests"), { recursive: true });
-  if (supervisorDeviceRlsOnly || autonomousTerminalOnly || privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || authorizationRacesOnly || employeeCredentialRecoveryOnly) {
+  if (supervisorDeviceRlsOnly || ownerScannerOnly || adminRoleRemovalOnly || autonomousTerminalOnly || privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || authorizationRacesOnly || employeeCredentialRecoveryOnly) {
     const migrationDirectory = join(root, "supabase", "migrations");
     const migrationEntries = await readdir(migrationDirectory, { withFileTypes: true });
     const canonicalMigrations = [];
@@ -621,7 +626,7 @@ try {
   // A failed `start` may still have created resources. Always attempt the
   // identity-checked cleanup after invoking start, including partial failures.
   startAttempted = true;
-  safeCli(["start", "--exclude", privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || attendanceImmutabilityOnly || attendanceObligationsOnly || attendanceClassificationOnly ? auditOnlyExcluded : excluded]);
+  safeCli(["start", "--exclude", ownerScannerOnly || adminRoleRemovalOnly || privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || attendanceImmutabilityOnly || attendanceObligationsOnly || attendanceClassificationOnly ? auditOnlyExcluded : excluded]);
   safeCli(["db", "reset", "--local"]);
   process.stdout.write("PASS fresh disposable database with repository migrations applied locally\n");
   let rpcSecurityCiTotal = 0;
@@ -641,6 +646,12 @@ try {
       assert.ok(Number.isInteger(plan) && plan > 0, `${suite} declares a positive pgTAP plan`);
       assert.equal(observedCount, plan, `${suite} must report every passing pgTAP assertion`);
       process.stdout.write(`ASSERTIONS ${suite}: ${observedCount}/${plan} PASS\n`);
+    }
+    if (ownerScannerOnly) {
+      assert.match(sql, /^BEGIN\s*;/im, `${suite} must isolate Owner scanner fixtures in a transaction`);
+      assert.match(sql, /^ROLLBACK\s*;/im, `${suite} must roll back Owner scanner fixtures`);
+      assert.equal(plan, 17, `${suite} declares the focused Owner scanner assertion count`);
+      assert.equal(observedCount, plan, `${suite} must report all Owner scanner assertions passing`);
     }
     if (companyRegistrationOnly || companySensitiveDataOnly) {
       assert.match(sql, /^BEGIN\s*;/im, `${suite} must isolate fixtures in a transaction`);
@@ -682,7 +693,7 @@ try {
   }
   if (rpcSecurityCiOnly) {
     assert.deepEqual(suites, rpcSecurityCiSuites, "unified RPC CI mode runs only the approved security suites in order");
-    assert.equal(rpcSecurityCiTotal, 254, "unified RPC CI mode must pass exactly 254 pgTAP assertions");
+    assert.equal(rpcSecurityCiTotal, 269, "unified RPC CI mode must pass exactly 269 pgTAP assertions");
   }
 
   if (phase10ResidualOnly) {
@@ -697,7 +708,9 @@ try {
     process.stdout.write("PASS isolated company/employee sensitive-data RLS/RPC suite only; no remote project, HTTP Auth, QR, PIN, scan, or attendance flow started\n");
   }
 
-  if (supervisorDeviceRlsOnly) {
+  if (ownerScannerOnly) {
+    process.stdout.write("PASS isolated Owner scanner authorization, attendance actor, tenant/branch and Supervisor regression pgTAP suite; no HTTP Auth, Next.js, browser, remote project or production resource used\n");
+  } else if (supervisorDeviceRlsOnly) {
     process.stdout.write("PASS isolated supervisor/device RLS-only run; no HTTP app, scan, PIN, or attendance flow started\n");
   } else if (autonomousTerminalOnly) {
     process.stdout.write("PASS isolated terminal authorization and attendance SQL suites only; HTTP app/Auth/browser not started; QR, PIN policy, transitions, revocation, and attendance were exercised in PostgreSQL\n");
@@ -755,6 +768,8 @@ try {
     process.stdout.write(`PRIVILEGED_RPC_CATALOG_COUNT=${rows.length}\n`);
     process.stdout.write(`PRIVILEGED_RPC_CATALOG_JSON=${JSON.stringify(summary)}\n`);
     process.stdout.write("PASS effective SECURITY DEFINER catalog read from disposable local PostgreSQL only; no HTTP Auth, scan, PIN, or attendance flow started\n");
+  } else if (adminRoleRemovalOnly) {
+    process.stdout.write("PASS isolated QR-050.2 operational-role retirement suite only; no HTTP Auth, Next.js, scanner or attendance flow started\n");
   } else if (phase9RpcOnly) {
     process.stdout.write("PASS isolated Phase 9.1 RPC authorization suite only; no HTTP Auth, QR processing, PIN verification, scan, or attendance flow started\n");
   } else if (rpcSecurityCiOnly) {
@@ -810,13 +825,13 @@ try {
   if (otherBranchAResult.error || !otherBranchAResult.data) throw new Error("failed creating second synthetic branch for branch-scope verification");
   const otherBranchA = otherBranchAResult.data.id;
   const ownerA = await createHttpUser("owner-a", "owner", companyA);
-  const adminA = await createHttpUser("admin-a", "admin", companyA);
-  const adminB = await createHttpUser("admin-b", "admin", companyB);
+  const adminA = await createHttpUser("admin-a", "owner", companyA);
+  const adminB = await createHttpUser("admin-b", "owner", companyB);
   const supervisorA = await createHttpUser("supervisor-a", "supervisor", companyA);
   const supervisorB = await createHttpUser("supervisor-b", "supervisor", companyB);
   const employeeA = await createHttpUser("employee-a", "employee", companyA, { employee: true, branchId: branchA });
   const employeeB = await createHttpUser("employee-b", "employee", companyB, { employee: true, branchId: branchB });
-  const multiAdmin = await createHttpUser("multi-admin", "admin", companyA, { extraMemberships: [[companyB, "admin"]] });
+  const multiAdmin = await createHttpUser("multi-admin", "owner", companyA, { extraMemberships: [[companyB, "owner"]] });
   const multiEmployee = await createHttpUser("multi-employee", "employee", companyA, { extraMemberships: [[companyB, "employee"]], employee: true });
 
   if (autonomousTerminalE2eOnly || autonomousTerminalOfflineE2eOnly) {
@@ -2239,7 +2254,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     verify.equal(response.status, 409, "revoked QR cannot be recovered");
     process.stdout.write("PASS QR-004 employee QR credentials HTTP/Auth: tenant/role/permission guards, one-time token hashing, rotation, revocation and snapshots; PIN endpoints untouched\n");
 
-    const inactiveApiAdmin = await createHttpUser("r1005-inactive-admin", "admin", companyA);
+    const inactiveApiAdmin = await createHttpUser("r1005-inactive-admin", "owner", companyA);
     await service.from("company_memberships").update({ active: false }).eq("id", inactiveApiAdmin.memberships[0].id);
     apiBeforeA = await adminApiSnapshot(companyA);
     response = await request(`/api/branches?companyId=${companyA}`, { user: inactiveApiAdmin });
@@ -2252,7 +2267,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     process.stdout.write("PASS R10-05 HTTP/Auth priority routes: branches, employees and schedules enforce tenant, role, active-branch and permission boundaries with snapshots\n");
 
     actionBrowser = await launchServerActionBrowser(appUrl);
-    const actionRaceUser = await createHttpUser("r1005-action-multi-admin", "admin", companyA, { extraMemberships: [[companyB, "admin"]] });
+    const actionRaceUser = await createHttpUser("r1005-action-multi-admin", "owner", companyA, { extraMemberships: [[companyB, "owner"]] });
     await actionBrowser.navigate("/login");
     await actionBrowser.runForm("form", { email: actionRaceUser.email, password: actionRaceUser.password });
     await actionBrowser.waitForPath("/seleccionar-empresa");
@@ -2376,8 +2391,8 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
 
   // Exercise real Server Actions through forms rendered and submitted by
   // Chrome/React/Next. The action-harness route exists only inside appRoot.
-  const actionAdmin = await createHttpUser("server-action-admin", "admin", companyA);
-  const actionMultiAdmin = await createHttpUser("server-action-multi-admin", "admin", companyA, { extraMemberships: [[companyB, "admin"]] });
+  const actionAdmin = await createHttpUser("server-action-admin", "owner", companyA);
+  const actionMultiAdmin = await createHttpUser("server-action-multi-admin", "owner", companyA, { extraMemberships: [[companyB, "owner"]] });
   const actionEmployee = await createHttpUser("server-action-employee", "employee", companyA, { employee: true, branchId: branchA });
   actionBrowser = await launchServerActionBrowser(appUrl);
 
@@ -2920,7 +2935,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   assert.deepEqual(await snapshot(companyA), beforeRulePermissionDenial, "company.manage-denied rule operations preserve rows and audit events");
   await service.from("membership_permission_overrides").delete().eq("company_id", companyA).eq("membership_id", adminA.memberships[0].id).eq("permission_code", "company.manage");
 
-  const inactiveRulesAdmin = await createHttpUser("inactive-rules-admin", "admin", companyA);
+  const inactiveRulesAdmin = await createHttpUser("inactive-rules-admin", "owner", companyA);
   await service.from("company_memberships").update({ active: false }).eq("id", inactiveRulesAdmin.memberships[0].id);
   const beforeInactiveRuleAdmin = await snapshot(companyA);
   response = await request(`/api/schedules/rules?companyId=${companyA}`, { user: inactiveRulesAdmin }); assert.equal(response.status, 403);
@@ -2937,12 +2952,12 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   if (overtimeLocalDateResult.error || !overtimeLocalDateResult.data) throw new Error("failed reading synthetic overtime session local date");
   const rulesToday = overtimeLocalDateResult.data.local_work_date;
   const beforeOvertimeAdminDenialsA = await snapshot(companyA), beforeOvertimeAdminDenialsB = await snapshot(companyB);
-  const deniedOvertimeInsert = await adminA.client.from("overtime_authorizations").insert({ company_id: companyA, session_id: attendanceSessionA, minutes: 12, status: "pending", requested_by: adminA.userId, reason: "Denied synthetic request" }).select("id");
-  assert.ok(deniedOvertimeInsert.error?.code === "42501" || (deniedOvertimeInsert.data ?? []).length === 0, "admin without overtime.manage cannot insert an authorization directly");
-  const deniedOvertimeUpdate = await adminA.client.from("overtime_authorizations").update({ minutes: 29 }).eq("id", authFixture.data.id).select("id");
-  assert.ok(deniedOvertimeUpdate.error?.code === "42501" || (deniedOvertimeUpdate.data ?? []).length === 0, "admin without overtime.manage cannot update an authorization directly");
-  const deniedOvertimeDelete = await adminA.client.from("overtime_authorizations").delete().eq("id", authFixture.data.id).select("id");
-  assert.ok(deniedOvertimeDelete.error?.code === "42501" || (deniedOvertimeDelete.data ?? []).length === 0, "admin without overtime.manage cannot delete an authorization directly");
+  const deniedOvertimeInsert = await supervisorA.client.from("overtime_authorizations").insert({ company_id: companyA, session_id: attendanceSessionA, minutes: 12, status: "pending", requested_by: supervisorA.userId, reason: "Denied synthetic request" }).select("id");
+  assert.ok(deniedOvertimeInsert.error?.code === "42501" || (deniedOvertimeInsert.data ?? []).length === 0, "Supervisor without overtime.manage cannot insert an authorization directly");
+  const deniedOvertimeUpdate = await supervisorA.client.from("overtime_authorizations").update({ minutes: 29 }).eq("id", authFixture.data.id).select("id");
+  assert.ok(deniedOvertimeUpdate.error?.code === "42501" || (deniedOvertimeUpdate.data ?? []).length === 0, "Supervisor without overtime.manage cannot update an authorization directly");
+  const deniedOvertimeDelete = await supervisorA.client.from("overtime_authorizations").delete().eq("id", authFixture.data.id).select("id");
+  assert.ok(deniedOvertimeDelete.error?.code === "42501" || (deniedOvertimeDelete.data ?? []).length === 0, "Supervisor without overtime.manage cannot delete an authorization directly");
   const deniedForeignOvertimeInsert = await ownerA.client.from("overtime_authorizations").insert({ company_id: companyB, session_id: dashboardBClosed.sessionId, minutes: 10, status: "pending", requested_by: ownerA.userId, reason: "Foreign synthetic request" }).select("id");
   assert.ok(deniedForeignOvertimeInsert.error?.code === "42501" || (deniedForeignOvertimeInsert.data ?? []).length === 0, "owner of company A cannot write an authorization for company B");
   assert.deepEqual(await snapshot(companyA), beforeOvertimeAdminDenialsA, "denied direct overtime writes leave authorization and audit snapshots unchanged");
@@ -2951,9 +2966,9 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   const employeeOwnOvertime = await employeeA.client.from("overtime_authorizations").select("id,company_id,session_id").eq("id", authFixture.data.id);
   assert.equal(employeeOwnOvertime.error, null);
   assert.deepEqual(employeeOwnOvertime.data, [{ id: authFixture.data.id, company_id: companyA, session_id: attendanceSessionA }], "employee read policy exposes only authorizations on the employee's own session");
-  const adminOvertimeHidden = await adminA.client.from("overtime_authorizations").select("id").eq("id", authFixture.data.id);
-  assert.equal(adminOvertimeHidden.error, null);
-  assert.deepEqual(adminOvertimeHidden.data, [], "admin role without overtime.manage cannot read overtime authorization details through Postgres");
+  const ownerOvertimeVisible = await adminA.client.from("overtime_authorizations").select("id,status").eq("id", authFixture.data.id);
+  assert.equal(ownerOvertimeVisible.error, null);
+  assert.deepEqual(ownerOvertimeVisible.data, [{ id: authFixture.data.id, status: "pending" }], "Owner with overtime.manage can read its authorized overtime detail");
 
   response = await request("/api/schedules/overtime"); assert.equal(response.status, 401);
   response = await request(`/api/schedules/overtime?from=${rulesToday}&to=${rulesToday}`, { user: employeeA }); assert.equal(response.status, 403);
@@ -2963,12 +2978,12 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   response = await request(`/api/schedules/overtime?from=${rulesToday}&to=${rulesToday}&companyId=${companyA}`, { user: inactiveRulesAdmin }); assert.equal(response.status, 403);
   response = await request(`/api/schedules/overtime?from=${rulesToday}&to=${rulesToday}&companyId=${companyA}`, { user: adminA }); assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  const adminOvertime = await response.json();
-  const adminOvertimeItem = adminOvertime.items.find((item) => item.session_id === attendanceSessionA);
-  assert.ok(adminOvertimeItem, "company admin can read company-scoped attendance overtime metrics");
-  assert.equal(adminOvertimeItem.detectedMinutes, 60, "admin sees detected overtime after the effective labor-rule threshold");
-  assert.deepEqual(adminOvertimeItem.authorizations, [], "API does not expose authorization details that RLS hides from this admin role");
-  assert.equal(adminOvertime.items.some((item) => item.session_id === dashboardBClosed.sessionId), false, "overtime API does not disclose another company's sessions");
+  const ownerOvertime = await response.json();
+  const visibleOwnerOvertimeItem = ownerOvertime.items.find((item) => item.session_id === attendanceSessionA);
+  assert.ok(visibleOwnerOvertimeItem, "Owner can read company-scoped attendance overtime metrics");
+  assert.equal(visibleOwnerOvertimeItem.detectedMinutes, 60, "Owner sees detected overtime after the effective labor-rule threshold");
+  assert.deepEqual(visibleOwnerOvertimeItem.authorizations.map((item) => item.status), ["pending"], "API returns authorized detail to Owner with overtime.manage");
+  assert.equal(ownerOvertime.items.some((item) => item.session_id === dashboardBClosed.sessionId), false, "overtime API does not disclose another company's sessions");
   response = await request(`/api/schedules/overtime?from=${rulesToday}&to=${rulesToday}&companyId=${companyB}`, { user: adminB }); assert.equal(response.status, 200);
   const overtimeB = await response.json();
   assert.equal(overtimeB.items.some((item) => item.session_id === dashboardAClosed.sessionId), false, "company B overtime response excludes company A sessions");
@@ -3252,7 +3267,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   assert.deepEqual(await snapshot(companyA), beforeCalendarDenialsA, "calendar denials and non-matching filters do not mutate tenant A");
   assert.deepEqual(await snapshot(companyB), beforeCalendarDenialsB, "calendar denials and non-matching filters do not mutate tenant B");
 
-  const inactiveAdmin = await createHttpUser("inactive-admin", "admin", companyA);
+  const inactiveAdmin = await createHttpUser("inactive-admin", "owner", companyA);
   await service.from("company_memberships").update({ active: false }).eq("id", inactiveAdmin.memberships[0].id);
   const beforeInactiveAdmin = await snapshot(companyA);
   response = await request(`/api/schedules?companyId=${companyA}`, { user: inactiveAdmin }); assert.equal(response.status, 403);
@@ -3486,7 +3501,10 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   const scannerContextPath = `/api/supervisor/scanner/context?companyId=${companyA}`;
   response = await request(scannerContextPath); assert.equal(response.status, 401, "anonymous scanner context is rejected");
   assert.match(response.headers.get("cache-control") ?? "", /no-store/i);
-  response = await request(scannerContextPath, { user: adminA }); assert.equal(response.status, 403, "administrator cannot use the supervisor scanner context");
+  response = await request(scannerContextPath, { user: adminA }); assert.equal(response.status, 200, "Owner may use the shared scanner context through its distinct Owner RPC");
+  const ownerScannerContext = await response.json();
+  assert.equal(ownerScannerContext.contexts[0]?.actorRole, "owner", "scanner context retains the real Owner identity");
+  assert.equal((await service.from("supervisors").select("membership_id").eq("membership_id", adminA.memberships[0].id)).data?.length ?? 0, 0, "Owner scanner does not create a fictitious Supervisor profile");
   assert.match(response.headers.get("cache-control") ?? "", /no-store/i);
   response = await request(scannerContextPath, { user: employeeA }); assert.equal(response.status, 403, "employee cannot use the supervisor scanner context");
   response = await request(`/api/supervisor/scanner/context?companyId=${companyB}`, { user: supervisorA }); assert.equal(response.status, 403, "supervisor cannot select a foreign company");
@@ -4136,15 +4154,11 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   assert.equal(new Date(storedShare.expires_at).toISOString(), new Date(shareCreated.expiresAt).toISOString());
   assert.equal(Number((await dbPool.query("select count(*) n from public.audit_log where company_id=$1 and entity_id=$2 and action='USER_INVITATION_SHARE_LINK_CREATED'", [companyA, shareInvitationId])).rows[0].n), 1);
 
-  const ownerOnlyEmail = `share-admin-${randomUUID()}@qr-asistencia.invalid`;
-  const ownerOnlyInvitation = await ownerA.client.rpc("create_company_user_invitation", { p_company_id: companyA, p_email: ownerOnlyEmail, p_role: "admin", p_employee_id: null });
-  assert.ok(!ownerOnlyInvitation.error && ownerOnlyInvitation.data);
-  const beforeAdminLinkDenial = await snapshot(companyA);
-  const deniedAdminLink = await getShareLink(companyA, ownerOnlyInvitation.data, adminA);
-  assert.equal(deniedAdminLink.response.status, 403, "company admins cannot create WhatsApp links for administrator invitations");
-  assert.deepEqual(await snapshot(companyA), beforeAdminLinkDenial, "owner-only share-link denial has no side effects");
-  const ownerAdminLink = await getShareLink(companyA, ownerOnlyInvitation.data, ownerA);
-  assert.equal(ownerAdminLink.response.status, 201, "owner can create a WhatsApp link for an administrator invitation");
+  const retiredRoleEmail = `share-admin-${randomUUID()}@qr-asistencia.invalid`;
+  const beforeRetiredRoleDenial = await snapshot(companyA);
+  const retiredRoleInvitation = await ownerA.client.rpc("create_company_user_invitation", { p_company_id: companyA, p_email: retiredRoleEmail, p_role: "admin", p_employee_id: null });
+  assert.equal(retiredRoleInvitation.error?.code, "23514", "even Owner cannot create a pending invitation for the retired role");
+  assert.deepEqual(await snapshot(companyA), beforeRetiredRoleDenial, "retired-role invitation rejection has no side effects");
 
   const beforePreview = await snapshot(companyA);
   response = await request(`/invitacion/compartida#t=${shareToken}`, { redirect: "manual" });
@@ -4406,13 +4420,13 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   const beforeAdditionalCompanyB = await companyAndDataSnapshot(companyB);
   const validNewCompanyPayload = { taxpayerType: "legal_entity", name: "Synthetic denied company", legalName: "Synthetic legal name", address: "123 Synthetic QA Avenue", employerRegistrationNumber: "RP-QA-456", rfc: "QAQ010101ABC" };
   response = await request("/api/companies", { method: "POST", body: validNewCompanyPayload }); assert.equal(response.status, 401);
-  response = await request("/api/companies", { user: adminA, method: "POST", body: validNewCompanyPayload }); assert.equal(response.status, 403);
+  response = await request("/api/companies", { user: supervisorA, method: "POST", body: validNewCompanyPayload }); assert.equal(response.status, 403);
   response = await request("/api/companies", { user: ownerA, method: "POST", body: { taxpayerType: "legal_entity", name: `Synthetic second company ${randomUUID()}`, legalName: "Synthetic legal name", address: "123 Synthetic QA Avenue", employerRegistrationNumber: "RP-QA-456", rfc: "QAQ010101ABC" } }); assert.equal(response.status, 201);
   const newlyCreatedCompany = (await response.json()).item;
   assert.ok(newlyCreatedCompany.id && newlyCreatedCompany.name.startsWith("Synthetic second company"));
   response = await request(`/api/company?companyId=${newlyCreatedCompany.id}`, { user: ownerA }); assert.equal(response.status, 200);
   assert.equal((await response.json()).item.id, newlyCreatedCompany.id, "owner can switch to the newly created company");
-  response = await request(`/api/company?companyId=${newlyCreatedCompany.id}`, { user: adminA }); assert.equal(response.status, 403, "another tenant's administrator cannot enter the new company");
+  response = await request(`/api/company?companyId=${newlyCreatedCompany.id}`, { user: supervisorA }); assert.equal(response.status, 403, "Supervisor cannot enter a company outside its membership");
   response = await request("/api/companies", { user: employeeA, method: "POST", body: validNewCompanyPayload }); assert.equal(response.status, 403);
   response = await request("/api/companies", { user: ownerA, method: "POST", body: { name: "Invalid synthetic company", address: "123 Synthetic QA Avenue", employerRegistrationNumber: "RP-QA-INVALID", rfc: "INVALID" } }); assert.equal(response.status, 422);
   assert.deepEqual(await companyAndDataSnapshot(companyB), beforeAdditionalCompanyB, "company creation denials preserve the unrelated tenant snapshot");
@@ -4612,6 +4626,8 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   const breakSummary = await response.json();
   assert.equal(breakSummary.metrics.total_sessions, 1);
   assert.equal(breakSummary.metrics.break_minutes, 1, "summary aggregates recorded rest duration from breaks");
+  const summaryWithoutOvertimePermission = await service.from("membership_permission_overrides").insert({ company_id: companyA, membership_id: adminA.memberships[0].id, permission_code: "overtime.manage", allowed: false });
+  if (summaryWithoutOvertimePermission.error) throw new Error("could not prepare synthetic overtime.manage denial for summary metrics");
   const dailyLimitResponse = await request(summaryRange.replace("groupBy=year", "groupBy=day"), { user: adminA });
   assert.equal(dailyLimitResponse.status, 200, "a large daily series does not suppress complete summary totals");
   const dailyLimitedSummary = await dailyLimitResponse.json();
@@ -4621,6 +4637,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   assert.deepEqual(dailyLimitedSummary.series.items, [], "series limit never returns partial buckets");
   assert.equal(dailyLimitedSummary.metrics.authorized_overtime_minutes, null, "authorized overtime is not exposed without overtime.manage");
   assert.match(dailyLimitedSummary.unavailable_indicators.authorized_overtime_minutes, /overtime.manage/);
+  await service.from("membership_permission_overrides").delete().eq("company_id", companyA).eq("membership_id", adminA.memberships[0].id).eq("permission_code", "overtime.manage");
   const summarySource = await dbPool.query(`select count(*)::int as sessions, coalesce(sum(effective_work_minutes),0)::bigint as worked_minutes, coalesce(sum(case when status='closed' then detected_overtime_minutes else 0 end),0)::bigint as detected_overtime_minutes from public.attendance_session_totals where company_id=$1 and employee_id=$2 and local_work_date between '2018-01-01' and '2033-12-31'`, [companyA, pagedEmployeeId]);
   assert.equal(Number(summarySource.rows[0].sessions), attendanceSummary.coverage.sessions, "aggregate count matches the source rows");
   assert.equal(Number(attendanceSummary.metrics.worked_minutes), Number(summarySource.rows[0].worked_minutes), "aggregate work time matches attendance_session_totals");

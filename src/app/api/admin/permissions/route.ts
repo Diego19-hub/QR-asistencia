@@ -8,5 +8,6 @@ export async function GET(request: Request) {
   const { data: rolePermissions, error: rolesError } = await result.scope.supabase
     .from("role_permissions").select("role,permission_code").order("role");
   if (permissionsError || rolesError) return apiError("permissions_lookup_failed", "No fue posible cargar el catálogo de roles y permisos.", 503);
-  return Response.json({ permissions: permissions ?? [], rolePermissions: rolePermissions ?? [] }, { headers: { "Cache-Control": "no-store" } });
+  const operationalRolePermissions = (rolePermissions ?? []).filter((item) => item.role !== "admin");
+  return Response.json({ permissions: permissions ?? [], rolePermissions: operationalRolePermissions }, { headers: { "Cache-Control": "no-store" } });
 }

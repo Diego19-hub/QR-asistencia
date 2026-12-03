@@ -19,7 +19,7 @@ const projectId = "qrlease" + randomBytes(5).toString("hex");
 const remoteIds = ["llxyziffgtqnzlguxhyt", "jawdrhewabqajxnswhkn"];
 const exclude = "realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor";
 const checks = [];
-const fixtures = { users: [], companies: [] };
+const fixtures = { users: [], ownerUsers: [], companies: [] };
 let temp, server, pool, apiUrl, anonKey, serviceKey, dbUrl, service, serverOutput = "";
 let preexistingQrContainers;
 
@@ -82,6 +82,7 @@ async function makeUser(label, role, companyName) {
   if (created.error || !created.data.user) throw new Error(`Auth fixture creation failed for ${label}`);
   const userId = created.data.user.id;
   fixtures.users.push(userId);
+  if (role === "owner") fixtures.ownerUsers.push(userId);
   const companyResult = await service.from("companies").insert({ name: companyName, legal_name: `${companyName} - QA legal name` }).select("id").single();
   if (companyResult.error || !companyResult.data) throw new Error(`company fixture creation failed for ${label}`);
   const companyId = companyResult.data.id;
@@ -134,22 +135,26 @@ async function deleteFixtures() {
       const removed = await service.from(table).delete().eq("company_id", companyId);
       if (removed.error) throw new Error(`failed deleting synthetic ${table} fixtures`);
     }
-    const memberships = await service.from("company_memberships").delete().eq("company_id", companyId);
-    if (memberships.error) throw new Error("failed deleting synthetic membership");
+    // The database intentionally prevents deleting or deactivating the last
+    // active Owner. Keep that one synthetic identity until this disposable
+    // stack and its volume are removed; delete all other memberships now.
+    const memberships = await service.from("company_memberships").delete().eq("company_id", companyId).neq("role", "owner");
+    if (memberships.error) throw new Error("failed deleting synthetic non-owner membership");
   }
-  for (const userId of [...userIds].reverse()) {
+  for (const userId of [...userIds].reverse().filter((id) => !fixtures.ownerUsers.includes(id))) {
     const deleted = await service.auth.admin.deleteUser(userId);
     if (deleted.error) throw new Error("failed deleting synthetic Auth user");
   }
-  for (const userId of userIds) {
+  for (const userId of userIds.filter((id) => !fixtures.ownerUsers.includes(id))) {
     const lookup = await service.auth.admin.getUserById(userId);
     if (!lookup.error && lookup.data.user) throw new Error("synthetic Auth user still exists after cleanup");
   }
   if (companyIds.length) {
-    const remaining = await service.from("company_memberships").select("id").in("company_id", companyIds);
-    if (remaining.error || remaining.data?.length) throw new Error("synthetic memberships remain after cleanup");
+    const remaining = await service.from("company_memberships").select("id,user_id,company_id,role,active").in("company_id", companyIds);
+    if (remaining.error || remaining.data?.some((row) => row.role !== "owner" || !row.active || !fixtures.ownerUsers.includes(row.user_id))) throw new Error("unexpected synthetic membership remains after cleanup");
+    if (remaining.data?.length !== fixtures.ownerUsers.length) throw new Error("synthetic Owner memberships were not preserved until stack teardown");
   }
-  fixtures.companies = []; fixtures.users = [];
+  fixtures.companies = []; fixtures.users = []; fixtures.ownerUsers = [];
 }
 function dockerList(kind) {
   const args = kind === "containers" ? ["container", "ls", "-a", "--format", "{{.Names}}"]
@@ -186,10 +191,10 @@ try {
   cliRun(["test", "db", "--local", "supabase/tests/reports_export_lease_test.sql"]);
   pass("13 pgTAP checks verify private table, RLS, grants and non-cascading global mutex");
   service = createClient(apiUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-  const adminA = await makeUser("lease-admin-a", "admin", "Lease Synthetic A");
-  const adminB = await makeUser("lease-admin-b", "admin", "Lease Synthetic B");
+  const adminA = await makeUser("lease-owner-a", "owner", "Lease Synthetic A");
+  const adminB = await makeUser("lease-owner-b", "owner", "Lease Synthetic B");
   const supervisor = await makeUser("lease-supervisor", "supervisor", "Lease Synthetic Supervisor");
-  pass("three synthetic Auth accounts log in and their JWT identities are verified");
+  pass("three synthetic Owner/Employee/Supervisor Auth accounts log in and their JWT identities are verified");
 
   const race = await Promise.all([acquire(adminA, adminA.companyId), acquire(adminB, adminB.companyId)]);
   assert.equal(race.filter((x) => !x.error && x.row?.acquired === true).length, 1);
@@ -432,7 +437,7 @@ try {
   const workerAdminAuth = await service.auth.admin.createUser({ email: `worker-device-${randomUUID()}@qr-asistencia.invalid`, password: randomBytes(32).toString("base64url"), email_confirm: true });
   if (workerAdminAuth.error || !workerAdminAuth.data.user) throw new Error("synthetic worker admin identity setup failed");
   fixtures.users.push(workerAdminAuth.data.user.id);
-  const workerAdminMembershipResult = await service.from("company_memberships").insert({ company_id: worker.companyId, user_id: workerAdminAuth.data.user.id, role: "admin", active: true }).select("id").single();
+  const workerAdminMembershipResult = await service.from("company_memberships").insert({ company_id: worker.companyId, user_id: workerAdminAuth.data.user.id, role: "supervisor", active: true }).select("id").single();
   if (workerAdminMembershipResult.error || !workerAdminMembershipResult.data) throw new Error("synthetic worker admin membership setup failed");
   const workerAdminMembership = workerAdminMembershipResult.data.id;
   const workerBranch = await service.from("branches").insert({ company_id: worker.companyId, name: "Synthetic worker branch", timezone: "UTC" }).select("id").single();
@@ -515,15 +520,15 @@ try {
     pass(`unauthenticated HTTP ${format.toUpperCase()} export returns 401 before lease acquisition`);
   }
 
-  const companyIds = [...fixtures.companies]; const userIds = [...fixtures.users];
+  const companyIds = [...fixtures.companies]; const userIds = [...fixtures.users]; const ownerUserIds = [...fixtures.ownerUsers];
   await deleteFixtures();
   const remaining = await pool.query("select count(*)::int n from public.company_memberships where company_id=any($1::uuid[])", [companyIds]);
-  assert.equal(Number(remaining.rows[0].n), 0);
-  for (const userId of userIds) {
+  assert.equal(Number(remaining.rows[0].n), ownerUserIds.length);
+  for (const userId of userIds.filter((id) => !ownerUserIds.includes(id))) {
     const lookup = await service.auth.admin.getUserById(userId);
     assert.ok(lookup.error || !lookup.data.user, "synthetic Auth user was removed individually");
   }
-  pass("synthetic memberships and Auth identities removed; company fixtures remain only in the disposable DB volume");
+  pass("synthetic non-owner memberships and Auth identities removed; protected Owner identities remain only until disposable stack teardown");
   assert.equal(checks.length, process.env.QR034_SCALE_EXPORT === "1" ? 19 : 18, "all mandatory local integration checks must execute before temporary-stack cleanup");
 } catch (error) {
   process.stderr.write(`FAIL local export lease integration: ${error instanceof Error ? error.message : "unknown error"}\n`);

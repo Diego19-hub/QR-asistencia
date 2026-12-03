@@ -27,7 +27,7 @@ const rpcMessages: Record<string, { status: number; message: string }> = {
 
 function pinFailure(code: unknown) {
   if (code === "pin_locked") return { status: 429, message: "El PIN está bloqueado temporalmente. Intenta más tarde.", code: "P0001" };
-  if (code === "pin_not_configured") return { status: 409, message: "El empleado no tiene un PIN configurado; solicita ayuda al administrador.", code: "23514" };
+  if (code === "pin_not_configured") return { status: 409, message: "El empleado no tiene un PIN configurado; solicita ayuda a Owner.", code: "23514" };
   if (code === "pin_invalid") return { status: 422, message: "El PIN no es válido.", code: "22023" };
   return null;
 }

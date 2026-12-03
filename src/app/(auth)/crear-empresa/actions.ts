@@ -31,7 +31,7 @@ function readCompanyDetails(formData: FormData): CompanyDetails | null {
 
 async function createFirstCompany(details: CompanyDetails, user: { id: string; email_confirmed_at?: string | null }) {
   if (!user.email_confirmed_at) {
-    return { state: { status: "error", message: "La autenticación no inició una sesión lista para el registro. Contacta al administrador; este flujo no requiere confirmar el correo." } satisfies CompanyRegistrationActionState };
+    return { state: { status: "error", message: "La autenticación no inició una sesión lista para el registro. Contacta a Owner; este flujo no requiere confirmar el correo." } satisfies CompanyRegistrationActionState };
   }
 
   const supabase = await createClient();
@@ -127,7 +127,7 @@ export async function registerOwner(
       resultState = result.state;
     }
   } catch {
-    return { status: "error", message: "No fue posible completar el registro. Inicia sesión para reintentar el alta o contacta al administrador." };
+    return { status: "error", message: "No fue posible completar el registro. Inicia sesión para reintentar el alta o contacta a Owner." };
   }
 
   if (redirectTo) redirect(redirectTo);

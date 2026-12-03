@@ -217,7 +217,7 @@ function intentHeadingBoost(intent: ManualIntent, paragraph: ManualParagraph, en
   }
   if (intent === "export") return /reportes y exportacion/u.test(heading) ? 12 : 0;
   if (intent === "permission") {
-    if (/\b(?:invitar|invitacion|dar acceso|agregar usuario|persona administradora)\b/u.test(query)) return /invitaciones y roles/u.test(heading) ? 15 : 0;
+    if (/\b(?:invitar|invitacion|dar acceso|agregar usuario|Owner)\b/u.test(query)) return /invitaciones y roles/u.test(heading) ? 15 : 0;
     if (/\b(?:permiso|permisos|rol|roles|administrar personal)\b/u.test(query)) return /usuarios, membresias y permisos/u.test(heading) ? 15 : 0;
     return /usuarios, membresias y permisos|invitaciones y roles/u.test(heading) ? 12 : 0;
   }
@@ -278,7 +278,7 @@ function unsupportedHelpQuestion(question: string, role?: HelpRole) {
   )) return true;
   if (role === "supervisor" && /\b(?:configuracion general|configurar|configuracion|modificar|cambiar|editar)\b/u.test(value) && /\b(?:empresa|horario|turno|sucursal)\b/u.test(value)) return true;
   if (role === "employee" && /\b(?:configurar|configuracion|modificar|cambiar|editar)\b/u.test(value) && /\b(?:empresa|sucursal|horario|turno)\b/u.test(value)) return true;
-  if (role === "supervisor" && /\b(?:otra sucursal|usuarios administradores|dar de alta usuarios)\b/u.test(value)) return true;
+  if (role === "supervisor" && /\b(?:otra sucursal|membresías de usuario|dar de alta usuarios)\b/u.test(value)) return true;
   if (role === "supervisor" && /\b(?:reporte|reportes|exportar|exportacion)\b/u.test(value)) return true;
   if (role === "supervisor" && /\b(?:otra empresa|otra compania|otra sucursal)\b/u.test(value) && /\b(?:export|reporte|asistencia|empleado|historial)\w*/u.test(value)) return true;
   if (/\b(?:corrig\w*|corrij\w*|correg\w*|correccion)\b/u.test(value) && /\basistencia\b/u.test(value)) return true;
@@ -324,7 +324,7 @@ function exactMatchedTerms(terms: string[], content: string) {
 }
 
 export type ManualReference = { heading: string; href: string };
-export type HelpRole = "owner" | "admin" | "supervisor" | "employee" | "public";
+export type HelpRole = "owner" | "supervisor" | "employee" | "public";
 export type HelpAccess = { role: HelpRole; allowedRoutes: string[] };
 type ManualParagraph = { heading: string; text: string; references: ManualReference[]; section: string };
 export const manualNotFoundAnswer = "No encontré una respuesta exacta en el manual. Prueba alguna de las preguntas relacionadas que aparecen debajo. Si sigues necesitando ayuda, usa «Reportar un problema»; ese formulario es independiente del Chatbot.";
@@ -351,7 +351,7 @@ function referencesForHeading(value: string, section = "", text = ""): ManualRef
   else if (/reportes y exportacion/.test(heading)) paths.push("/admin/reportes");
   else if (/consultar horas extra/.test(heading)) paths.push(/^5\./u.test(normalize(section)) ? "/mi-qr" : "/admin/horas-extra");
   else if (/owner: administrar la empresa/.test(heading)) paths.push("/admin");
-  else if (/administrador: empleados/.test(heading)) paths.push("/admin/empleados");
+  else if (/owner: empleados/.test(heading)) paths.push("/admin/empleados");
   else if (/abrir configuracion|configuracion/.test(heading)) paths.push("/admin/configuracion");
   else if (/problemas comunes/.test(heading)) {
     if (/camara|escaner|dispositivo.*escaner|sucursal.*escaner/.test(normalizedText)) paths.push("/scanner", "/admin/supervisores");
@@ -439,17 +439,14 @@ function roleCanReadSection(section: string, heading: string, role: HelpRole) {
   const sectionNumber = Number(value.match(/^(\d+)/u)?.[1] ?? 0);
   if (sectionNumber > 9) return false;
   if (role === "public" && !/^(?:1\.|8\.|9\.)/u.test(value)) return false;
-  if (/^2\.?\s*owner/u.test(value)) {
-    return role === "owner" || (role === "admin" && /abrir configuracion|usuarios, membresias y permisos|invitaciones y roles/u.test(normalize(heading)));
-  }
-  if (/^3\.?\s*administrador/u.test(value)) return role === "owner" || role === "admin";
-  if (/^4\.?\s*supervisor/u.test(value)) return role === "supervisor" || ((role === "owner" || role === "admin") && /terminal autonoma/u.test(normalize(heading)));
+  if (/^2\.?\s*owner/u.test(value) || /^3\.?\s*owner/u.test(value)) return role === "owner";
+  if (/^4\.?\s*supervisor/u.test(value)) return role === "supervisor" || (role === "owner" && /terminal autonoma/u.test(normalize(heading)));
   if (/^5\.?\s*empleado/u.test(value)) {
-    const isBadgeAdminInstructions = /gafete fisico/u.test(normalize(heading));
-    return isBadgeAdminInstructions ? role === "owner" || role === "admin" : role === "employee";
+    const isBadgeOwnerInstructions = /gafete fisico/u.test(normalize(heading));
+    return isBadgeOwnerInstructions ? role === "owner" : role === "employee";
   }
-  if (/^6\.?\s*configuracion del pin/u.test(value)) return role === "owner" || role === "admin";
-  if (/^7\.?\s*asistencias/u.test(value)) return role === "owner" || role === "admin" || role === "employee" || role === "supervisor";
+  if (/^6\.?\s*configuracion del pin/u.test(value)) return role === "owner";
+  if (/^7\.?\s*asistencias/u.test(value)) return role === "owner" || role === "employee" || role === "supervisor";
   return true;
 }
 
@@ -460,7 +457,7 @@ function hasRouteAccess(access: HelpAccess, route: string) {
 function paragraphAllowed(paragraph: ManualParagraph, access: HelpAccess) {
   if (!roleCanReadSection(paragraph.section, paragraph.heading, access.role)) return false;
   const section = normalize(paragraph.section);
-  if (access.role === "public" && (/^2\.?\s*owner|^3\.?\s*administrador|^4\.?\s*supervisor|^5\.?\s*empleado|^6\.?\s*configuracion del pin|^7\.?\s*asistencias/u.test(section))) return false;
+  if (access.role === "public" && (/^2\.?\s*owner|^3\.?\s*owner|^4\.?\s*supervisor|^5\.?\s*empleado|^6\.?\s*configuracion del pin|^7\.?\s*asistencias/u.test(section))) return false;
 
   const refs = paragraph.references;
   const heading = normalize(paragraph.heading);
@@ -476,7 +473,7 @@ function paragraphAllowed(paragraph: ManualParagraph, access: HelpAccess) {
   if (refs.length) {
     const restricted = refs.filter((item) => routePermissions[item.href] !== null);
     if (restricted.length && !restricted.some((item) => hasRouteAccess(access, item.href))) return false;
-  } else if (/^2\.?\s*owner|^3\.?\s*administrador|^4\.?\s*supervisor|^6\.?\s*configuracion del pin|^7\.?\s*asistencias/u.test(section)) {
+  } else if (/^2\.?\s*owner|^3\.?\s*owner|^4\.?\s*supervisor|^6\.?\s*configuracion del pin|^7\.?\s*asistencias/u.test(section)) {
     return false;
   } else if (/^5\.?\s*empleado/u.test(section) && access.role !== "employee") {
     return false;

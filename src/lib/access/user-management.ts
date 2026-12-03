@@ -1,12 +1,16 @@
 import { z } from "zod";
 
-export const managedRoleSchema = z.enum(["admin", "supervisor", "employee"]);
+export const managedRoleSchema = z.enum(["supervisor", "employee"]);
 export type ManagedRole = z.infer<typeof managedRoleSchema>;
 export type MembershipRole = ManagedRole | "owner";
 
 /** Roles that may enter the administrative workspace; actions still check their specific permission. */
-export function isAdministrativeRole(role: MembershipRole): role is "owner" | "admin" {
-  return role === "owner" || role === "admin";
+export function isAdministrativeRole(role: MembershipRole): role is "owner" {
+  return role === "owner";
+}
+
+export function isMembershipRole(value: unknown): value is MembershipRole {
+  return value === "owner" || value === "supervisor" || value === "employee";
 }
 
 const optionalEmployeeId = z.preprocess(
@@ -44,25 +48,27 @@ export function classifyCompanyPermissionCheck(data: unknown, error: unknown): C
 }
 
 export function canManageAssignedRole(actorRole: MembershipRole, currentRole: MembershipRole, nextRole?: MembershipRole) {
-  if (actorRole !== "owner" && actorRole !== "admin") return false;
+  if (actorRole !== "owner") return false;
   if (currentRole === "owner") return false;
-  if (actorRole !== "owner" && (currentRole === "admin" || nextRole === "admin")) return false;
+  if (nextRole === "owner") return false;
   return true;
 }
 
-export function destinationForRole(role: MembershipRole) {
-  if (role === "owner" || role === "admin") return "/admin";
+export function destinationForRole(role: MembershipRole | string) {
+  if (role !== "owner" && role !== "supervisor" && role !== "employee") return "/login?error=no-company";
+  if (role === "owner") return "/admin";
   if (role === "supervisor") return "/scanner";
   return "/mi-qr";
 }
 
 /** A choice is required for every multi-company or multi-role identity. */
 export function selectInitialMembership(memberships: ActiveMembership[], selectedMembershipId?: string | null) {
-  if (!memberships.length) return { kind: "none" as const };
-  if (memberships.length === 1) return { kind: "selected" as const, membership: memberships[0] };
+  const supported = memberships.filter((membership) => isMembershipRole(membership.role));
+  if (!supported.length) return { kind: "none" as const };
+  if (supported.length === 1) return { kind: "selected" as const, membership: supported[0] };
   if (selectedMembershipId) {
-    const membership = memberships.find((item) => item.membershipId === selectedMembershipId);
+    const membership = supported.find((item) => item.membershipId === selectedMembershipId);
     if (membership) return { kind: "selected" as const, membership };
   }
-  return { kind: "choose" as const, memberships };
+  return { kind: "choose" as const, memberships: supported };
 }

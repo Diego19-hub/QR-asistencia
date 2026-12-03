@@ -7,9 +7,11 @@ import { useAdminContext } from "@/components/admin/admin-context";
 import { AccessLinksSection } from "@/components/admin/access-links-section";
 import { copyTextToClipboard, createWhatsAppShareUrl } from "@/lib/access/access-links";
 
-type Role = "owner" | "admin" | "supervisor" | "employee";
-type AccessUser = { membershipId: string; userId: string; email: string | null; role: Role; active: boolean; emailConfirmed: boolean; branches: string[]; employeeId: string | null; employeeName: string | null };
-type Invitation = { id: string; email: string; role: Exclude<Role, "owner">; employeeId: string | null; status: "pending" | "accepted" | "revoked" | "expired"; expiresAt: string; shareLinkCreated?: boolean };
+type Role = "owner" | "supervisor" | "employee";
+type DisplayRole = Role | "legacy";
+type InvitationRole = Exclude<Role, "owner"> | "legacy";
+type AccessUser = { membershipId: string; userId: string; email: string | null; role: DisplayRole; active: boolean; emailConfirmed: boolean; branches: string[]; employeeId: string | null; employeeName: string | null };
+type Invitation = { id: string; email: string; role: InvitationRole; employeeId: string | null; status: "pending" | "accepted" | "revoked" | "expired"; expiresAt: string; shareLinkCreated?: boolean };
 type Employee = { id: string; name: string; email: string | null; employeeNumber: string };
 type State = { users: AccessUser[]; invitations: Invitation[]; unlinkedEmployees: Employee[] };
 type ErrorBody = { error?: { message?: string } };
@@ -17,7 +19,7 @@ type ErrorBody = { error?: { message?: string } };
 const card = "rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_12px_rgba(24,39,75,.035)]";
 const input = "h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100";
 const label = "block text-xs font-semibold text-slate-700";
-const roleName: Record<Role, string> = { owner: "Propietario", admin: "Administrador", supervisor: "Supervisor", employee: "Empleado" };
+const roleName: Record<DisplayRole, string> = { owner: "Propietario", supervisor: "Supervisor", employee: "Empleado", legacy: "Acceso histórico" };
 
 function matchingEmployees(email: string | null, employees: Employee[]) {
   const normalizedEmail = email?.trim().toLowerCase();
@@ -32,7 +34,7 @@ export function UserAccessManagement({ publicOrigin }: { publicOrigin: string | 
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [noticeTone, setNoticeTone] = useState<"success" | "warning">("success");
-  const [role, setRole] = useState<"admin" | "supervisor" | "employee">("supervisor");
+  const [role, setRole] = useState<Exclude<Role, "owner">>("supervisor");
   const [linkTargets, setLinkTargets] = useState<Record<string, string>>({});
   const [inviteEmail, setInviteEmail] = useState("");
   const [shareLinkState, setShareLinkState] = useState<{ companyId: string; links: Record<string, string> }>({ companyId: company.companyId, links: {} });
@@ -137,7 +139,6 @@ export function UserAccessManagement({ publicOrigin }: { publicOrigin: string | 
 
 
 
-  const activeRole = company.role;
   return <section id="usuarios-accesos" className={`${card} overflow-hidden`}>
     <header className="flex flex-col gap-3 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
       <div className="flex items-center gap-3">
@@ -159,7 +160,6 @@ export function UserAccessManagement({ publicOrigin }: { publicOrigin: string | 
         employees={data.unlinkedEmployees}
         loading={loading}
         busy={busy}
-        activeRole={activeRole}
         linkTargets={linkTargets}
         onLinkTargetChange={(membershipId, employeeId) => setLinkTargets((current) => ({ ...current, [membershipId]: employeeId }))}
         onRoleChange={(member, nextRole) => void mutate({ action: "change-role", membershipId: member.membershipId, role: nextRole }, member.membershipId)}
@@ -174,7 +174,6 @@ export function UserAccessManagement({ publicOrigin }: { publicOrigin: string | 
         <div className="flex items-center gap-2"><UserPlus size={17} className="text-blue-700" /><h3 className="text-sm font-semibold text-slate-900">Invitar por correo</h3></div>
         <InviteForm
           role={role}
-          activeRole={activeRole}
           inviteEmail={inviteEmail}
           employees={data.unlinkedEmployees}
           busy={busy}
@@ -185,7 +184,6 @@ export function UserAccessManagement({ publicOrigin }: { publicOrigin: string | 
         <InvitationList
           invitations={data.invitations}
           shareLinks={shareLinks}
-          activeRole={activeRole}
           busy={busy}
           onResend={(invitation) => void resend(invitation)}
           onRevoke={(invitation) => void mutate({ action: "revoke-invitation", invitationId: invitation.id }, invitation.id)}
@@ -205,7 +203,6 @@ type MembershipListProps = {
   employees: Employee[];
   loading: boolean;
   busy: string;
-  activeRole: Role;
   linkTargets: Record<string, string>;
   onLinkTargetChange: (membershipId: string, employeeId: string) => void;
   onRoleChange: (member: AccessUser, role: Exclude<Role, "owner">) => void;
@@ -230,10 +227,9 @@ function MembershipList(props: MembershipListProps) {
 
 type MembershipCardProps = Omit<MembershipListProps, "users" | "loading"> & { member: AccessUser };
 
-function MembershipCard({ member, employees, busy, activeRole, linkTargets, onLinkTargetChange, onRoleChange, onDeactivate, onLink }: MembershipCardProps) {
-  const canManageAdmin = activeRole === "owner";
+function MembershipCard({ member, employees, busy, linkTargets, onLinkTargetChange, onRoleChange, onDeactivate, onLink }: MembershipCardProps) {
   const matching = matchingEmployees(member.email, employees);
-  const canChangeMembership = member.active && member.role !== "owner" && (member.role !== "admin" || canManageAdmin);
+  const canChangeMembership = member.active && member.role !== "owner" && member.role !== "legacy";
 
   return (
     <article className="rounded-xl border border-slate-200 p-4">
@@ -244,8 +240,8 @@ function MembershipCard({ member, employees, busy, activeRole, linkTargets, onLi
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${member.active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>{member.active ? "Acceso activo" : "Inactivo"}</span>
-          {member.role === "owner" ? <RoleBadge role={member.role} /> : member.active ? (
-            <RoleSelector member={member} activeRole={activeRole} busy={busy} onChange={onRoleChange} />
+          {member.role === "owner" || member.role === "legacy" ? <RoleBadge role={member.role} /> : member.active ? (
+            <RoleSelector member={member} busy={busy} onChange={onRoleChange} />
           ) : <RoleBadge role={member.role} />}
           {canChangeMembership ? (
             <button type="button" disabled={Boolean(busy)} onClick={() => onDeactivate(member)} className="grid size-8 place-items-center rounded-lg border border-rose-100 text-rose-600 disabled:opacity-40" aria-label={`Desactivar ${member.email ?? "usuario"}`}>
@@ -261,21 +257,20 @@ function MembershipCard({ member, employees, busy, activeRole, linkTargets, onLi
   );
 }
 
-function RoleBadge({ role }: { role: Role }) {
+function RoleBadge({ role }: { role: DisplayRole }) {
   const owner = role === "owner";
   return <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${owner ? "bg-violet-50 text-violet-700" : "bg-slate-100 text-slate-600"}`}>{roleName[role]}</span>;
 }
 
-function RoleSelector({ member, activeRole, busy, onChange }: { member: AccessUser; activeRole: Role; busy: string; onChange: MembershipListProps["onRoleChange"] }) {
+function RoleSelector({ member, busy, onChange }: { member: AccessUser; busy: string; onChange: MembershipListProps["onRoleChange"] }) {
   return (
     <select
       aria-label={`Rol de ${member.email ?? "usuario"}`}
       value={member.role}
-      disabled={Boolean(busy) || (member.role === "admin" && activeRole !== "owner")}
+      disabled={Boolean(busy)}
       onChange={(event) => onChange(member, event.target.value as Exclude<Role, "owner">)}
       className="h-8 rounded-lg border border-slate-200 px-2 text-xs"
     >
-      <option value="admin" disabled={activeRole !== "owner"}>Administrador</option>
       <option value="supervisor">Supervisor</option>
       <option value="employee">Empleado</option>
     </select>
@@ -299,17 +294,16 @@ function EmployeeLinkControl({ member, employees, busy, selected, onSelect, onLi
 }
 
 type InviteFormProps = {
-  role: "admin" | "supervisor" | "employee";
-  activeRole: Role;
+  role: Exclude<Role, "owner">;
   inviteEmail: string;
   employees: Employee[];
   busy: string;
-  onRoleChange: (role: "admin" | "supervisor" | "employee") => void;
+  onRoleChange: (role: Exclude<Role, "owner">) => void;
   onEmailChange: (email: string) => void;
   onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
 };
 
-function InviteForm({ role, activeRole, inviteEmail, employees, busy, onRoleChange, onEmailChange, onSubmit }: InviteFormProps) {
+function InviteForm({ role, inviteEmail, employees, busy, onRoleChange, onEmailChange, onSubmit }: InviteFormProps) {
   const matching = matchingEmployees(inviteEmail, employees);
   return (
     <form onSubmit={onSubmit} className="mt-3 space-y-4 rounded-xl bg-slate-50 p-4">
@@ -320,7 +314,6 @@ function InviteForm({ role, activeRole, inviteEmail, employees, busy, onRoleChan
         <select value={role} onChange={(event) => onRoleChange(event.target.value as InviteFormProps["role"])} className={`${input} mt-1`}>
           <option value="supervisor">Supervisor</option>
           <option value="employee">Empleado</option>
-          {activeRole === "owner" ? <option value="admin">Administrador</option> : null}
         </select>
       </label>
       {role === "employee" ? (
@@ -340,27 +333,27 @@ function InviteForm({ role, activeRole, inviteEmail, employees, busy, onRoleChan
   );
 }
 
-type InvitationListProps = { invitations: Invitation[]; shareLinks: Record<string, string>; activeRole: Role; busy: string; onResend: (invitation: Invitation) => void; onRevoke: (invitation: Invitation) => void; onGenerateShareLink: (invitation: Invitation) => void; onCopyShareLink: (invitationId: string) => void };
+type InvitationListProps = { invitations: Invitation[]; shareLinks: Record<string, string>; busy: string; onResend: (invitation: Invitation) => void; onRevoke: (invitation: Invitation) => void; onGenerateShareLink: (invitation: Invitation) => void; onCopyShareLink: (invitationId: string) => void };
 
-function InvitationList({ invitations, shareLinks, activeRole, busy, onResend, onRevoke, onGenerateShareLink, onCopyShareLink }: InvitationListProps) {
+function InvitationList({ invitations, shareLinks, busy, onResend, onRevoke, onGenerateShareLink, onCopyShareLink }: InvitationListProps) {
   if (!invitations.length) return null;
   return (
     <div className="mt-5">
       <h3 className="text-sm font-semibold text-slate-900">Invitaciones</h3>
       <div className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200">
         {invitations.map((invitation) => (
-          <InvitationRow key={invitation.id} invitation={invitation} shareUrl={shareLinks[invitation.id]} activeRole={activeRole} busy={busy} onResend={onResend} onRevoke={onRevoke} onGenerateShareLink={onGenerateShareLink} onCopyShareLink={onCopyShareLink} />
+          <InvitationRow key={invitation.id} invitation={invitation} shareUrl={shareLinks[invitation.id]} busy={busy} onResend={onResend} onRevoke={onRevoke} onGenerateShareLink={onGenerateShareLink} onCopyShareLink={onCopyShareLink} />
         ))}
       </div>
     </div>
   );
 }
 
-function InvitationRow({ invitation, shareUrl, activeRole, busy, onResend, onRevoke, onGenerateShareLink, onCopyShareLink }: { invitation: Invitation; shareUrl?: string; activeRole: Role; busy: string; onResend: InvitationListProps["onResend"]; onRevoke: InvitationListProps["onRevoke"]; onGenerateShareLink: InvitationListProps["onGenerateShareLink"]; onCopyShareLink: InvitationListProps["onCopyShareLink"] }) {
+function InvitationRow({ invitation, shareUrl, busy, onResend, onRevoke, onGenerateShareLink, onCopyShareLink }: { invitation: Invitation; shareUrl?: string; busy: string; onResend: InvitationListProps["onResend"]; onRevoke: InvitationListProps["onRevoke"]; onGenerateShareLink: InvitationListProps["onGenerateShareLink"]; onCopyShareLink: InvitationListProps["onCopyShareLink"] }) {
   const status = invitation.status === "pending"
     ? `Pendiente hasta ${new Date(invitation.expiresAt).toLocaleDateString("es-MX")}`
     : invitation.status === "accepted" ? "Aceptada" : invitation.status === "expired" ? "Vencida" : "Revocada";
-  const canManage = invitation.status === "pending" && (invitation.role !== "admin" || activeRole === "owner");
+  const canManage = invitation.status === "pending" && invitation.role !== "legacy";
   return (
     <div className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">

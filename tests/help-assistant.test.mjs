@@ -30,7 +30,7 @@ import {
 
 const manual = await readFile(new URL("../docs/MANUAL-USUARIO.md", import.meta.url), "utf8");
 const widget = await readFile(new URL("../src/components/help/help-assistant.tsx", import.meta.url), "utf8");
-const adminAccess = { role: "admin", allowedRoutes: ["/admin/empleados", "/admin/horarios", "/admin/configuracion", "/admin/configuracion#asistencia", "/admin/configuracion#avanzada", "/admin/asistencias", "/admin/reportes", "/admin"] };
+const adminAccess = { role: "owner", allowedRoutes: ["/admin/empleados", "/admin/horarios", "/admin/configuracion", "/admin/configuracion#asistencia", "/admin/configuracion#avanzada", "/admin/asistencias", "/admin/reportes", "/admin"] };
 
 test("las respuestas recuperadas provienen del manual y citan su fuente", () => {
   const result = answerFromManual(manual, "¿Cómo activo el requisito del PIN?");
@@ -73,7 +73,7 @@ test("la recuperación filtra contenido administrativo y referencias por acceso 
   assert.equal(publicResult.found, false);
   assert.deepEqual(publicResult.references, []);
 
-  const limitedAdmin = { role: "admin", allowedRoutes: ["/admin/empleados"] };
+  const limitedAdmin = { role: "owner", allowedRoutes: ["/admin/empleados"] };
   const scheduleResult = await answerHelpQuestion(manual, "¿Cómo creo y asigno un horario?", limitedAdmin);
   assert.equal(scheduleResult.found, false);
   const employeeResult = await answerHelpQuestion(manual, "¿Cómo administro empleados?", limitedAdmin);
@@ -141,7 +141,7 @@ test("los diagnósticos son tipados, de solo lectura y no aceptan alcance o SQL 
 });
 
 test("la selección automática usa intención y entidad, pide aclaración ante ambigüedad y se abstiene sin herramienta adecuada", async () => {
-  const admin = { role: "admin", allowedRoutes: ["/admin/empleados", "/admin/horarios", "/admin/configuracion", "/admin/configuracion#avanzada", "/admin/supervisores", "/admin/asistencias", "/admin/reportes"] };
+  const admin = { role: "owner", allowedRoutes: ["/admin/empleados", "/admin/horarios", "/admin/configuracion", "/admin/configuracion#avanzada", "/admin/supervisores", "/admin/asistencias", "/admin/reportes"] };
   const employee = { role: "employee", allowedRoutes: ["/mi-qr"] };
   assert.deepEqual(selectHelpDiagnostic("¿Cuántos empleados activos hay?", admin), { id: "employees" });
   assert.deepEqual(selectHelpDiagnostic("¿Hay terminales autorizadas?", admin), { id: "terminals" });
@@ -160,7 +160,7 @@ test("la selección automática usa intención y entidad, pide aclaración ante 
 });
 
 test("CHAT-009.3: distingue consulta, estado verificable, diagnóstico, falta de evidencia y plantilla reactivable", async () => {
-  const admin = { role: "admin", allowedRoutes: ["/admin", "/admin/configuracion", "/admin/configuracion#asistencia", "/admin/configuracion#avanzada", "/admin/empleados", "/admin/horarios", "/admin/supervisores", "/admin/asistencias", "/admin/reportes"] };
+  const admin = { role: "owner", allowedRoutes: ["/admin", "/admin/configuracion", "/admin/configuracion#asistencia", "/admin/configuracion#avanzada", "/admin/empleados", "/admin/horarios", "/admin/supervisores", "/admin/asistencias", "/admin/reportes"] };
   const employee = { role: "employee", allowedRoutes: ["/mi-qr"] };
   assert.equal(selectHelpDiagnostic("¿Qué tengo que dejar listo antes de cargar empleados?", admin), null, "tengo que no debe disparar el conteo de empleados");
   assert.equal(selectHelpDiagnostic("¿Cómo veo desde cuándo está vigente un horario?", admin), null, "una consulta histórica no debe convertirse en diagnóstico de estado");
@@ -217,7 +217,7 @@ test("el onboarding reutiliza diagnósticos read-only, vuelve a filtrar enlaces 
   assert.match(route, /resolveHelpDiagnosticContext\(\)/);
   assert.match(route, /isAllowedRequestOrigin\(request\)/);
   assert.match(route, /no-store, private/);
-  assert.match(route, /\["owner", "admin"\]/);
+  assert.match(route, /context\.access\.role !== "owner"/);
   assert.match(widgetSource, /Actualizar progreso/);
   assert.match(widgetSource, /Verificado por el servidor/);
   assert.match(widgetSource, /No disponible/);
@@ -366,7 +366,7 @@ test("configura Gemini desde variables privadas y valida el identificador del mo
 test("PRIV-009 bloquea Gemini aun con clave configurada y conserva el fallback local", async () => {
   const source = "# Horarios\n\nAbre Horarios para consultar el calendario semanal.\n\n# Reportes\n\nAbre Reportes para exportar archivos CSV.";
   let calls = 0;
-  const result = await answerHelpQuestion(source, "¿Cómo consulto horarios? correo qa@example.test", { role: "admin", allowedRoutes: ["/admin/horarios"] });
+  const result = await answerHelpQuestion(source, "¿Cómo consulto horarios? correo qa@example.test", { role: "owner", allowedRoutes: ["/admin/horarios"] });
   assert.equal(result.source, "manual");
   assert.equal(result.found, true);
   assert.match(result.answer, /calendario semanal/);
@@ -378,7 +378,7 @@ test("PRIV-009 bloquea Gemini aun con clave configurada y conserva el fallback l
 test("las respuestas locales permanecen disponibles y ninguna configuración puede activar llamadas externas", async () => {
   const source = "# Horarios\n\nAbre Horarios para consultar el calendario semanal.";
   let calls = 0;
-  const result = await answerHelpQuestion(source, "¿Cómo consulto horarios?", { role: "admin", allowedRoutes: ["/admin/horarios"] });
+  const result = await answerHelpQuestion(source, "¿Cómo consulto horarios?", { role: "owner", allowedRoutes: ["/admin/horarios"] });
   assert.match(result.answer, /calendario semanal/);
   assert.equal(result.source, "manual");
   assert.equal(result.providerStatus, "privacy_blocked");
