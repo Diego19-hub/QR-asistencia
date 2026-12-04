@@ -121,8 +121,18 @@ test("access routes retain server-side role, active membership, employee linkage
 
 test("access link controls remain usable in a narrow mobile layout", async () => {
   const component = await readFile(new URL("../src/components/admin/access-links-section.tsx", import.meta.url), "utf8");
+  const invitationForm = await readFile(new URL("../src/components/admin/user-access-management.tsx", import.meta.url), "utf8");
+  const loginPage = await readFile(new URL("../src/app/(auth)/login/page.tsx", import.meta.url), "utf8");
+  const sharedInvitationPage = await readFile(new URL("../src/app/(auth)/invitacion/compartida/page.tsx", import.meta.url), "utf8");
   assert.match(component, /grid-cols-1 gap-2 sm:grid-cols-2/);
   assert.match(component, /min-w-0/);
   assert.match(component, /onFocus=\{\(event\) => event\.currentTarget\.select\(\)\}/);
   assert.match(component, /Compartir por WhatsApp/);
+  assert.match(component, /accesos generales, no invitaciones/);
+  assert.match(component, /enlace de WhatsApp/);
+  assert.match(invitationForm, /invitación recibida por correo/);
+  assert.match(loginPage, /next === "\/invitacion\/compartida"/);
+  assert.match(loginPage, /No necesitas crear una empresa/);
+  assert.match(loginPage, /href="\/crear-empresa"/);
+  assert.match(sharedInvitationPage, /La empresa y el rol vienen de la invitación pendiente/);
 });

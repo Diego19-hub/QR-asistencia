@@ -47,7 +47,7 @@ export function AccessLinksSection({ publicOrigin }: AccessLinksSectionProps) {
       <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-blue-100 text-blue-700"><Share2 size={17} /></div>
       <div>
         <h3 id="access-links-title" className="text-sm font-semibold text-slate-900">Enlaces de acceso</h3>
-        <p className="mt-1 text-xs leading-5 text-slate-600">Son enlaces permanentes. Compartirlos no concede permisos; cada persona debe iniciar sesión con una cuenta autorizada.</p>
+        <p className="mt-1 text-xs leading-5 text-slate-600">Son accesos generales, no invitaciones: no crean cuentas ni asignan empresa o rol. Para incorporar a alguien, envía primero una invitación individual desde Usuarios y accesos y comparte su enlace de WhatsApp.</p>
       </div>
     </div>
 

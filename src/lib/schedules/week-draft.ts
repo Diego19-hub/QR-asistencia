@@ -40,6 +40,44 @@ export function getEnabledWeekdays<TBreak>(days: WeekDraft<TBreak>): WeekDraftDa
   return ISO_WEEKDAYS.map(({ isoWeekday }) => days[isoWeekday]).filter((day) => day.enabled);
 }
 
+export type MealTimeBreak = { name: string; start: string; end: string };
+
+export function isMealBreakName(name: string) {
+  const normalized = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return normalized.includes("comida") || normalized.includes("alimento") || /\b(almuerzo|lunch)\b/.test(normalized);
+}
+
+export function findMealBreak<TBreak extends MealTimeBreak>(breaks: TBreak[]) {
+  return breaks.find((item) => isMealBreakName(item.name)) ?? null;
+}
+
+/** Applies both common meal times to workdays, adding a meal break when absent. */
+export function applyCommonMealTimes<TBreak extends MealTimeBreak>(
+  days: WeekDraft<TBreak>,
+  start: string,
+  end: string,
+  createMealBreak: () => TBreak,
+) {
+  const blockedWeekdays = ISO_WEEKDAYS
+    .map(({ isoWeekday }) => days[isoWeekday])
+    .filter((day) => day.enabled && !findMealBreak(day.breaks) && day.breaks.length >= 8)
+    .map((day) => day.weekday);
+  if (blockedWeekdays.length) return { days, blockedWeekdays };
+
+  const next = ISO_WEEKDAYS.reduce((draft, { isoWeekday }) => {
+    const day = draft[isoWeekday];
+    if (!day.enabled) return draft;
+
+    const mealIndex = day.breaks.findIndex((item) => isMealBreakName(item.name));
+    const breaks = mealIndex < 0
+      ? [...day.breaks, { ...createMealBreak(), start, end }]
+      : day.breaks.map((item, index) => index === mealIndex ? { ...item, start, end } : item);
+    return patchWeekday(draft, isoWeekday, { breaks });
+  }, days);
+
+  return { days: next, blockedWeekdays };
+}
+
 /** PostgreSQL extract(isodow) and this form both use ISO Monday=1 through Sunday=7. */
 export function createWeekDraft<TBreak>(
   sourceDays: Array<{

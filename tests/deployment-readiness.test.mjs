@@ -72,6 +72,26 @@ test("CI jobs run the shared preflight groups and never make mandatory checks op
   assert.doesNotMatch(preflight, /JSON\.stringify\(process\.env|SUPABASE_SERVICE_ROLE_KEY|DATABASE_URL/);
 });
 
+test("new E2E cases use their dedicated disposable fixtures in CI", async () => {
+  const packageJson = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  const runner = await readFile(new URL("./qr004-auth-matrix.local.integration.mjs", import.meta.url), "utf8");
+  const e2eCommand = packageJson.scripts["test:e2e"];
+  for (const command of [
+    "test:e2e:employee-credential-export:local",
+    "test:e2e:responsive:local",
+    "test:e2e:auth-session-refresh:local",
+  ]) assert.ok(e2eCommand.includes(command), `CI E2E command is missing ${command}`);
+  const baseExclusions = runner.match(/if \(e2eBaseOnly\) playwrightArgs\.push\("--grep-invert", "([^"]+)"\);/)?.[1];
+  assert.ok(baseExclusions);
+  for (const title of [
+    "sesión recupera tras expiración real del JWT",
+    "credencial QR descarga PNG y PDF decodificables",
+    "QR-058 responsive audit",
+  ]) assert.ok(baseExclusions.includes(title), `specialized E2E ${title} must not run without its fixtures`);
+  assert.match(runner, /if \(e2eAuthRealExpiryOnly\)[\s\S]*?jwt_expiry = 120/);
+  assert.match(runner, /employeeCredentialExportE2eOnly \|\| responsiveAuditE2eOnly/);
+});
+
 test("Testing deployment documents GHCR access and binds the app behind Caddy", async () => {
   const guide = await readFile(new URL("../docs/DEVELOPMENT-WORKFLOW.md", import.meta.url), "utf8");
   const workflow = await readFile(new URL("../.github/workflows/publish-ghcr-testing.yml", import.meta.url), "utf8");

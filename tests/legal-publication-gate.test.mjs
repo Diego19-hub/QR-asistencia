@@ -58,3 +58,33 @@ test("login, alta de empresa y portal solo preparan enlaces condicionados al est
   assert.equal(sources.every((source) => source.includes("LegalDocumentLinks") || source.includes("legalDocumentsAvailable")), true);
   assert.equal(sources.some((source) => /name=["'](?:legal|privacy|terms)["'][^>]*type=["']checkbox/.test(source)), false);
 });
+
+test("invitaciones, Owner y Supervisor reutilizan el gate de publicación sin aceptación", () => {
+  const sources = [
+    "src/app/(auth)/invitacion/page.tsx",
+    "src/app/(auth)/invitacion/compartida/page.tsx",
+    "src/app/(admin)/admin/layout.tsx",
+    "src/components/admin/admin-shell.tsx",
+    "src/app/(supervisor)/scanner/page.tsx",
+  ].map((file) => readFileSync(path.join(root, file), "utf8"));
+  assert.equal(sources.every((source) => source.includes("LegalDocumentLinks") || source.includes("legalDocumentsAvailable")), true);
+  assert.equal(sources.some((source) => /type=["']checkbox["'][^>]*(?:legal|privacy|terms)|(?:legal|privacy|terms)[^>]*type=["']checkbox["']/.test(source)), false);
+  assert.equal(sources.every((source) => source.includes("arePublicLegalDocumentsAvailable") || source.includes("legalDocumentsAvailable")), true);
+});
+
+test("la vista previa solo lee borradores allowlisted en desarrollo y loopback", () => {
+  const source = readFileSync(path.join(root, "src/app/dev/legal-preview/[document]/page.tsx"), "utf8");
+  assert.match(source, /process\.env\.NODE_ENV !== "development"/);
+  assert.match(source, /process\.env\.QR_LOCAL_LEGAL_PREVIEW !== "true"/);
+  assert.match(source, /!isLoopback\(process\.env\.HOSTNAME \?\? null\)/);
+  assert.match(source, /isLoopback\(host\)/);
+  assert.match(source, /forwardedFor && !isLoopback\(forwardedFor\)/);
+  assert.match(source, /Object\.hasOwn\(drafts, document\)/);
+  assert.match(source, /readFile\(join\(process\.cwd\(\), "docs", "legal", draft\.file\), "utf8"\)/);
+  assert.match(source, /if \(!isLoopback\(host\).*notFound\(\)/s);
+  for (const file of ["AVISO-PRIVACIDAD-INTEGRAL-BORRADOR.md", "TERMINOS-SERVICIO-BORRADOR.md", "PROCEDIMIENTO-ARCO-BORRADOR.md"]) {
+    assert.equal(source.includes(file), true);
+  }
+  const packageJson = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  assert.equal(packageJson.scripts["dev:legal-preview"], "QR_LOCAL_LEGAL_PREVIEW=true HOSTNAME=127.0.0.1 next dev --hostname 127.0.0.1");
+});

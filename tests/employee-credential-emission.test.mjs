@@ -7,6 +7,7 @@ const route = await readFile(new URL("../src/app/api/employees/[id]/qr/route.ts"
 const credentialRoute = await readFile(new URL("../src/app/api/employee/credential/route.ts", import.meta.url), "utf8");
 const portal = await readFile(new URL("../src/app/api/employee/portal/route.ts", import.meta.url), "utf8");
 const employeePortal = await readFile(new URL("../src/components/employee/employee-portal.tsx", import.meta.url), "utf8");
+const exportCard = await readFile(new URL("../src/components/employees/credential-card-export.tsx", import.meta.url), "utf8");
 const issuanceMigration = await readFile(new URL("../supabase/migrations/20261107220000_employee_self_service_qr_display.sql", import.meta.url), "utf8");
 const revocationMigration = await readFile(new URL("../supabase/migrations/20261107230000_optional_attendance_pin_and_recoverable_qr.sql", import.meta.url), "utf8");
 const recoveryMigration = await readFile(new URL("../supabase/migrations/20261110011000_admin_employee_qr_credential_recovery.sql", import.meta.url), "utf8");
@@ -16,16 +17,26 @@ test("emission confirms that regenerating invalidates the prior QR", () => {
 });
 
 test("issued QR is rendered as an employee credential with all delivery actions", () => {
-  assert.match(component, /makeCredentialCard\(image, employee, company\.companyName\)/);
-  assert.match(component, /Descargar PNG/);
-  assert.match(component, /Descargar PDF/);
-  assert.match(component, /Imprimir/);
-  assert.match(component, /employee\.employee_number/);
+  assert.match(component, /<CredentialCardExport qrDataUrl=\{qrDataUrl\} getActiveQrDataUrl=\{getActiveQrDataUrl\} employeeName=/);
+  assert.match(employeePortal, /<CredentialCardExport qrDataUrl=\{credentialQr\.dataUrl\} getActiveQrDataUrl=/);
+  assert.match(exportCard, /Descargar PNG/);
+  assert.match(exportCard, /Descargar PDF/);
+  assert.match(exportCard, /Imprimir/);
+  assert.match(exportCard, /employeeNumber/);
+  assert.match(exportCard, /companyName/);
+  assert.match(exportCard, /CARD_WIDTH = 1200/);
+  assert.match(exportCard, /CARD_HEIGHT = 757/);
+  assert.match(exportCard, /85\.6 \/ 25\.4 \* 72/);
+  assert.match(exportCard, /54 \/ 25\.4 \* 72/);
+  assert.match(exportCard, /@page\{size:85\.6mm 54mm;margin:0\}/);
+  assert.match(exportCard, /anchor\.download = `\$\{CARD_FILENAME\}\.\$\{extension\}`/);
+  assert.doesNotMatch(exportCard, /employeeNumber.*download|employeeName.*download|token.*filename/i);
 });
 
-test("closing or revoking clears the in-memory QR and credential image", () => {
-  assert.match(component, /function closeQr\(\) \{ setQrDataUrl\(""\); setCredentialCardUrl\(""\); \}/);
-  assert.match(component, /setQrDataUrl\(""\); setCredentialCardUrl\(""\); setNotice\("QR revocado/);
+test("closing or revoking removes the shared export card with the in-memory QR", () => {
+  assert.match(component, /function closeQr\(\) \{ setQrDataUrl\(""\); \}/);
+  assert.match(component, /setQrDataUrl\(""\); setNotice\("QR revocado/);
+  assert.doesNotMatch(component, /credentialCardUrl/);
 });
 
 test("admin issuance stores only a digest and authenticated ciphertext, returning the token once", () => {
@@ -82,6 +93,10 @@ test("employee credential endpoint is self-only, decrypts the canonical RPC resu
   assert.match(credentialRoute, /decryptEmployeeQrToken\(credential\.encryptedToken, key, employee\.company_id, employee\.id\)/);
   assert.match(credentialRoute, /Cache-Control.*no-store, private/);
   assert.doesNotMatch(credentialRoute, /console\.(?:log|error|warn)/);
+  assert.match(employeePortal, /getActiveCredentialQrDataUrl = useCallback/);
+  assert.match(employeePortal, /body\.status !== "active" \|\| !body\.token/);
+  assert.match(component, /payload\.credential\?\.qrStatus !== "active" \|\| !payload\.token/);
+  assert.match(exportCard, /getActiveQrDataUrl \? await getActiveQrDataUrl\(\) : qrDataUrl/);
 });
 
 test("portal overview returns status only; QR material is fetched on demand from the self-scoped endpoint", () => {

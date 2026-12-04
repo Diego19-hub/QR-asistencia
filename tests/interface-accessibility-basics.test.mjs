@@ -24,12 +24,14 @@ test("administration, login and employee portal use a scoped readable text scale
   assert.doesNotMatch(css, /\.readable-interface\s+(?:h[1-6]|\.text-(?:xl|[2-6]xl))/);
 });
 
-test("larger text retains horizontal navigation and invitation actions can wrap without clipping", async () => {
+test("larger text retains horizontal navigation, employee sections scroll internally, and invitation actions wrap", async () => {
   const admin = await readFile(new URL("../src/components/admin/admin-shell.tsx", import.meta.url), "utf8");
   const employee = await readFile(new URL("../src/components/employee/employee-portal.tsx", import.meta.url), "utf8");
   const invitations = await readFile(new URL("../src/components/admin/user-access-management.tsx", import.meta.url), "utf8");
   assert.match(admin, /overflow-x-auto/);
-  assert.match(employee, /grid grid-cols-8[\s\S]*?min-h-16[\s\S]*?text-\[9px\]/);
+  assert.match(employee, /nav aria-label="Navegación móvil" className="[^\"]*touch-pan-x[^\"]*overflow-x-auto/);
+  assert.match(employee, /flex min-h-16 min-w-16 shrink-0 flex-col/);
+  assert.match(employee, /aria-label=\{label\} title=\{label\}/);
   assert.match(invitations, /min-h-10 h-auto[\s\S]*?text-\[11px\]/);
 });
 

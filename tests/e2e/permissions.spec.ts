@@ -17,9 +17,33 @@ test("Owner abre el escáner desde su menú y autoriza una sucursal de su empres
   await page.getByRole("link", { name: "Escáner", exact: true }).click();
   await expect(page).toHaveURL(/\/scanner(?:\?|$)/);
   await expect(page.getByRole("heading", { name: "Escáner del propietario" })).toBeVisible();
+  let signalBranchResponse!: () => void;
+  let releaseBranchResponse!: () => void;
+  const branchResponseArrived = new Promise<void>((resolve) => { signalBranchResponse = resolve; });
+  const branchResponseGate = new Promise<void>((resolve) => { releaseBranchResponse = resolve; });
+  let ownerContextResponse: { status: number; context?: { actorRole?: string; authorized?: boolean; branchId?: string | null } } | undefined;
+  const branchId = qr.fixture("BRANCH_A_ID");
+  await page.route("**/api/supervisor/scanner/context", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const body = route.request().postDataJSON() as { branchId?: string };
+    if (body.branchId !== branchId) return route.continue();
+    const response = await route.fetch();
+    const payload = await response.json() as { contexts?: Array<{ actorRole?: string; authorized?: boolean; branchId?: string | null }> };
+    ownerContextResponse = { status: response.status(), context: payload.contexts?.[0] };
+    signalBranchResponse();
+    await branchResponseGate;
+    await route.fulfill({ response });
+  });
   await page.getByLabel("Sucursal para registrar asistencia").selectOption(qr.fixture("BRANCH_A_ID"));
+  await branchResponseArrived;
+  try {
+    await expect(page.getByRole("status").filter({ hasText: "Validando el acceso del navegador a esta sucursal" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "No fue posible autorizar el navegador" })).toBeHidden();
+    expect(ownerContextResponse).toMatchObject({ status: 200, context: { actorRole: "owner", authorized: true, branchId } });
+  } finally { releaseBranchResponse(); }
   await expect(page.getByText("Dispositivo autorizado")).toBeVisible();
   await expect(page.getByText(`${qr.fixture("COMPANY_A_NAME")} ·`, { exact: false })).toBeVisible();
+  await page.unroute("**/api/supervisor/scanner/context");
 });
 
 test("cuentas sin membresía activa no alcanzan rutas protegidas", async ({ page, qr }) => {

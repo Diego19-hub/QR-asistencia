@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { hasCompletedInvitationAccountSetup, INVITATION_FULL_NAME_MAX_LENGTH, INVITATION_FULL_NAME_MIN_LENGTH, INVITATION_PASSWORD_MAX_LENGTH, INVITATION_PASSWORD_MIN_LENGTH } from "@/lib/access/invitation-password";
 import { acceptInvitation, setInvitationPassword } from "./actions";
+import { LegalDocumentLinks } from "@/components/legal/legal-document-links";
+import { arePublicLegalDocumentsAvailable } from "@/lib/legal/public-documents";
 
 const roleNames: Record<string, string> = { supervisor: "Supervisor", employee: "Empleado" };
 
@@ -65,6 +67,7 @@ export default async function InvitationPage({ searchParams }: { searchParams: P
         {invitation.shareLinkAvailable ? <p className="mt-2 text-xs leading-5 text-emerald-800">Puedes aceptar aquí desde tu cuenta con correo confirmado o usar el enlace individual de WhatsApp. El primer método que completes invalida el otro.</p> : <p className="mt-2 text-xs text-slate-500">Acepta con la cuenta cuyo correo recibió la invitación.</p>}
         <button disabled={needsPasswordSetup || !emailVerified || !(invitation.role in roleNames)} className="mt-4 h-10 rounded-lg bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">Aceptar invitación</button>
       </form>)}</div>
+      <div className="mt-6 border-t border-slate-100 pt-4"><LegalDocumentLinks enabled={arePublicLegalDocumentsAvailable()} /></div>
     </section>
   </main>;
 }

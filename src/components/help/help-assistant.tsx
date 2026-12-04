@@ -54,6 +54,7 @@ export function HelpAssistant() {
   const pathname = usePathname();
   const employeePortal = pathname === "/mi-qr";
   const [activePanel, setActivePanel] = useState<"chat" | "report" | null>(null);
+  const [externalModalOpen, setExternalModalOpen] = useState(false);
   const [chatMinimized, setChatMinimized] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [question, setQuestion] = useState("");
@@ -109,6 +110,17 @@ export function HelpAssistant() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activePanel]);
+
+  useEffect(() => {
+    const updateModalState = () => {
+      const open = document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]') !== null;
+      setExternalModalOpen((current) => current === open ? current : open);
+    };
+    updateModalState();
+    const observer = new MutationObserver(updateModalState);
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["role", "aria-modal"] });
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (activePanel !== "chat") return;
@@ -367,19 +379,18 @@ export function HelpAssistant() {
     setActivePanel((current) => current === panel ? null : panel);
   }
 
-  const triggerPosition = employeePortal ? "bottom-24 md:bottom-6" : "bottom-4 sm:bottom-6";
   const panelPosition = employeePortal
     ? "bottom-[11rem] max-h-[min(66dvh,calc(100dvh-12rem))] md:bottom-36 md:max-h-[min(76dvh,680px)]"
     : "bottom-[8.5rem] max-h-[min(76dvh,calc(100dvh-11rem))] sm:bottom-36 sm:max-h-[min(76dvh,680px)]";
   const minimizedPosition = employeePortal ? "bottom-[11rem] md:bottom-36" : "bottom-[8.5rem] sm:bottom-36";
 
   return <>
-    <div className={`fixed ${triggerPosition} right-4 z-[60] flex flex-col items-end gap-2 sm:right-6`}>
-      <button ref={helpButtonRef} type="button" aria-haspopup="dialog" aria-controls="help-dialog" aria-expanded={activePanel === "chat" && !chatMinimized} onClick={() => openPanel("chat")} className="inline-flex min-h-12 items-center gap-2 rounded-full bg-blue-700 px-5 text-sm font-semibold text-white shadow-lg transition hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-300 active:scale-[.98]">
-        <CircleHelp size={19} aria-hidden="true" />Ayuda
+    <div hidden={externalModalOpen} className={`relative z-[60] mx-4 flex justify-end gap-2 ${employeePortal ? "mb-24" : "mb-4"}`}>
+      <button ref={helpButtonRef} type="button" aria-haspopup="dialog" aria-controls="help-dialog" aria-expanded={activePanel === "chat" && !chatMinimized} onClick={() => openPanel("chat")} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-blue-700 px-3 text-xs font-semibold text-white shadow-lg transition hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-300 active:scale-[.98] sm:px-5 sm:text-sm">
+        <CircleHelp size={18} aria-hidden="true" />Ayuda
       </button>
-      <button ref={reportButtonRef} type="button" aria-haspopup="dialog" aria-controls="report-dialog" aria-expanded={activePanel === "report"} onClick={() => openPanel("report")} className="inline-flex min-h-12 items-center gap-2 rounded-full border border-blue-200 bg-white px-5 text-sm font-semibold text-blue-800 shadow-lg transition hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-300 active:scale-[.98]">
-        Reportar un problema
+      <button ref={reportButtonRef} type="button" aria-label="Reportar un problema" title="Reportar un problema" aria-haspopup="dialog" aria-controls="report-dialog" aria-expanded={activePanel === "report"} onClick={() => openPanel("report")} className="inline-flex size-11 items-center justify-center rounded-full border border-blue-200 bg-white text-sm font-semibold text-blue-800 shadow-lg transition hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-300 active:scale-[.98] sm:h-11 sm:w-auto sm:gap-2 sm:px-5">
+        <Send size={16} aria-hidden="true" /><span className="sr-only sm:not-sr-only">Reportar un problema</span>
       </button>
     </div>
 

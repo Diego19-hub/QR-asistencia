@@ -3,6 +3,8 @@ import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { companySelectionPathForAccessDestination, loginPathForAccessDestination } from "@/lib/access/access-links";
+import { arePublicLegalDocumentsAvailable } from "@/lib/legal/public-documents";
+import { LegalDocumentLinks } from "@/components/legal/legal-document-links";
 
 export default async function ScannerPage() {
   const supabase = await createClient();
@@ -20,5 +22,5 @@ export default async function ScannerPage() {
     if ((memberships ?? []).length > 1) redirect(companySelectionPathForAccessDestination("/scanner"));
     redirect("/login?error=no-company");
   }
-  return <MobileScanner />;
+  return <div><MobileScanner /><footer className="border-t border-slate-200 bg-white px-4 py-3"><LegalDocumentLinks enabled={arePublicLegalDocumentsAvailable()} /></footer></div>;
 }

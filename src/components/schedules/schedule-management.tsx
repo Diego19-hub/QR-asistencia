@@ -14,7 +14,7 @@ import { AssignmentHistory } from "@/components/schedules/assignment-history";
 import { ScheduleEmptyState } from "@/components/schedules/schedule-empty-state";
 import { formatMinutes as hours, formatTime as hm } from "@/components/schedules/schedule-format";
 import { TimePicker } from "@/components/schedules/time-picker";
-import { createWeekDraft, getEnabledWeekdays, ISO_WEEKDAYS, patchWeekday, toggleWeekday, type WeekDraft, type WeekdayNumber } from "@/lib/schedules/week-draft";
+import { applyCommonMealTimes, createWeekDraft, findMealBreak, getEnabledWeekdays, ISO_WEEKDAYS, patchWeekday, toggleWeekday, type WeekDraft, type WeekdayNumber } from "@/lib/schedules/week-draft";
 import type { Employee, Schedule } from "@/components/schedules/schedule-types";
 
 type Branch = { id: string; name: string; timezone: string; active: boolean };
@@ -329,6 +329,9 @@ function ScheduleDialog({ initial, branches, saving, onClose, onSave }: { initia
   const enabled = getEnabledWeekdays(days);
   const [commonStart, setCommonStart] = useState(enabled[0]?.start ?? "09:00");
   const [commonEnd, setCommonEnd] = useState(enabled[0]?.end ?? "17:00");
+  const firstMeal = enabled.map((day) => findMealBreak(day.breaks)).find((item) => item !== null);
+  const [commonMealStart, setCommonMealStart] = useState(firstMeal?.start ?? "13:00");
+  const [commonMealEnd, setCommonMealEnd] = useState(firstMeal?.end ?? "14:00");
   const [localError, setLocalError] = useState("");
   const [dirty, setDirty] = useState(false);
   const dialogRef = useRef<HTMLElement>(null);
@@ -353,12 +356,31 @@ function ScheduleDialog({ initial, branches, saving, onClose, onSave }: { initia
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [requestClose]);
+  function createMealBreak(): DraftBreak {
+    return { id: crypto.randomUUID(), name: "Comida", start: commonMealStart, end: commonMealEnd, countsAsWork: true, requiresQr: true, required: false, maxMinutes: "" };
+  }
+  function applyMealTimes(start: string, end: string) {
+    const result = applyCommonMealTimes(days, start, end, createMealBreak);
+    if (result.blockedWeekdays.length) {
+      const names = result.blockedWeekdays.map((weekday) => weekdayNames[weekday - 1]).join(", ");
+      setLocalError(`No se aplicó el horario de comida a ${names}: cada día permite hasta 8 descansos. Retira uno o configura ese día por separado.`);
+      return false;
+    }
+    setDays(result.days);
+    setDirty(true);
+    setLocalError("");
+    return true;
+  }
   function toggleDay(weekday: WeekdayNumber) {
     setDirty(true);
-    setDays((items) => {
-      const next = toggleWeekday(items, weekday);
-      return next[weekday].enabled ? patchWeekday(next, weekday, { start: commonStart, end: commonEnd }) : next;
-    });
+    const next = toggleWeekday(days, weekday);
+    if (!next[weekday].enabled) { setDays(next); return; }
+    const withCommonHours = patchWeekday(next, weekday, { start: commonStart, end: commonEnd });
+    const result = applyCommonMealTimes(withCommonHours, commonMealStart, commonMealEnd, createMealBreak);
+    setDays(result.days);
+    if (result.blockedWeekdays.length) {
+      setLocalError(`No se agregó el horario de comida a ${weekdayNames[weekday - 1]} porque ya tiene 8 descansos. Retira uno o configura ese día por separado.`);
+    } else setLocalError("");
   }
   function updateDay(weekday: WeekdayNumber, update: Partial<DraftDay>) { setDirty(true); setDays((items) => patchWeekday(items, weekday, update)); }
   function updateBreak(weekday: WeekdayNumber, breakId: string, update: Partial<DraftBreak>) { setDirty(true); setDays((items) => patchWeekday(items, weekday, { breaks: items[weekday].breaks.map((item) => item.id === breakId ? { ...item, ...update } : item) })); }
@@ -366,6 +388,12 @@ function ScheduleDialog({ initial, branches, saving, onClose, onSave }: { initia
     setDirty(true);
     if (field === "start") setCommonStart(value); else setCommonEnd(value);
     setDays((items) => ISO_WEEKDAYS.reduce((next, day) => items[day.isoWeekday].enabled ? patchWeekday(next, day.isoWeekday, { [field]: value }) : next, items));
+  }
+  function updateCommonMealTime(field: "start" | "end", value: string) {
+    const start = field === "start" ? value : commonMealStart;
+    const end = field === "end" ? value : commonMealEnd;
+    if (!applyMealTimes(start, end)) return;
+    if (field === "start") setCommonMealStart(value); else setCommonMealEnd(value);
   }
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setLocalError("");
@@ -381,6 +409,7 @@ function ScheduleDialog({ initial, branches, saving, onClose, onSave }: { initia
     <div className="grid gap-4 sm:grid-cols-2"><label className="text-xs font-semibold text-slate-700">Nombre del horario<input required name="name" defaultValue={initial?.name ?? ""} maxLength={120} className={inputClass} placeholder="Ej. Turno de mañana" /></label><label className="text-xs font-semibold text-slate-700">Sucursal<select required name="branchId" defaultValue={branchDefault} className={inputClass}>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name} · {branch.timezone}</option>)}</select></label></div>
     <fieldset><legend className="text-xs font-bold text-slate-800">¿Qué días se trabaja?</legend><div className="mt-2 flex flex-wrap gap-2">{ISO_WEEKDAYS.map(({ isoWeekday, label }) => <label key={isoWeekday} className={`flex min-h-10 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold ${days[isoWeekday].enabled ? "border-blue-200 bg-blue-50 text-blue-800" : "border-slate-200 text-slate-500"}`}><input type="checkbox" checked={days[isoWeekday].enabled} onChange={() => toggleDay(isoWeekday)} className="size-4 rounded border-slate-300 text-blue-700" />{label}</label>)}</div></fieldset>
     <section className="rounded-2xl border border-blue-100 bg-blue-50/50 p-4 sm:p-5"><h3 className="text-xs font-bold text-slate-900">Horario habitual</h3><p className="mt-1 text-[11px] text-slate-500">Se aplicará a todos los días seleccionados. Puedes ajustar un día por separado abajo.</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold text-slate-700">Entrada<TimePicker id="common-start" label="Hora habitual de entrada" required value={commonStart} onChange={(value) => updateCommonTime("start", value)} className={inputClass} /></label><label className="text-xs font-semibold text-slate-700">Salida<TimePicker id="common-end" label="Hora habitual de salida" required value={commonEnd} onChange={(value) => updateCommonTime("end", value)} className={inputClass} /></label></div><p className="mt-2 text-[11px] text-slate-500">Si la salida es anterior a la entrada, el turno termina al día siguiente.</p></section>
+    <section className="rounded-2xl border border-amber-100 bg-amber-50/50 p-4 sm:p-5"><h3 className="text-xs font-bold text-slate-900">Horario general de comida</h3><p className="mt-1 text-[11px] text-slate-500">Se aplicará a los días laborales seleccionados, conservando entrada, salida y descansos adicionales. Puedes ajustar cada día por separado abajo.</p><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold text-slate-700">Salida a comida<TimePicker id="common-meal-start" label="Hora general de salida a comida" required value={commonMealStart} onChange={(value) => updateCommonMealTime("start", value)} className={inputClass} /></label><label className="text-xs font-semibold text-slate-700">Regreso de comida<TimePicker id="common-meal-end" label="Hora general de regreso de comida" required value={commonMealEnd} onChange={(value) => updateCommonMealTime("end", value)} className={inputClass} /></label></div><p className="mt-2 text-[11px] text-slate-500">Los dos valores se aplican juntos. Si un día no tiene comida configurada, se agregará como descanso editable.</p></section>
     <div className="space-y-2">{enabled.map((day) => <details key={day.weekday} className="rounded-xl border border-slate-200 bg-white"><summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 py-3"><span className="text-xs font-semibold text-slate-800">{weekdayNames[day.weekday - 1]}</span><span className="text-xs text-slate-500">{day.start}–{day.end}{day.breaks.length ? ` · ${day.breaks.length} descanso(s)` : ""}</span></summary><div className="border-t border-slate-100 p-4"><div className="grid gap-3 sm:grid-cols-2"><label className="text-[11px] font-semibold text-slate-600">Entrada del día<TimePicker id={`day-${day.weekday}-start`} label={`Entrada ${weekdayNames[day.weekday - 1]}`} required value={day.start} onChange={(value) => updateDay(day.weekday, { start: value })} className={inputClass} /></label><label className="text-[11px] font-semibold text-slate-600">Salida del día<TimePicker id={`day-${day.weekday}-end`} label={`Salida ${weekdayNames[day.weekday - 1]}`} required value={day.end} onChange={(value) => updateDay(day.weekday, { end: value })} className={inputClass} /></label></div><div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p className="text-[11px] text-slate-500">{durationDisplay(day.start, day.end)} de permanencia</p><button type="button" onClick={() => updateDay(day.weekday, { breaks: [...day.breaks, { id: crypto.randomUUID(), name: "Comida", start: "13:00", end: "14:00", countsAsWork: true, requiresQr: true, required: false, maxMinutes: "" }] })} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-blue-100 px-3 text-[11px] font-semibold text-blue-700 hover:bg-blue-50"><Coffee size={13} />Agregar descanso</button></div>{day.breaks.map((item, index) => <div key={item.id} className="mt-3 rounded-xl bg-slate-50 p-3"><div className="flex items-center justify-between"><p className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700"><Coffee size={13} />Descanso {index + 1}</p><button type="button" aria-label={`Quitar descanso ${index + 1} de ${weekdayNames[day.weekday - 1]}`} onClick={() => updateDay(day.weekday, { breaks: day.breaks.filter((current) => current.id !== item.id) })} className="grid size-8 place-items-center rounded-lg text-slate-500 hover:bg-white hover:text-rose-600"><X size={14} /></button></div><div className="mt-2 grid gap-2 sm:grid-cols-3"><label className="text-[11px] font-semibold text-slate-600">Nombre<input value={item.name} onChange={(event) => updateBreak(day.weekday, item.id, { name: event.target.value })} className={inputClass} maxLength={80} /></label><label className="text-[11px] font-semibold text-slate-600">Inicio<TimePicker id={`break-${item.id}-start`} label={`Inicio descanso ${index + 1}`} required value={item.start} onChange={(value) => updateBreak(day.weekday, item.id, { start: value })} className={inputClass} /></label><label className="text-[11px] font-semibold text-slate-600">Regreso<TimePicker id={`break-${item.id}-end`} label={`Regreso descanso ${index + 1}`} required value={item.end} onChange={(value) => updateBreak(day.weekday, item.id, { end: value })} className={inputClass} /></label></div><details className="mt-2"><summary className="cursor-pointer text-[10px] font-medium text-slate-500">Opciones del descanso</summary><div className="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-[10px] text-slate-600"><label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={item.countsAsWork} onChange={(event) => updateBreak(day.weekday, item.id, { countsAsWork: event.target.checked })} className="size-3.5 rounded border-slate-300 text-blue-700" />Cuenta como trabajo</label><label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={item.requiresQr} onChange={(event) => updateBreak(day.weekday, item.id, { requiresQr: event.target.checked })} className="size-3.5 rounded border-slate-300 text-blue-700" />Requiere registro QR</label><label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={item.required} onChange={(event) => updateBreak(day.weekday, item.id, { required: event.target.checked })} className="size-3.5 rounded border-slate-300 text-blue-700" />Requerido</label><label className="inline-flex items-center gap-2">Duración máxima (min)<input type="number" min={1} max={1440} value={item.maxMinutes} onChange={(event) => updateBreak(day.weekday, item.id, { maxMinutes: event.target.value })} className="h-8 w-20 rounded-lg border border-slate-200 px-2" /></label><span className="text-slate-400">Duración: {durationDisplay(item.start, item.end)}</span></div></details></div>)}</div></details>)}</div>
     <details className="rounded-xl border border-slate-200 px-4"><summary className="cursor-pointer py-3 text-xs font-semibold text-slate-700">Más opciones</summary><div className="grid gap-3 border-t border-slate-100 py-4 sm:grid-cols-2"><label className="text-xs font-semibold text-slate-700">Tipo de jornada<select name="workdayType" defaultValue={initial?.workday_type ?? "day"} className={inputClass}><option value="day">Diurna</option><option value="night">Nocturna</option><option value="mixed">Mixta</option></select></label><label className="text-xs font-semibold text-slate-700">Modalidad<select name="kind" defaultValue={initial?.kind ?? "fixed"} className={inputClass}><option value="fixed">Fija</option><option value="variable">Variable</option></select></label><label className="text-xs font-semibold text-slate-700">Tolerancia de entrada (min)<input required type="number" min={0} max={1440} name="entryToleranceMinutes" defaultValue={initial?.entry_tolerance_minutes ?? 0} className={inputClass} /></label><label className="text-xs font-semibold text-slate-700">Vigente desde<input required type="date" name="effectiveFrom" defaultValue={initial?.effective_from ?? currentDate()} className={inputClass} /></label><label className="text-xs font-semibold text-slate-700">Vigente hasta (opcional)<input type="date" name="effectiveTo" defaultValue={initial?.effective_to ?? ""} className={inputClass} /></label></div></details>
     <div className="flex justify-end gap-2 border-t border-slate-100 pt-4"><button type="button" disabled={saving} onClick={requestClose} className={buttonSecondary}>Cancelar</button><button disabled={saving} className={buttonPrimary}>{saving ? <LoaderCircle size={15} className="animate-spin" /> : <Save size={15} />}{saving ? "Guardando…" : initial ? "Guardar nueva versión" : "Crear horario"}</button></div>

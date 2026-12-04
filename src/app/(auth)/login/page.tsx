@@ -157,7 +157,13 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
           </p>
         ) : null}
         <p className="mt-6 text-center text-sm leading-6 text-slate-600">
-          ¿No tienes empresa? <Link href="/crear-empresa" className="font-semibold text-blue-700 underline underline-offset-2">Crear empresa</Link>
+          {next === "/invitacion/compartida" ? (
+            <>
+              Estás continuando una invitación. Si aún no tienes cuenta, abre el correo de invitación de Asistencia QR y confirma tu correo; después podrás completar y aceptar el acceso asignado. No necesitas crear una empresa. <Link href="/invitacion/compartida" className="font-semibold text-blue-700 underline underline-offset-2">Volver a la invitación</Link>
+            </>
+          ) : (
+            <>¿No tienes empresa? <Link href="/crear-empresa" className="font-semibold text-blue-700 underline underline-offset-2">Crear empresa</Link></>
+          )}
         </p>
         <p className="mt-3 text-center text-xs leading-5 text-slate-500">
           Si ya perteneces a una empresa, solicita acceso a Owner.

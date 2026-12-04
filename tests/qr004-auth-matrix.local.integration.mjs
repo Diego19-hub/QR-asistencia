@@ -20,6 +20,7 @@ const e2eBaseOnly = process.argv.includes("--e2e-base-only");
 const e2eConfirmationsDisabled = process.argv.includes("--e2e-confirmations-disabled");
 const e2eGrepIndex = process.argv.indexOf("--e2e-grep");
 const e2eGrep = e2eGrepIndex >= 0 ? process.argv[e2eGrepIndex + 1] : undefined;
+const e2eAuthRealExpiryOnly = e2eOnly && /sesión recupera tras expiración real del JWT/i.test(e2eGrep ?? "");
 const passwordRecoveryE2eOnly = e2eOnly && /recuperación de contraseña/i.test(e2eGrep ?? "");
 const attendanceCalendarE2eOnly = e2eOnly && /calendario laboral recorre filtros/i.test(e2eGrep ?? "");
 const attendancePersonalHistoryE2eOnly = e2eOnly && /historial personal del trabajador/i.test(e2eGrep ?? "");
@@ -27,8 +28,11 @@ const attendanceCorrectionsE2eOnly = e2eOnly && /corrección y disputa recorren/
 const autonomousTerminalE2eOnly = e2eOnly && /terminal autónoma/i.test(e2eGrep ?? "")
   && /(registra asistencias|suspende captura offline)/i.test(e2eGrep ?? "");
 const autonomousTerminalOfflineE2eOnly = e2eOnly && /terminal autónoma conserva capturas offline/i.test(e2eGrep ?? "");
+const employeeCredentialExportE2eOnly = e2eOnly && /credencial QR descarga/i.test(e2eGrep ?? "");
+const responsiveAuditE2eOnly = e2eOnly && /QR-058 responsive/i.test(e2eGrep ?? "");
 const attendanceDossierE2eOnly = e2eOnly && (!e2eGrep || /expediente/i.test(e2eGrep) || e2eBaseOnly) && !attendancePersonalHistoryE2eOnly;
 const performanceOnly = process.argv.includes("--performance-only");
+const productionUiE2e = performanceOnly;
 const supervisorDeviceRlsOnly = process.argv.includes("--supervisor-device-rls-only");
 const ownerScannerOnly = process.argv.includes("--owner-scanner-only");
 const adminRoleRemovalOnly = process.argv.includes("--admin-role-removal-only");
@@ -357,10 +361,12 @@ async function writeFakeQrCameraVideo(qrValue, destination) {
 async function runPlaywrightLocal(env, secrets) {
   const playwrightArgs = [join(root, "node_modules/@playwright/test/cli.js"), "test", "--config", join(root, "playwright.config.ts")];
   if (performanceOnly) playwrightArgs.push("tests/performance/web-performance.spec.ts");
+  if (e2eAuthRealExpiryOnly) playwrightArgs.push("tests/e2e/auth-session-refresh.spec.ts");
   if (attendancePersonalHistoryE2eOnly) playwrightArgs.push("tests/e2e/employee-labor-history-real.spec.ts");
   if (autonomousTerminalE2eOnly) playwrightArgs.push("tests/e2e/autonomous-terminal.spec.ts");
   if (autonomousTerminalOfflineE2eOnly) playwrightArgs.push("tests/e2e/autonomous-terminal-offline.spec.ts");
-  if (e2eBaseOnly) playwrightArgs.push("--grep-invert", "calendario laboral recorre filtros|corrección y disputa recorren|historial personal del trabajador|terminal autónoma registra asistencias tras vinculación QR segura");
+  if (responsiveAuditE2eOnly) playwrightArgs.push("tests/e2e/responsive-audit.spec.ts");
+  if (e2eBaseOnly) playwrightArgs.push("--grep-invert", "calendario laboral recorre filtros|corrección y disputa recorren|historial personal del trabajador|terminal autónoma registra asistencias tras vinculación QR segura|sesión recupera tras expiración real del JWT|credencial QR descarga PNG y PDF decodificables|QR-058 responsive audit");
   if (e2eConfirmationsDisabled) playwrightArgs.push("tests/e2e/company-registration.spec.ts", "--grep", "registro|reintentar un correo existente");
   if (e2eGrep) playwrightArgs.push("--grep", e2eGrep);
   if (process.argv.includes("--ui")) playwrightArgs.push("--ui");
@@ -613,6 +619,11 @@ try {
     .replace("port = 54321", `port = ${base}`).replace("port = 54322", `port = ${base + 1}`)
     .replace("shadow_port = 54320", `shadow_port = ${base + 2}`).replace("port = 54323", `port = ${base + 3}`)
     .replace("port = 54324", `port = ${base + 4}`).replace("port = 54329", `port = ${base + 9}`).replace("port = 54327", `port = ${base + 7}`);
+  if (e2eAuthRealExpiryOnly) {
+    assert.match(config, /^jwt_expiry = 3600$/m, "repository default JWT expiry remains one hour");
+    config = config.replace(/^jwt_expiry = 3600$/m, "jwt_expiry = 120");
+    assert.match(config, /^jwt_expiry = 120$/m, "short JWT expiry is isolated to the disposable Auth project");
+  }
   mailpitUrl = `http://127.0.0.1:${base + 4}`;
   localUrl(mailpitUrl, "Mailpit URL");
   assert.match(config, new RegExp(`^project_id = "${projectId}"$`, "m"));
@@ -962,16 +973,21 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
 `, { mode: 0o600 });
   for (const file of ["package.json", "next.config.ts", "postcss.config.mjs", "tsconfig.json"]) await cp(join(root, file), join(appRoot, file));
   await symlink(join(root, "node_modules"), join(appRoot, "node_modules"), "dir");
+  if (responsiveAuditE2eOnly) {
+    const isolatedConfigPath = join(appRoot, "next.config.ts");
+    const isolatedConfig = await readFile(isolatedConfigPath, "utf8");
+    await writeFile(isolatedConfigPath, isolatedConfig.replace("const nextConfig: NextConfig = {", "const nextConfig: NextConfig = {\n  devIndicators: false,"), { mode: 0o600 });
+  }
   const startNext = async (adminServiceKey = serviceKey, encryptionKey = qrCredentialEncryptionKey) => {
     // Keep the chosen loopback port bound while the disposable Supabase stack
     // starts. Otherwise another process can claim it during the long startup
     // window between the availability probe and Next.js listen().
     if (!appPortReservation) appPortReservation = await reservePort(nextPort);
     appOutput = "";
-    const nextArgs = performanceOnly
+    const nextArgs = productionUiE2e
       ? [join(root, "node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", String(nextPort)]
       : [join(root, "node_modules/next/dist/bin/next"), "dev", "--webpack", "--hostname", "127.0.0.1", "--port", String(nextPort)];
-    if (performanceOnly) {
+    if (productionUiE2e) {
       const build = spawn(process.execPath, [join(root, "node_modules/next/dist/bin/next"), "build", "--webpack"], {
         cwd: appRoot,
         env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", NEXT_PUBLIC_SUPABASE_URL: apiUrl, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: anonKey, SUPABASE_SERVICE_ROLE_KEY: adminServiceKey, APP_BASE_URL: appUrl, ...(typeof encryptionKey === "string" ? { QR_CREDENTIAL_ENCRYPTION_KEY: encryptionKey } : {}) },
@@ -995,7 +1011,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     appServer = spawn(process.execPath, nextArgs, {
       cwd: appRoot,
       env: {
-        PATH: process.env.PATH, NODE_ENV: performanceOnly ? "production" : "development", NEXT_TELEMETRY_DISABLED: "1",
+        PATH: process.env.PATH, NODE_ENV: productionUiE2e ? "production" : "development", NEXT_TELEMETRY_DISABLED: "1",
         NEXT_PUBLIC_SUPABASE_URL: apiUrl, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: anonKey,
         SUPABASE_SERVICE_ROLE_KEY: adminServiceKey, APP_BASE_URL: appUrl,
         ...(typeof encryptionKey === "string" ? { QR_CREDENTIAL_ENCRYPTION_KEY: encryptionKey } : {}),
@@ -1138,6 +1154,13 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       process.stdout.write("PASS seeded one inactive dossier employee only in the disposable database\n");
     }
     const unlinkedEmployee = await createHttpUser("e2e-unlinked-employee", "employee", companyA);
+    if (employeeCredentialExportE2eOnly || responsiveAuditE2eOnly) {
+      const issuedCredential = await request(`/api/employees/${employeeA.employeeId}/qr?companyId=${companyA}`, { user: adminA, method: "POST", body: {} });
+      assert.equal(issuedCredential.status, 200, "authorized test owner issues one synthetic QR before the credential-export browser test");
+      const issuedPayload = await issuedCredential.json();
+      assert.equal(/^[A-Za-z0-9_-]{40,60}$/.test(issuedPayload.token ?? ""), true, "synthetic active QR is created using the existing issuance endpoint");
+      process.stdout.write("PASS one synthetic employee QR was issued through the existing authorized endpoint for the local export E2E\n");
+    }
     const inactiveMembership = await createHttpUser("e2e-inactive-supervisor", "supervisor", companyA);
     const inactiveUpdate = await service.from("company_memberships").update({ active: false }).eq("id", inactiveMembership.memberships[0].id);
     if (inactiveUpdate.error) throw new Error("could not seed an inactive synthetic membership");
@@ -1279,6 +1302,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       ...(process.env.CI ? { CI: process.env.CI } : {}),
       ...(process.env.QR004_CHROME_BIN ? { QR004_CHROME_BIN: process.env.QR004_CHROME_BIN } : {}),
       ...(process.env.QR004_CHROME_NO_SANDBOX === "1" ? { QR004_CHROME_NO_SANDBOX: "1" } : {}),
+      ...(process.env.QR058_RESPONSIVE_EVIDENCE_DIR ? { QR058_RESPONSIVE_EVIDENCE_DIR: process.env.QR058_RESPONSIVE_EVIDENCE_DIR } : {}),
       QR005_BASE_URL: appUrl,
       QR005_SUPABASE_URL: apiUrl,
       QR005_MAILPIT_URL: mailpitUrl,
@@ -1353,7 +1377,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       } : {}),
     };
     await mkdir(childEnv.QR005_RESULTS_DIR, { recursive: true, mode: 0o700 });
-    const personalHistorySnapshot = attendancePersonalHistoryE2eOnly ? await readAttendanceSnapshot() : null;
+    const attendanceReadOnlySnapshot = attendancePersonalHistoryE2eOnly || employeeCredentialExportE2eOnly || responsiveAuditE2eOnly ? await readAttendanceSnapshot() : null;
     await runPlaywrightLocal(childEnv, [
       adminA.email, adminA.password, ownerA.email, ownerA.password, supervisorA.email, supervisorA.password, employeeA.email, employeeA.password,
       unlinkedEmployee.email, unlinkedEmployee.password, unassigned.email, unassigned.password,
@@ -1379,9 +1403,13 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     }
     if (attendancePersonalHistoryE2eOnly) {
       const after = await readAttendanceSnapshot();
-      assert.deepEqual(after, personalHistorySnapshot, "QR-031 personal history is read-only and preserves original sessions/events");
+      assert.deepEqual(after, attendanceReadOnlySnapshot, "QR-031 personal history is read-only and preserves original sessions/events");
       assert.ok(personalHistorySessionId, "QR-031 E2E queried the synthetic original session");
       process.stdout.write("PASS QR-031 authenticated browsing preserved original local attendance sessions and events\n");
+    }
+    if (employeeCredentialExportE2eOnly || responsiveAuditE2eOnly) {
+      assert.deepEqual(await readAttendanceSnapshot(), attendanceReadOnlySnapshot, "credential downloads and printing do not modify attendance sessions or original events");
+      process.stdout.write("PASS employee credential export and print preserved local attendance sessions and original events\n");
     }
     if (performanceOnly) {
       const after = await readAttendanceSnapshot();

@@ -462,14 +462,15 @@ test("el widget usa el título Chatbot, permite minimizarlo y mantiene semántic
   assert.match(widget, /focus-visible:ring/);
   assert.match(widget, /no incluyas nombres/i);
   assert.match(widget, /El historial breve se mantiene solo en memoria/);
-  assert.match(widget, /employeePortal \? "bottom-24 md:bottom-6"/);
+  assert.match(widget, /employeePortal \? "mb-24" : "mb-4"/);
   assert.match(widget, /employeePortal\s*\?\s*"bottom-\[11rem\][\s\S]*md:bottom-36/);
 });
 
 test("el chat y el reporte son paneles independientes; el chat no contiene el formulario", () => {
   assert.match(widget, /aria-controls="help-dialog"/);
   assert.match(widget, /aria-controls="report-dialog"/);
-  assert.match(widget, /<CircleHelp size=\{19\} aria-hidden="true" \/>Ayuda/);
+  assert.match(widget, /<CircleHelp size=\{18\} aria-hidden="true" \/>Ayuda/);
+  assert.match(widget, /aria-label="Reportar un problema" title="Reportar un problema"/);
   const chatStart = widget.indexOf("{activePanel === \"chat\" ? <section");
   const reportStart = widget.indexOf("{activePanel === \"report\" ? <section");
   assert.ok(chatStart >= 0 && reportStart > chatStart);

@@ -17,7 +17,7 @@ type State = { users: AccessUser[]; invitations: Invitation[]; unlinkedEmployees
 type ErrorBody = { error?: { message?: string } };
 
 const card = "rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_12px_rgba(24,39,75,.035)]";
-const input = "h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100";
+const input = "h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100";
 const label = "block text-xs font-semibold text-slate-700";
 const roleName: Record<DisplayRole, string> = { owner: "Propietario", supervisor: "Supervisor", employee: "Empleado", legacy: "Acceso histórico" };
 
@@ -154,8 +154,8 @@ export function UserAccessManagement({ publicOrigin }: { publicOrigin: string | 
     </header>
     {notice ? <p role="status" className={`mx-5 mt-4 rounded-lg p-3 text-sm sm:mx-6 ${noticeTone === "warning" ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800"}`}>{notice}</p> : null}
     {error ? <p role="alert" className="mx-5 mt-4 flex gap-2 rounded-lg bg-rose-50 p-3 text-sm text-rose-800 sm:mx-6"><CircleAlert size={17} className="shrink-0" />{error}</p> : null}
-    <div className="grid gap-6 p-5 sm:p-6 xl:grid-cols-[minmax(0,1fr)_minmax(320px,.8fr)]">
-      <MembershipList
+    <div className="grid min-w-0 grid-cols-1 gap-6 p-5 sm:p-6 xl:grid-cols-[minmax(0,1fr)_minmax(320px,.8fr)]">
+      <div className="min-w-0"><MembershipList
         users={data.users}
         employees={data.unlinkedEmployees}
         loading={loading}
@@ -169,8 +169,8 @@ export function UserAccessManagement({ publicOrigin }: { publicOrigin: string | 
           }
         }}
         onLink={(member, employeeId) => void mutate({ action: "link-employee", membershipId: member.membershipId, employeeId }, member.membershipId)}
-      />
-      <div>
+      /></div>
+      <div className="min-w-0">
         <div className="flex items-center gap-2"><UserPlus size={17} className="text-blue-700" /><h3 className="text-sm font-semibold text-slate-900">Invitar por correo</h3></div>
         <InviteForm
           role={role}
@@ -371,7 +371,7 @@ function InvitationRow({ invitation, shareUrl, busy, onResend, onRevoke, onGener
             <input aria-label="Enlace individual de invitación" readOnly value={shareUrl} className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs text-slate-600" />
             <div className="flex gap-2">
               <button type="button" onClick={() => onCopyShareLink(invitation.id)} className="min-h-10 h-auto rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-semibold leading-tight text-slate-700">Copiar enlace</button>
-              <a href={createWhatsAppShareUrl("Te invitaron a Asistencia QR. Inicia sesión con el correo confirmado de la invitación y acepta el acceso.", shareUrl)} target="_blank" rel="noreferrer" className="inline-flex min-h-10 h-auto items-center rounded-lg bg-emerald-700 px-3 py-2 text-[11px] font-semibold leading-tight text-white">Compartir por WhatsApp</a>
+              <a href={createWhatsAppShareUrl("Te invitaron a Asistencia QR. Abre este enlace, inicia sesión con el correo invitado o completa la invitación recibida por correo, y acepta el acceso asignado.", shareUrl)} target="_blank" rel="noreferrer" className="inline-flex min-h-10 h-auto items-center rounded-lg bg-emerald-700 px-3 py-2 text-[11px] font-semibold leading-tight text-white">Compartir por WhatsApp</a>
             </div>
           </div> : invitation.shareLinkCreated ? <p className="max-w-lg text-[11px] text-amber-700">El enlace se muestra solo una vez. Regénéralo para copiar o compartir; el anterior dejará de funcionar.</p> : null}
         </div>

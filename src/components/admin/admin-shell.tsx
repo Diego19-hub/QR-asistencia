@@ -13,6 +13,7 @@ import { signOut } from "@/app/(auth)/login/actions";
 import { setAdminMembership } from "@/app/(admin)/admin/actions";
 import { AdminContextProvider, type CompanyOption } from "@/components/admin/admin-context";
 import { UnreadNotificationCount } from "@/components/notifications/attendance-notification-center";
+import { LegalDocumentLinks } from "@/components/legal/legal-document-links";
 
 const navigation = [
   { href: "/admin", label: "Inicio", icon: LayoutDashboard },
@@ -41,11 +42,13 @@ export function AdminShell({
   userName,
   companies,
   initialCompany,
+  legalDocumentsAvailable,
   children,
 }: {
   userName: string;
   companies: CompanyOption[];
   initialCompany: CompanyOption;
+  legalDocumentsAvailable: boolean;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -132,6 +135,7 @@ export function AdminShell({
         </nav>
       </div>
       <div className="mt-auto border-t border-white/10 p-4">
+        <LegalDocumentLinks enabled={legalDocumentsAvailable} inverse className="mb-3 justify-start" />
         <div className="flex items-center gap-3 rounded-xl bg-white/5 p-3">
           <div className="grid size-9 shrink-0 place-items-center rounded-full bg-blue-400/20 text-xs font-bold text-blue-200">{userName.slice(0, 2).toUpperCase()}</div>
           <div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{userName}</p><p className="mt-1 text-[10px] text-slate-400">Propietario</p></div>

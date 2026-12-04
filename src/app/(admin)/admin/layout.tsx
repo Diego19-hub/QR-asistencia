@@ -6,6 +6,7 @@ import { AdminShell } from "@/components/admin/admin-shell";
 import type { CompanyOption } from "@/components/admin/admin-context";
 import { isAdministrativeRole, type MembershipRole } from "@/lib/access/user-management";
 import { createClient } from "@/lib/supabase/server";
+import { arePublicLegalDocumentsAvailable } from "@/lib/legal/public-documents";
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const supabase = await createClient();
@@ -46,5 +47,5 @@ export default async function AdminLayout({ children }: { children: ReactNode })
 
   const initialCompany = companies.find((company) => company.companyId === activeAdminMembership.company_id);
   if (!initialCompany) redirect("/seleccionar-empresa");
-  return <AdminShell userName={user.email ?? "Owner"} companies={companies} initialCompany={initialCompany}>{children}</AdminShell>;
+  return <AdminShell userName={user.email ?? "Owner"} companies={companies} initialCompany={initialCompany} legalDocumentsAvailable={arePublicLegalDocumentsAvailable()}>{children}</AdminShell>;
 }
