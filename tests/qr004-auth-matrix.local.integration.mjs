@@ -21,6 +21,8 @@ const e2eConfirmationsDisabled = process.argv.includes("--e2e-confirmations-disa
 const e2eGrepIndex = process.argv.indexOf("--e2e-grep");
 const e2eGrep = e2eGrepIndex >= 0 ? process.argv[e2eGrepIndex + 1] : undefined;
 const e2eAuthRealExpiryOnly = e2eOnly && /sesión recupera tras expiración real del JWT/i.test(e2eGrep ?? "");
+const e2eWhatsappInvitationOnly = e2eOnly && /invitación WhatsApp/i.test(e2eGrep ?? "");
+const e2eWhatsappInvitationFixtures = e2eWhatsappInvitationOnly || e2eBaseOnly;
 const passwordRecoveryE2eOnly = e2eOnly && /recuperación de contraseña/i.test(e2eGrep ?? "");
 const attendanceCalendarE2eOnly = e2eOnly && /calendario laboral recorre filtros/i.test(e2eGrep ?? "");
 const attendancePersonalHistoryE2eOnly = e2eOnly && /historial personal del trabajador/i.test(e2eGrep ?? "");
@@ -856,6 +858,10 @@ try {
   const supervisorB = await createHttpUser("supervisor-b", "supervisor", companyB);
   const employeeA = await createHttpUser("employee-a", "employee", companyA, { employee: true, branchId: branchA });
   const employeeB = await createHttpUser("employee-b", "employee", companyB, { employee: true, branchId: branchB });
+  const whatsappExistingAccounts = e2eWhatsappInvitationFixtures ? {
+    employee: await Promise.all([0, 1].map((retry) => createHttpUser(`whatsapp-existing-employee-retry-${retry}`, "employee", companyA, { employee: true, branchId: branchA }))),
+    supervisor: await Promise.all([0, 1].map((retry) => createHttpUser(`whatsapp-existing-supervisor-retry-${retry}`, "supervisor", companyA))),
+  } : null;
   const multiAdmin = await createHttpUser("multi-admin", "owner", companyA, { extraMemberships: [[companyB, "owner"]] });
   const multiEmployee = await createHttpUser("multi-employee", "employee", companyA, { extraMemberships: [[companyB, "employee"]], employee: true });
 
@@ -1320,6 +1326,16 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       QR005_EMPLOYEE_EMAIL: employeeA.email,
       QR005_EMPLOYEE_PASSWORD: employeeA.password,
       QR005_EMPLOYEE_A_ID: employeeA.employeeId,
+      ...(whatsappExistingAccounts ? {
+        QR005_WHATSAPP_EXISTING_EMPLOYEE_EMAIL_RETRY_0: whatsappExistingAccounts.employee[0].email,
+        QR005_WHATSAPP_EXISTING_EMPLOYEE_PASSWORD_RETRY_0: whatsappExistingAccounts.employee[0].password,
+        QR005_WHATSAPP_EXISTING_EMPLOYEE_EMAIL_RETRY_1: whatsappExistingAccounts.employee[1].email,
+        QR005_WHATSAPP_EXISTING_EMPLOYEE_PASSWORD_RETRY_1: whatsappExistingAccounts.employee[1].password,
+        QR005_WHATSAPP_EXISTING_SUPERVISOR_EMAIL_RETRY_0: whatsappExistingAccounts.supervisor[0].email,
+        QR005_WHATSAPP_EXISTING_SUPERVISOR_PASSWORD_RETRY_0: whatsappExistingAccounts.supervisor[0].password,
+        QR005_WHATSAPP_EXISTING_SUPERVISOR_EMAIL_RETRY_1: whatsappExistingAccounts.supervisor[1].email,
+        QR005_WHATSAPP_EXISTING_SUPERVISOR_PASSWORD_RETRY_1: whatsappExistingAccounts.supervisor[1].password,
+      } : {}),
       ...(passwordRecoveryFixture ? { QR005_RECOVERY_EMAIL: passwordRecoveryFixture.email, QR005_RECOVERY_PASSWORD: passwordRecoveryFixture.password } : {}),
       ...(correctionSessionId ? { QR005_CORRECTION_SESSION_ID: correctionSessionId } : {}),
       ...(foreignAdjustmentId ? { QR005_FOREIGN_ADJUSTMENT_ID: foreignAdjustmentId } : {}),
@@ -1543,11 +1559,11 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     const waitForRenderedQr = async (previous, timeoutMs = 15_000) => {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
-        const current = await actionBrowser.evaluate("document.querySelector('img[alt=\\\"Tu credencial QR activa\\\"]')?.getAttribute('src') ?? null");
+        const current = await actionBrowser.evaluate("document.querySelector('img[data-testid=\\\"employee-credential-card\\\"]')?.getAttribute('src') ?? null");
         if (current?.startsWith("data:image/png;base64,") && current !== previous) return current;
         await new Promise((resolveWait) => setTimeout(resolveWait, 100));
       }
-      throw new Error("employee portal did not render the active QR image within the bounded local wait");
+      throw new Error("employee portal did not render the exported active credential card within the bounded local wait");
     };
     const renderedQrBeforeRotation = await waitForRenderedQr(null);
     const persistentStorageContainsToken = await actionBrowser.evaluate(`[localStorage, sessionStorage].some(storage => Object.keys(storage).some(key => (storage.getItem(key) ?? '').includes(${JSON.stringify(issued.token)})))`);
@@ -1593,7 +1609,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     const secondDeviceDeadline = Date.now() + 15_000;
     let renderedQrOnSecondDevice = null;
     while (Date.now() < secondDeviceDeadline) {
-      const current = await qrSecondBrowser.evaluate("document.querySelector('img[alt=\\\"Tu credencial QR activa\\\"]')?.getAttribute('src') ?? null");
+      const current = await qrSecondBrowser.evaluate("document.querySelector('img[data-testid=\\\"employee-credential-card\\\"]')?.getAttribute('src') ?? null");
       if (typeof current === "string" && current.startsWith("data:image/png;base64,")) { renderedQrOnSecondDevice = current; break; }
       await new Promise((resolveWait) => setTimeout(resolveWait, 100));
     }

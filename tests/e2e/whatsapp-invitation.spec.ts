@@ -151,30 +151,38 @@ test("invitación WhatsApp crea una cuenta nueva de empleado y abre su portal", 
   } finally { await adminContext.close(); await inviteeContext.close(); }
 });
 
-test("invitación WhatsApp asigna rol de empleado a una cuenta existente y respeta selección de empresa", async ({ browser, qr }) => {
+test("invitación WhatsApp asigna rol de empleado a una cuenta existente y respeta selección de empresa", async ({ browser, qr }, testInfo) => {
   const adminContext = await browser.newContext();
   const inviteeContext = await browser.newContext();
   await qr.guardBrowserOrigins(adminContext);
   await qr.guardBrowserOrigins(inviteeContext);
   const adminPage = await adminContext.newPage();
   const inviteePage = await inviteeContext.newPage();
+  const retry = testInfo.retry;
+  expect(retry).toBeLessThan(2);
+  const inviteeEmail = qr.fixture(`WHATSAPP_EXISTING_EMPLOYEE_EMAIL_RETRY_${retry}`);
+  const inviteePassword = qr.fixture(`WHATSAPP_EXISTING_EMPLOYEE_PASSWORD_RETRY_${retry}`);
   try {
     await qr.signIn(adminPage, qr.fixture("ADMIN_B_EMAIL"), qr.fixture("ADMIN_B_PASSWORD"));
-    const shareUrl = await createShareInvitation(adminPage, qr.baseUrl, qr.fixture("COMPANY_B_ID"), qr.fixture("SUPERVISOR_EMAIL"), "employee");
-    await acceptExistingAccountInvitation(inviteePage, shareUrl, qr.fixture("SUPERVISOR_EMAIL"), qr.fixture("SUPERVISOR_PASSWORD"), "employee", qr.fixture("COMPANY_B_ID"), qr.fixture("COMPANY_B_NAME"));
+    const shareUrl = await createShareInvitation(adminPage, qr.baseUrl, qr.fixture("COMPANY_B_ID"), inviteeEmail, "employee");
+    await acceptExistingAccountInvitation(inviteePage, shareUrl, inviteeEmail, inviteePassword, "employee", qr.fixture("COMPANY_B_ID"), qr.fixture("COMPANY_B_NAME"));
   } finally { await adminContext.close(); await inviteeContext.close(); }
 });
 
-test("invitación WhatsApp asigna rol de supervisor a una cuenta existente y respeta selección de empresa", async ({ browser, qr }) => {
+test("invitación WhatsApp asigna rol de supervisor a una cuenta existente y respeta selección de empresa", async ({ browser, qr }, testInfo) => {
   const adminContext = await browser.newContext();
   const inviteeContext = await browser.newContext();
   await qr.guardBrowserOrigins(adminContext);
   await qr.guardBrowserOrigins(inviteeContext);
   const adminPage = await adminContext.newPage();
   const inviteePage = await inviteeContext.newPage();
+  const retry = testInfo.retry;
+  expect(retry).toBeLessThan(2);
+  const inviteeEmail = qr.fixture(`WHATSAPP_EXISTING_SUPERVISOR_EMAIL_RETRY_${retry}`);
+  const inviteePassword = qr.fixture(`WHATSAPP_EXISTING_SUPERVISOR_PASSWORD_RETRY_${retry}`);
   try {
     await qr.signIn(adminPage, qr.fixture("ADMIN_B_EMAIL"), qr.fixture("ADMIN_B_PASSWORD"));
-    const shareUrl = await createShareInvitation(adminPage, qr.baseUrl, qr.fixture("COMPANY_B_ID"), qr.fixture("EMPLOYEE_EMAIL"), "supervisor");
-    await acceptExistingAccountInvitation(inviteePage, shareUrl, qr.fixture("EMPLOYEE_EMAIL"), qr.fixture("EMPLOYEE_PASSWORD"), "supervisor", qr.fixture("COMPANY_B_ID"), qr.fixture("COMPANY_B_NAME"));
+    const shareUrl = await createShareInvitation(adminPage, qr.baseUrl, qr.fixture("COMPANY_B_ID"), inviteeEmail, "supervisor");
+    await acceptExistingAccountInvitation(inviteePage, shareUrl, inviteeEmail, inviteePassword, "supervisor", qr.fixture("COMPANY_B_ID"), qr.fixture("COMPANY_B_NAME"));
   } finally { await adminContext.close(); await inviteeContext.close(); }
 });
