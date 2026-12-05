@@ -7,23 +7,25 @@ const invitationPassword = await import("../src/lib/access/invitation-password.t
 const appUrl = "https://asistencia-test.duob.tech";
 
 test("Invitation setup validates the configured password bounds and a presentation-only full name", async () => {
-  const [page, actions, localAuthConfig] = await Promise.all([
+  const [page, setupForm, actions, localAuthConfig] = await Promise.all([
     readFile(new URL("../src/app/(auth)/invitacion/page.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../src/components/access/invitation-account-setup-form.tsx", import.meta.url), "utf8"),
     readFile(new URL("../src/app/(auth)/invitacion/actions.ts", import.meta.url), "utf8"),
     readFile(new URL("../supabase/config.toml", import.meta.url), "utf8"),
   ]);
   assert.match(page, /Completar cuenta y aceptar invitación/);
   assert.match(page, /Correo de la invitación/);
   assert.match(page, /Correo confirmado por Supabase Auth/);
-  assert.match(page, /name="fullName"/);
-  assert.match(page, /Nombre completo/);
-  assert.match(page, /El nombre se guarda solo como dato de presentación/);
-  assert.equal((page.match(/minLength=\{INVITATION_PASSWORD_MIN_LENGTH\}/g) ?? []).length, 2);
-  assert.match(actions, /isValidInvitationPassword\(password, confirmation\)/);
+  assert.match(page, /needsPasswordSetup && emailVerified \? <InvitationAccountSetupForm/);
+  assert.match(setupForm, /name="fullName"/);
+  assert.match(setupForm, /Nombre completo/);
+  assert.match(setupForm, /El nombre se guarda solo como dato de presentación/);
+  assert.equal((setupForm.match(/minLength=\{INVITATION_PASSWORD_MIN_LENGTH\}/g) ?? []).length, 2);
+  assert.match(actions, /isValidInvitationPassword\(passwordValue, confirmationValue\)/);
   assert.match(actions, /normalizeInvitationFullName\(formData\.get\("fullName"\)\)/);
   assert.match(actions, /auth\.user\.email_confirmed_at/);
   assert.match(actions, /list_my_pending_company_invitations/);
-  assert.match(actions, /data: \{ full_name: fullName \}/);
+  assert.match(actions, /data: \{ full_name: verifiedFullName \}/);
   assert.match(localAuthConfig, /^minimum_password_length\s*=\s*6$/m);
   assert.match(localAuthConfig, /^enable_signup\s*=\s*true$/m);
   assert.equal(invitationPassword.isValidInvitationPassword("123456", "123456"), true);
@@ -183,11 +185,11 @@ test("Invitation setup revalidates Auth identity and pending recipient before ch
   assert.match(actions, /await supabase\.auth\.getUser\(\)/);
   assert.match(actions, /auth\.user\.email_confirmed_at/);
   assert.match(actions, /list_my_pending_company_invitations/);
-  assert.match(actions, /data: \{ full_name: fullName \}/);
+  assert.match(actions, /data: \{ full_name: verifiedFullName \}/);
   assert.match(actions, /createAuthAdminClient\(\)/);
   assert.match(actions, /updateUserById\(auth\.user\.id,[\s\S]*app_metadata:[\s\S]*access_setup_completed_at/);
   const adminClientCheck = actions.indexOf("const admin = createAuthAdminClient();", actions.indexOf("export async function setInvitationPassword"));
-  const passwordWrite = actions.indexOf("supabase.auth.updateUser({ password, data: { full_name: fullName } })", adminClientCheck);
+  const passwordWrite = actions.indexOf("supabase.auth.updateUser({ password, data: { full_name: verifiedFullName } })", adminClientCheck);
   const metadataWrite = actions.indexOf("admin.auth.admin.updateUserById", passwordWrite);
   assert.ok(adminClientCheck >= 0 && adminClientCheck < passwordWrite && passwordWrite < metadataWrite, "admin client configuration is checked before password mutation; server marker write follows the authenticated password change");
   assert.match(actions, /hasMatchingInvitation/);

@@ -84,6 +84,11 @@ async function createShareInvitation(page: Page, baseUrl: URL, email: string, ro
 
 async function expectInviteLoginGuidance(page: Page) {
   await expect(page.getByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
+  await expect.poll(() => {
+    const current = new URL(page.url());
+    return current.pathname === "/login" && current.searchParams.get("next") === "/invitacion/compartida";
+  }).toBe(true);
+  await page.waitForLoadState("load");
   await expect(page.getByText(/No necesitas crear una empresa/)).toBeVisible();
   await expect(page.getByRole("link", { name: "Crear empresa" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Volver a la invitación" })).toBeVisible();
@@ -103,7 +108,9 @@ async function acceptNewAccountInvitation(page: Page, shareUrl: string, email: s
   // Auth's invite confirmation returns to the pending invitation route. The
   // one-time WhatsApp token stays in this tab and can then be accepted there.
   const confirmation = await confirmationUrl(qr.mailpitUrl, email, qr.baseUrl.origin);
-  await page.goto(confirmation);
+  const confirmationResponse = await page.goto(confirmation, { waitUntil: "commit" });
+  expect(confirmationResponse?.status()).toBe(200);
+  await expect(page).toHaveURL(/\/auth\/confirm\?/);
   await page.getByRole("button", { name: "Confirmar invitación" }).click();
   await expect(page.getByRole("heading", { name: "Completar cuenta y aceptar invitación" })).toBeVisible();
   await expect(page.getByText("Correo confirmado por Supabase Auth", { exact: true })).toBeVisible();

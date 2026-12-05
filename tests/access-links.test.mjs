@@ -130,9 +130,9 @@ test("access link controls remain usable in a narrow mobile layout", async () =>
   assert.match(component, /Compartir por WhatsApp/);
   assert.match(component, /accesos generales, no invitaciones/);
   assert.match(component, /enlace de WhatsApp/);
-  assert.match(invitationForm, /invitación recibida por correo/);
+  assert.match(invitationForm, /abrir el correo de Supabase Auth, confirmar su identidad y completar su nombre y contraseña antes de aceptar/);
   assert.match(loginPage, /next === "\/invitacion\/compartida"/);
   assert.match(loginPage, /No necesitas crear una empresa/);
   assert.match(loginPage, /href="\/crear-empresa"/);
-  assert.match(sharedInvitationPage, /La empresa y el rol vienen de la invitación pendiente/);
+  assert.match(sharedInvitationPage, /Revisa la empresa y el acceso asignado abajo/);
 });

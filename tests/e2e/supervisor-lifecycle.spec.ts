@@ -83,7 +83,7 @@ test("invitación de supervisor, sucursal y dispositivo completan su ciclo sin r
     await expect(inviteePage.getByRole("button", { name: "Confirmar invitación" })).toBeVisible();
     await inviteePage.getByRole("button", { name: "Confirmar invitación" }).click();
     await expect(inviteePage.getByRole("heading", { name: "Completar cuenta y aceptar invitación" })).toBeVisible();
-    await expect(inviteePage.getByText("Correo confirmado por Supabase Auth")).toBeVisible();
+    await expect(inviteePage.getByText("Correo confirmado por Supabase Auth", { exact: true })).toBeVisible();
     const password = "Qr7-" + randomUUID() + "-Aa9";
     await inviteePage.getByLabel("Nombre completo").fill("Supervisora Sintética QR");
     await inviteePage.getByLabel("Contraseña", { exact: true }).fill(password);
