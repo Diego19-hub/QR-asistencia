@@ -1,9 +1,10 @@
 import { redirect } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
-import { hasCompletedInvitationAccountSetup, INVITATION_FULL_NAME_MAX_LENGTH, INVITATION_FULL_NAME_MIN_LENGTH, INVITATION_PASSWORD_MAX_LENGTH, INVITATION_PASSWORD_MIN_LENGTH } from "@/lib/access/invitation-password";
-import { acceptInvitation, setInvitationPassword } from "./actions";
+import { hasCompletedInvitationAccountSetup, INVITATION_PASSWORD_MAX_LENGTH, INVITATION_PASSWORD_MIN_LENGTH } from "@/lib/access/invitation-password";
+import { acceptInvitation } from "./actions";
 import { LegalDocumentLinks } from "@/components/legal/legal-document-links";
+import { InvitationAccountSetupForm } from "@/components/access/invitation-account-setup-form";
 import { arePublicLegalDocumentsAvailable } from "@/lib/legal/public-documents";
 
 const roleNames: Record<string, string> = { supervisor: "Supervisor", employee: "Empleado" };
@@ -51,14 +52,7 @@ export default async function InvitationPage({ searchParams }: { searchParams: P
       {query.accepted ? <p role="status" className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Invitación aceptada.</p> : null}
       {query.setup === "complete" ? <p role="status" className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Cuenta configurada. Ahora acepta la invitación para activar el acceso a la empresa.</p> : null}
       {!emailVerified ? <p role="alert" className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Confirma primero el correo con el enlace de invitación recibido. Si venció o no llegó, solicita que reenvíen la invitación.</p> : null}
-      {needsPasswordSetup ? <form action={setInvitationPassword} className="mt-6 space-y-3 rounded-xl border border-blue-100 bg-blue-50 p-4">
-        <h2 className="text-sm font-semibold text-blue-950">Completa tu perfil de acceso</h2>
-        <p className="text-xs leading-5 text-blue-900">El nombre se guarda solo como dato de presentación. La contraseña se valida con la política vigente de Supabase Auth; nunca se envía a Owner ni se guarda en el perfil.</p>
-        <label className="block text-xs font-semibold text-slate-700">Nombre completo<input name="fullName" type="text" minLength={INVITATION_FULL_NAME_MIN_LENGTH} maxLength={INVITATION_FULL_NAME_MAX_LENGTH} autoComplete="name" required className="mt-1 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" defaultValue={typeof auth.user.user_metadata?.full_name === "string" ? auth.user.user_metadata.full_name : ""} /></label>
-        <label className="block text-xs font-semibold text-slate-700">Contraseña<input name="password" type="password" minLength={INVITATION_PASSWORD_MIN_LENGTH} maxLength={INVITATION_PASSWORD_MAX_LENGTH} autoComplete="new-password" required className="mt-1 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" /></label>
-        <label className="block text-xs font-semibold text-slate-700">Confirmar contraseña<input name="confirmation" type="password" minLength={INVITATION_PASSWORD_MIN_LENGTH} maxLength={INVITATION_PASSWORD_MAX_LENGTH} autoComplete="new-password" required className="mt-1 h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm" /></label>
-        <button disabled={!emailVerified} className="h-10 rounded-lg bg-blue-700 px-4 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">Guardar datos y continuar</button>
-      </form> : null}
+      {needsPasswordSetup && emailVerified ? <InvitationAccountSetupForm email={auth.user.email ?? ""} fullName={typeof auth.user.user_metadata?.full_name === "string" ? auth.user.user_metadata.full_name : ""} /> : null}
       <div className="mt-6 space-y-3">{invitations.map((invitation) => <form key={invitation.id} action={acceptInvitation} className="rounded-xl border border-slate-200 p-4">
         <input type="hidden" name="invitationId" value={invitation.id} />
         <p className="font-semibold text-slate-900">{invitation.companyName}</p>

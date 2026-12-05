@@ -36,35 +36,38 @@ export async function acceptInvitation(formData: FormData) {
 }
 
 export async function setInvitationPassword(formData: FormData) {
+  const returnTo = formData.get("returnTo") === "/invitacion/compartida" ? "/invitacion/compartida" : "/invitacion";
   const fullName = normalizeInvitationFullName(formData.get("fullName"));
-  const password = formData.get("password");
-  const confirmation = formData.get("confirmation");
-  if (!fullName) redirect("/invitacion?error=name");
-  if (typeof password !== "string" || typeof confirmation !== "string" || password !== confirmation) {
-    redirect("/invitacion?error=password-match");
+  const passwordValue = formData.get("password");
+  const confirmationValue = formData.get("confirmation");
+  if (!fullName) redirect(`${returnTo}?error=name`);
+  if (typeof passwordValue !== "string" || typeof confirmationValue !== "string" || passwordValue !== confirmationValue) {
+    redirect(`${returnTo}?error=password-match`);
   }
-  if (!isValidInvitationPassword(password, confirmation)) redirect("/invitacion?error=password");
+  if (!isValidInvitationPassword(passwordValue, confirmationValue)) redirect(`${returnTo}?error=password`);
+  const password: string = passwordValue;
+  const verifiedFullName: string = fullName;
 
   const supabase = await createClient();
   const { data: auth } = await supabase.auth.getUser();
   if (!auth.user) redirect("/login");
-  if (!auth.user.email || !auth.user.email_confirmed_at) redirect("/invitacion?error=email");
-  if (hasCompletedInvitationAccountSetup(auth.user.app_metadata?.access_setup_completed_at)) redirect("/invitacion?error=invalid");
+  const verifiedEmail = typeof auth.user.email === "string" ? auth.user.email.trim().toLowerCase() : "";
+  if (!verifiedEmail || !auth.user.email_confirmed_at) redirect(`${returnTo}?error=email`);
+  if (hasCompletedInvitationAccountSetup(auth.user.app_metadata?.access_setup_completed_at)) redirect(`${returnTo}?error=invalid`);
 
   const { data: pending, error: invitationError } = await supabase.rpc("list_my_pending_company_invitations");
   if (invitationError) redirect("/login?error=service");
-  const verifiedEmail = auth.user.email.trim().toLowerCase();
   const hasMatchingInvitation = Array.isArray(pending)
     && pending.some((invitation) => typeof invitation?.email === "string" && invitation.email.trim().toLowerCase() === verifiedEmail);
-  if (!hasMatchingInvitation) redirect("/invitacion?error=invitation");
+  if (!hasMatchingInvitation) redirect(`${returnTo}?error=invitation`);
 
   const admin = createAuthAdminClient();
   if (!admin) redirect("/login?error=service");
-  const { error: passwordError } = await supabase.auth.updateUser({ password, data: { full_name: fullName } });
-  if (passwordError) redirect("/invitacion?error=password-policy");
+  const { error: passwordError } = await supabase.auth.updateUser({ password, data: { full_name: verifiedFullName } });
+  if (passwordError) redirect(`${returnTo}?error=password-policy`);
   const { error } = await admin.auth.admin.updateUserById(auth.user.id, {
     app_metadata: { ...auth.user.app_metadata, access_setup_completed_at: new Date().toISOString() },
   });
-  if (error) redirect("/invitacion?error=setup-retry");
-  redirect("/invitacion?setup=complete");
+  if (error) redirect(`${returnTo}?error=setup-retry`);
+  redirect(`${returnTo}?setup=complete`);
 }

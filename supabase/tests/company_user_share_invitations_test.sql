@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(14);
+select plan(24);
 
 select has_column('public','company_user_invitations','share_token_hash','share invitation stores only an optional token hash');
 select ok((select c.relrowsecurity from pg_class c where c.oid='public.company_user_invitations'::regclass),'share tokens remain protected by invitation table RLS');
@@ -23,6 +23,26 @@ select matches(pg_get_functiondef('public.accept_company_user_share_invitation(t
   'share_token_hash','share acceptance checks the stored hash');
 select matches(pg_get_functiondef('public.list_company_user_access(uuid)'::regprocedure),
   'shareLinkCreated','authorized administration sees only whether a link exists');
+select ok(has_function_privilege('anon','public.preview_company_user_share_invitation(text)','EXECUTE'),'anonymous recipients can preview a share link before authentication');
+select ok(has_function_privilege('authenticated','public.preview_company_user_share_invitation(text)','EXECUTE'),'authenticated recipients can preview a share link');
+select ok(not exists (
+  select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+  where p.oid='public.preview_company_user_share_invitation(text)'::regprocedure and a.grantee=0 and a.privilege_type='EXECUTE'
+),'the preview function is not executable through PUBLIC');
+select ok((select p.prosecdef and p.proconfig @> array['search_path=""'] from pg_proc p
+  where p.oid='public.preview_company_user_share_invitation(text)'::regprocedure),'the narrowly scoped preview uses SECURITY DEFINER with an empty search_path');
+select matches(pg_get_functiondef('public.preview_company_user_share_invitation(text)'::regprocedure),
+  'share_token_hash','preview looks up only the stored bearer-token hash');
+select matches(pg_get_functiondef('public.preview_company_user_share_invitation(text)'::regprocedure),
+  'status = ''pending''','preview excludes invitations that are no longer pending');
+select matches(pg_get_functiondef('public.preview_company_user_share_invitation(text)'::regprocedure),
+  'expires_at > now','preview excludes expired invitations');
+select matches(pg_get_functiondef('public.preview_company_user_share_invitation(text)'::regprocedure),
+  'employee','preview permits employee invitations');
+select matches(pg_get_functiondef('public.preview_company_user_share_invitation(text)'::regprocedure),
+  'supervisor','preview permits supervisor invitations');
+select doesnt_match(pg_get_functiondef('public.preview_company_user_share_invitation(text)'::regprocedure),
+  'email','preview does not disclose the invited email address');
 
 select * from finish();
 rollback;

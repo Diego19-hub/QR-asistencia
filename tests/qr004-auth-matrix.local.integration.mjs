@@ -1309,6 +1309,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       ...(process.env.QR004_CHROME_BIN ? { QR004_CHROME_BIN: process.env.QR004_CHROME_BIN } : {}),
       ...(process.env.QR004_CHROME_NO_SANDBOX === "1" ? { QR004_CHROME_NO_SANDBOX: "1" } : {}),
       ...(process.env.QR058_RESPONSIVE_EVIDENCE_DIR ? { QR058_RESPONSIVE_EVIDENCE_DIR: process.env.QR058_RESPONSIVE_EVIDENCE_DIR } : {}),
+      ...(process.env.QR0561_EVIDENCE_DIR ? { QR0561_EVIDENCE_DIR: process.env.QR0561_EVIDENCE_DIR } : {}),
       QR005_BASE_URL: appUrl,
       QR005_SUPABASE_URL: apiUrl,
       QR005_MAILPIT_URL: mailpitUrl,

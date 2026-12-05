@@ -182,6 +182,7 @@ export function UserAccessManagement({ publicOrigin }: { publicOrigin: string | 
           onSubmit={(event) => void sendInvite(event)}
         />
         <InvitationList
+          companyName={company.companyName}
           invitations={data.invitations}
           shareLinks={shareLinks}
           busy={busy}
@@ -333,23 +334,23 @@ function InviteForm({ role, inviteEmail, employees, busy, onRoleChange, onEmailC
   );
 }
 
-type InvitationListProps = { invitations: Invitation[]; shareLinks: Record<string, string>; busy: string; onResend: (invitation: Invitation) => void; onRevoke: (invitation: Invitation) => void; onGenerateShareLink: (invitation: Invitation) => void; onCopyShareLink: (invitationId: string) => void };
+type InvitationListProps = { companyName: string; invitations: Invitation[]; shareLinks: Record<string, string>; busy: string; onResend: (invitation: Invitation) => void; onRevoke: (invitation: Invitation) => void; onGenerateShareLink: (invitation: Invitation) => void; onCopyShareLink: (invitationId: string) => void };
 
-function InvitationList({ invitations, shareLinks, busy, onResend, onRevoke, onGenerateShareLink, onCopyShareLink }: InvitationListProps) {
+function InvitationList({ companyName, invitations, shareLinks, busy, onResend, onRevoke, onGenerateShareLink, onCopyShareLink }: InvitationListProps) {
   if (!invitations.length) return null;
   return (
     <div className="mt-5">
       <h3 className="text-sm font-semibold text-slate-900">Invitaciones</h3>
       <div className="mt-2 divide-y divide-slate-100 rounded-xl border border-slate-200">
         {invitations.map((invitation) => (
-          <InvitationRow key={invitation.id} invitation={invitation} shareUrl={shareLinks[invitation.id]} busy={busy} onResend={onResend} onRevoke={onRevoke} onGenerateShareLink={onGenerateShareLink} onCopyShareLink={onCopyShareLink} />
+          <InvitationRow key={invitation.id} companyName={companyName} invitation={invitation} shareUrl={shareLinks[invitation.id]} busy={busy} onResend={onResend} onRevoke={onRevoke} onGenerateShareLink={onGenerateShareLink} onCopyShareLink={onCopyShareLink} />
         ))}
       </div>
     </div>
   );
 }
 
-function InvitationRow({ invitation, shareUrl, busy, onResend, onRevoke, onGenerateShareLink, onCopyShareLink }: { invitation: Invitation; shareUrl?: string; busy: string; onResend: InvitationListProps["onResend"]; onRevoke: InvitationListProps["onRevoke"]; onGenerateShareLink: InvitationListProps["onGenerateShareLink"]; onCopyShareLink: InvitationListProps["onCopyShareLink"] }) {
+function InvitationRow({ companyName, invitation, shareUrl, busy, onResend, onRevoke, onGenerateShareLink, onCopyShareLink }: { companyName: string; invitation: Invitation; shareUrl?: string; busy: string; onResend: InvitationListProps["onResend"]; onRevoke: InvitationListProps["onRevoke"]; onGenerateShareLink: InvitationListProps["onGenerateShareLink"]; onCopyShareLink: InvitationListProps["onCopyShareLink"] }) {
   const status = invitation.status === "pending"
     ? `Pendiente hasta ${new Date(invitation.expiresAt).toLocaleDateString("es-MX")}`
     : invitation.status === "accepted" ? "Aceptada" : invitation.status === "expired" ? "Vencida" : "Revocada";
@@ -371,7 +372,7 @@ function InvitationRow({ invitation, shareUrl, busy, onResend, onRevoke, onGener
             <input aria-label="Enlace individual de invitación" readOnly value={shareUrl} className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs text-slate-600" />
             <div className="flex gap-2">
               <button type="button" onClick={() => onCopyShareLink(invitation.id)} className="min-h-10 h-auto rounded-lg border border-slate-200 px-3 py-2 text-[11px] font-semibold leading-tight text-slate-700">Copiar enlace</button>
-              <a href={createWhatsAppShareUrl("Te invitaron a Asistencia QR. Abre este enlace, inicia sesión con el correo invitado o completa la invitación recibida por correo, y acepta el acceso asignado.", shareUrl)} target="_blank" rel="noreferrer" className="inline-flex min-h-10 h-auto items-center rounded-lg bg-emerald-700 px-3 py-2 text-[11px] font-semibold leading-tight text-white">Compartir por WhatsApp</a>
+              <a href={createWhatsAppShareUrl(`Te invitaron a ${companyName} en Asistencia QR con acceso de ${roleName[invitation.role]}. Abre el enlace, confirma tu correo y completa tu incorporación.`, shareUrl)} target="_blank" rel="noreferrer" className="inline-flex min-h-10 h-auto items-center rounded-lg bg-emerald-700 px-3 py-2 text-[11px] font-semibold leading-tight text-white">Compartir por WhatsApp</a>
             </div>
           </div> : invitation.shareLinkCreated ? <p className="max-w-lg text-[11px] text-amber-700">El enlace se muestra solo una vez. Regénéralo para copiar o compartir; el anterior dejará de funcionar.</p> : null}
         </div>
