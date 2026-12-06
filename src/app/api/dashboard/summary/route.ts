@@ -71,7 +71,7 @@ export async function GET(request: Request) {
   const incidentSessions = new Set((incompleteBreaks ?? []).map((item) => item.session_id));
   for (const session of relevantDaySessions) {
     const localToday = dateInTimeZone(now, session.timezone);
-    if (session.status === "open" && session.local_work_date < localToday) incidentSessions.add(session.id);
+    if ((session.status === "open" && session.local_work_date < localToday) || session.status === "pending_review") incidentSessions.add(session.id);
   }
 
   const recentSessionIds = [...new Set((recentEvents ?? []).map((event) => event.session_id))];

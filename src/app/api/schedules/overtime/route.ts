@@ -17,7 +17,7 @@ export async function GET(request: Request) {
   const from = params.get("from") ?? dateForRange(new Date(`${to}T12:00:00Z`), -29);
   if (!dateSchema.safeParse(from).success || !dateSchema.safeParse(to).success || from > to) return apiError("invalid_overtime_range", "Selecciona un rango de fechas válido.", 400);
   const { data: totals, error: totalsError } = await scope.supabase.from("attendance_session_totals")
-    .select("session_id,employee_id,local_work_date,scheduled_minutes,presence_minutes,all_break_minutes,non_work_break_minutes,effective_work_minutes,schedule_delta_minutes,detected_overtime_minutes")
+    .select("session_id,employee_id,local_work_date,scheduled_minutes,presence_minutes,all_break_minutes,non_work_break_minutes,effective_work_minutes,schedule_delta_minutes,detected_overtime_minutes,pending_review")
     .eq("company_id", scope.company.companyId).gte("local_work_date", from).lte("local_work_date", to)
     .order("local_work_date", { ascending: false }).limit(1000);
   if (totalsError) return apiError("overtime_totals_lookup_failed", "No fue posible consultar el tiempo excedente registrado.", 503);
@@ -61,12 +61,13 @@ export async function GET(request: Request) {
     const overtimeSettings = (rule?.settings as Record<string, unknown> | null)?.overtime as Record<string, unknown> | undefined;
     const configuredThreshold = Number(overtimeSettings?.thresholdMinutes ?? 0);
     const threshold = Number.isFinite(configuredThreshold) ? Math.max(0, configuredThreshold) : 0;
-    const recordedMinutes = assessment?.detected_minutes ?? total.detected_overtime_minutes ?? 0;
+    const recordedMinutes = total.pending_review ? 0 : assessment?.detected_minutes ?? total.detected_overtime_minutes ?? 0;
     const detectedMinutes = overtimeSettings?.detectionEnabled === false ? 0 : Math.max(0, recordedMinutes - threshold);
     const recognizedMinutes = Math.min(detectedMinutes, approvedMinutes);
     return {
       ...total,
       status: session?.status ?? "unknown",
+      pendingReview: total.pending_review === true,
       hasIncompleteBreaks: incompleteSessionIds.has(total.session_id),
       timezone: session?.timezone ?? null,
       startedAt: session?.started_at ?? null,

@@ -5,6 +5,7 @@ import { getAttendanceStatus, hasAttendanceIncident } from "../src/lib/attendanc
 
 test("an open shift is shown as in progress, even when it has no configured schedule", () => {
   assert.equal(getAttendanceStatus({ status: "open", incompleteBreaks: false, scheduledMinutes: null }), "open");
+  assert.equal(getAttendanceStatus({ status: "pending_review", incompleteBreaks: false, scheduledMinutes: 480 }), "pending_review");
 });
 
 test("closed shifts distinguish incomplete breaks, missing schedules, and complete shifts", () => {
@@ -20,4 +21,5 @@ test("incident filters include a missing schedule, incomplete break, lateness, o
   assert.equal(hasAttendanceIncident({ ...normal, incompleteBreaks: true }), true);
   assert.equal(hasAttendanceIncident({ ...normal, latenessMinutes: 1 }), true);
   assert.equal(hasAttendanceIncident({ ...normal, earlyDepartureMinutes: 1 }), true);
+  assert.equal(hasAttendanceIncident({ ...normal, status: "pending_review" }), true);
 });

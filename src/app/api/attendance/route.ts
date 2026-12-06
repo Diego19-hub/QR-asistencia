@@ -65,7 +65,7 @@ export async function GET(request: Request) {
     return apiError("attendance_branch_forbidden", "La sucursal no pertenece a esta empresa o está inactiva.", 403);
   }
 
-  const sessions: Array<{ id: string; employee_id: string; branch_id: string; local_work_date: string; timezone: string; status: "open" | "closed"; started_at: string; ended_at: string | null; scheduled_start_at: string | null; scheduled_end_at: string | null; assignment_id: string | null }> = [];
+  const sessions: Array<{ id: string; employee_id: string; branch_id: string; local_work_date: string; timezone: string; status: "open" | "closed" | "pending_review"; started_at: string; ended_at: string | null; scheduled_start_at: string | null; scheduled_end_at: string | null; assignment_id: string | null }> = [];
   let scanPosition = decodedCursor ? { localWorkDate: decodedCursor.localWorkDate, id: decodedCursor.id } : null;
   let scanCount = 0;
   let exhausted = false;
@@ -79,7 +79,8 @@ export async function GET(request: Request) {
     if (scanPosition) query = query.or(`local_work_date.lt.${scanPosition.localWorkDate},and(local_work_date.eq.${scanPosition.localWorkDate},id.lt.${scanPosition.id})`);
     if (branchId) query = query.eq("branch_id", branchId);
     if (employeeId) query = query.eq("employee_id", employeeId);
-    if (status === "open" || status === "closed") query = query.eq("status", status);
+    if (status === "open") query = query.in("status", ["open", "pending_review"]);
+    else if (status === "closed") query = query.eq("status", status);
     const { data: fetchedSessions, error: sessionsError } = await query;
     if (sessionsError) return apiError("attendance_sessions_failed", "No fue posible consultar las jornadas.", 503);
     const rawSessions = fetchedSessions ?? [];
@@ -115,19 +116,17 @@ export async function GET(request: Request) {
   const employeeOptionsQuery = includeEmployeeOptions
     ? scope.supabase.from("employees").select("id,employee_number,first_name,last_name,branch_id").eq("company_id", scope.company.companyId).order("first_name").order("id").limit(1001)
     : Promise.resolve({ data: [], error: null });
-  const [{ data: totals, error: totalsError }, { data: employees, error: employeesError }, { data: breaks, error: breaksError }, employeeOptionsResult] = await Promise.all([
-    sessionIds.length ? scope.supabase.from("attendance_session_totals").select("session_id,employee_id,local_work_date,timezone,scheduled_minutes,presence_minutes,all_break_minutes,non_work_break_minutes,effective_work_minutes,schedule_delta_minutes,lateness_minutes,early_departure_minutes,detected_overtime_minutes").eq("company_id", scope.company.companyId).in("session_id", sessionIds) : Promise.resolve({ data: [], error: null }),
+  const [{ data: totals, error: totalsError }, { data: employees, error: employeesError }, employeeOptionsResult] = await Promise.all([
+    sessionIds.length ? scope.supabase.from("attendance_session_totals").select("session_id,employee_id,local_work_date,timezone,status,started_at,ended_at,scheduled_minutes,presence_minutes,all_break_minutes,non_work_break_minutes,effective_work_minutes,schedule_delta_minutes,lateness_minutes,early_departure_minutes,detected_overtime_minutes,has_incomplete_breaks,pending_review,applied_resolution_id,effective_events,effective_breaks,origin_kind").eq("company_id", scope.company.companyId).in("session_id", sessionIds) : Promise.resolve({ data: [], error: null }),
     employeeIds.length ? scope.supabase.from("employees").select("id,employee_number,first_name,last_name,active").eq("company_id", scope.company.companyId).in("id", employeeIds) : Promise.resolve({ data: [], error: null }),
-    sessionIds.length ? scope.supabase.from("attendance_breaks").select("session_id,is_incomplete").eq("company_id", scope.company.companyId).in("session_id", sessionIds).eq("is_incomplete", true) : Promise.resolve({ data: [], error: null }),
     employeeOptionsQuery,
   ]);
   if (totalsError) return apiError("attendance_totals_failed", "No fue posible consultar los cálculos de asistencia.", 503);
-  if (employeesError || breaksError || employeeOptionsResult.error) return apiError("attendance_details_failed", "No fue posible cargar el detalle de las jornadas.", 503);
+  if (employeesError || employeeOptionsResult.error) return apiError("attendance_details_failed", "No fue posible cargar el detalle de las jornadas.", 503);
 
   const sessionById = new Map(pageSessions.map((item) => [item.id, item]));
   const sessionOrder = new Map(pageSessions.map((item, index) => [item.id, index]));
   const employeeById = new Map((employees ?? []).map((item) => [item.id, item]));
-  const incompleteSessionIds = new Set((breaks ?? []).map((item) => item.session_id));
   const visibleTotals = totals ?? [];
   const employeeOptions = (employeeOptionsResult.data ?? []).slice(0, 1000);
   const branchById = new Map((branches ?? []).map((branch) => [branch.id, branch]));
@@ -136,14 +135,21 @@ export async function GET(request: Request) {
     const employee = employeeById.get(total.employee_id);
     if (!session || !employee) return [];
     const branch = branchById.get(session.branch_id);
-    const incomplete = incompleteSessionIds.has(total.session_id);
+    const incomplete = total.has_incomplete_breaks;
     return [{
       ...total,
       branchId: session.branch_id,
       branchName: branch?.name ?? "Sucursal",
-      status: session.status,
-      startedAt: session.started_at,
-      endedAt: session.ended_at,
+      status: total.applied_resolution_id ? "closed" : session.status,
+      startedAt: total.started_at,
+      endedAt: total.ended_at,
+      originalStartedAt: session.started_at,
+      originalEndedAt: session.ended_at,
+      correctionApplied: Boolean(total.applied_resolution_id),
+      sourceKind: total.origin_kind === "agreed_correction" ? "agreed_correction" : "qr_scan",
+      appliedResolutionId: total.applied_resolution_id,
+      effectiveEvents: total.effective_events,
+      effectiveBreaks: total.effective_breaks,
       scheduledStartAt: session.scheduled_start_at,
       scheduledEndAt: session.scheduled_end_at,
       assignmentId: session.assignment_id,
@@ -154,22 +160,20 @@ export async function GET(request: Request) {
     }];
   });
   const items = mappedItems.filter((item) => {
-    if (status === "incomplete") return item.classification === "incomplete";
+    if (status === "incomplete") return item.classification === "incomplete" || item.classification === "pending_review";
     if (status === "unscheduled") return item.classification === "unscheduled";
-    if (status === "incidents") return hasAttendanceIncident({ incompleteBreaks: item.hasIncompleteBreaks, scheduledMinutes: item.scheduled_minutes, latenessMinutes: item.lateness_minutes, earlyDepartureMinutes: item.early_departure_minutes });
+    if (status === "incidents") return hasAttendanceIncident({ status: item.status, incompleteBreaks: item.hasIncompleteBreaks, scheduledMinutes: item.scheduled_minutes, latenessMinutes: item.lateness_minutes, earlyDepartureMinutes: item.early_departure_minutes });
     return true;
   }).sort((left, right) => (sessionOrder.get(left.session_id) ?? 0) - (sessionOrder.get(right.session_id) ?? 0));
-  const incidents = items.filter((item) => hasAttendanceIncident({ incompleteBreaks: item.hasIncompleteBreaks, scheduledMinutes: item.scheduled_minutes, latenessMinutes: item.lateness_minutes, earlyDepartureMinutes: item.early_departure_minutes })).length;
-
   return Response.json({ from: resolvedFrom, to, today: defaultTo, branches: (branches ?? []).filter((branch) => branch.active), employees: employeeOptions.map((item) => ({ id: item.id, employeeNumber: item.employee_number, name: `${item.first_name} ${item.last_name}`, branchId: item.branch_id })), employeeOptionsTruncated: includeEmployeeOptions && (employeeOptionsResult.data ?? []).length > employeeOptions.length, truncated: hasMore, pagination: { pageSize, hasMore, nextCursor }, items,
     summary: {
       sessions: items.length,
       employees: new Set(items.map((item) => item.employee.id)).size,
       open: items.filter((item) => item.classification === "open").length,
       closed: items.filter((item) => item.status === "closed").length,
-      incomplete: items.filter((item) => item.hasIncompleteBreaks).length,
+      incomplete: items.filter((item) => item.status === "pending_review" || item.hasIncompleteBreaks).length,
       unscheduled: items.filter((item) => item.classification === "unscheduled").length,
-      incidents,
+      incidents: items.filter((item) => hasAttendanceIncident({ status: item.status, incompleteBreaks: item.hasIncompleteBreaks, scheduledMinutes: item.scheduled_minutes, latenessMinutes: item.lateness_minutes, earlyDepartureMinutes: item.early_departure_minutes })).length,
       presenceMinutes: items.reduce((sum, item) => sum + item.presence_minutes, 0),
       effectiveMinutes: items.reduce((sum, item) => sum + item.effective_work_minutes, 0),
     },

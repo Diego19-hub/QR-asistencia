@@ -27,6 +27,7 @@ export type ReportRow = {
   branchName: string;
   workDate: string;
   timezone: string;
+  originKind?: "qr_scan" | "agreed_correction";
   scheduledStartAt: string | null;
   scheduledEndAt: string | null;
   scheduledMinutes: number | null;
@@ -34,6 +35,10 @@ export type ReportRow = {
   mealStart: string | null;
   mealEnd: string | null;
   clockOut: string | null;
+  originalClockIn?: string | null;
+  originalMealStart?: string | null;
+  originalMealEnd?: string | null;
+  originalClockOut?: string | null;
   presenceMinutes: number;
   paidBreakMinutes: number;
   unpaidBreakMinutes: number;
@@ -44,6 +49,12 @@ export type ReportRow = {
   detectedOvertimeMinutes: number | null;
   approvedOvertimeMinutes: number;
   status: "open" | "closed";
+  pendingReview: boolean;
+  correctionApplied: boolean;
+  appliedResolutionId: string | null;
+  resolutionVersion: number | null;
+  resolutionAppliedAt: string | null;
+  resolutionImpact: string | null;
   incomplete: boolean;
   unscheduled: boolean;
   incidents: string[];
@@ -53,7 +64,7 @@ export type ReportSummary = {
   employees: number; sessions: number; presenceMinutes: number; effectiveMinutes: number;
   paidBreakMinutes: number; unpaidBreakMinutes: number; latenessMinutes: number;
   earlyDepartureMinutes: number; detectedOvertimeMinutes: number; approvedOvertimeMinutes: number;
-  incomplete: number; open: number; incidents: number;
+  incomplete: number; open: number; pendingReview: number; incidents: number;
 };
 
 export type ReportAnalytics = {
@@ -112,7 +123,7 @@ export async function loadReport(request: Request): Promise<ReportResult> {
     scope.supabase.from("branches").select("id,name,timezone").eq("company_id", scope.company.companyId).order("name"),
     fetchAllCursorPages(async ({ afterId, pageSize, countOnly }) => {
       const options = countOnly || afterId === null ? { count: "exact" as const, head: countOnly } : undefined;
-      let query = scope.supabase.from("employees").select("id,employee_number,first_name,last_name,branch_id", options)
+      let query = scope.supabase.from("employees").select("id,employee_number,first_name,last_name,branch_id,active", options)
         .eq("company_id", scope.company.companyId);
       if (countOnly) return query;
       if (afterId) query = query.gt("id", afterId);
@@ -131,7 +142,7 @@ export async function loadReport(request: Request): Promise<ReportResult> {
   const allTotals: Record<string, unknown>[] = [];
   for (let start = 0; start <= MAX_ROWS; start += 1000) {
     let query = scope.supabase.from("attendance_session_totals")
-      .select("company_id,session_id,employee_id,branch_id,local_work_date,timezone,status,started_at,ended_at,scheduled_start_at,scheduled_end_at,scheduled_minutes,presence_minutes,all_break_minutes,non_work_break_minutes,effective_work_minutes,lateness_minutes,early_departure_minutes,detected_overtime_minutes,has_incomplete_breaks")
+      .select("company_id,session_id,employee_id,branch_id,local_work_date,timezone,status,started_at,ended_at,scheduled_start_at,scheduled_end_at,scheduled_minutes,presence_minutes,all_break_minutes,non_work_break_minutes,effective_work_minutes,lateness_minutes,early_departure_minutes,detected_overtime_minutes,has_incomplete_breaks,pending_review,applied_resolution_id,resolution_version,resolution_applied_at,resolution_impact,effective_events,effective_breaks,origin_kind")
       .eq("company_id", scope.company.companyId).gte("local_work_date", from).lte("local_work_date", to)
       .order("local_work_date", { ascending: false }).order("started_at", { ascending: false }).order("session_id", { ascending: true }).range(start, start + 999);
     if (branchId) query = query.eq("branch_id", branchId);
@@ -176,16 +187,26 @@ export async function loadReport(request: Request): Promise<ReportResult> {
     const breaks = breaksBySession.get(id) ?? [];
     const sessionEvents = eventsBySession.get(id) ?? [];
     const sortedEvents = [...sessionEvents].sort((a, b) => String(a.occurred_at).localeCompare(String(b.occurred_at)));
-    const byType = (type: string) => sortedEvents.find((event) => event.event_type === type)?.occurred_at as string | undefined;
-    const withRules: (Record<string, unknown> & { rule: { code: string; name: string } | null })[] = breaks.map((item) => ({
+    const byType = (events: typeof sortedEvents, type: string) => events.find((event) => event.event_type === type)?.occurred_at as string | undefined;
+    const correctionApplied = typeof total.applied_resolution_id === "string";
+    const projectedEvents = correctionApplied && Array.isArray(total.effective_events)
+      ? (total.effective_events as { event_type: string; occurred_at: string }[])
+      : sortedEvents;
+    const projectedBreaks = correctionApplied && Array.isArray(total.effective_breaks)
+      ? (total.effective_breaks as { started_at: string; ended_at: string | null; is_incomplete?: boolean; counts_as_work: boolean; break_rule_id?: string | null }[])
+      : breaks;
+    const originalMealBreak = breaks.find((item) => /meal|comida/i.test(`${ruleById.get(String(item.break_rule_id))?.code ?? ""} ${ruleById.get(String(item.break_rule_id))?.name ?? ""}`)) ?? breaks[0];
+    const withRules: (Record<string, unknown> & { rule: { code: string; name: string } | null })[] = projectedBreaks.map((item) => ({
       ...item,
       rule: item.break_rule_id ? ruleById.get(String(item.break_rule_id)) as { code: string; name: string } | undefined ?? null : null,
     }));
     const mealBreak = withRules.find((item) => /meal|comida/i.test(`${item.rule?.code ?? ""} ${item.rule?.name ?? ""}`)) ?? withRules[0];
-    const incomplete = total.status === "open" || breaks.some((item) => item.is_incomplete || (item.started_at && !item.ended_at));
+    const pendingReview = total.pending_review === true;
+    const incomplete = total.status === "open" || pendingReview || withRules.some((item) => item.is_incomplete || (item.started_at && !item.ended_at));
     const approved = (authBySession.get(id) ?? []).filter((item) => item.status === "approved").reduce((sum, item) => sum + Number(item.minutes), 0);
     const incidents: string[] = [];
-    if (incomplete) incidents.push(total.status === "open" ? "Jornada abierta" : "Descanso incompleto");
+    if (pendingReview) incidents.push("Jornada pendiente de revisión");
+    else if (incomplete) incidents.push(pendingReview ? "Pendiente de revisión" : total.status === "open" ? "Jornada en curso" : "Descanso incompleto");
     if (total.scheduled_minutes === null) incidents.push("Sin horario programado");
     if (Number(total.lateness_minutes ?? 0) > 0) incidents.push("Retardo");
     if (Number(total.early_departure_minutes ?? 0) > 0) incidents.push("Salida anticipada");
@@ -194,11 +215,16 @@ export async function loadReport(request: Request): Promise<ReportResult> {
       sessionId: id, employeeId: emp.id, employeeNumber: emp.employee_number,
       employeeName: `${emp.first_name} ${emp.last_name}`, branchId: branch.id, branchName: branch.name,
       workDate: String(total.local_work_date), timezone: String(total.timezone),
+      originKind: total.origin_kind === "agreed_correction" ? "agreed_correction" : "qr_scan",
       scheduledStartAt: total.scheduled_start_at as string | null, scheduledEndAt: total.scheduled_end_at as string | null,
       scheduledMinutes: total.scheduled_minutes as number | null,
-      clockIn: byType("clock_in") ?? total.started_at as string | null,
+      clockIn: byType(projectedEvents, "clock_in") ?? total.started_at as string | null,
       mealStart: (mealBreak?.started_at as string | null | undefined) ?? null, mealEnd: (mealBreak?.ended_at as string | null | undefined) ?? null,
-      clockOut: (total.ended_at as string | null) ?? byType("clock_out") ?? null,
+      clockOut: (correctionApplied ? byType(projectedEvents, "clock_out") : total.ended_at as string | null) ?? byType(projectedEvents, "clock_out") ?? null,
+      originalClockIn: byType(sortedEvents, "clock_in") ?? null,
+      originalMealStart: (originalMealBreak?.started_at as string | null | undefined) ?? null,
+      originalMealEnd: (originalMealBreak?.ended_at as string | null | undefined) ?? null,
+      originalClockOut: byType(sortedEvents, "clock_out") ?? null,
       presenceMinutes: Number(total.presence_minutes),
       paidBreakMinutes: Math.max(0, Number(total.all_break_minutes) - Number(total.non_work_break_minutes)),
       unpaidBreakMinutes: Number(total.non_work_break_minutes), allBreakMinutes: Number(total.all_break_minutes),
@@ -206,9 +232,14 @@ export async function loadReport(request: Request): Promise<ReportResult> {
       latenessMinutes: total.lateness_minutes as number | null,
       earlyDepartureMinutes: total.early_departure_minutes as number | null,
       detectedOvertimeMinutes: total.status === "open" ? null : total.detected_overtime_minutes as number | null, approvedOvertimeMinutes: approved,
-      status: total.status as "open" | "closed", incomplete, unscheduled: total.scheduled_minutes === null, incidents,
+      status: total.status as "open" | "closed", pendingReview, incomplete, unscheduled: total.scheduled_minutes === null, incidents,
+      employeeActive: emp.active,
+      correctionApplied, appliedResolutionId: typeof total.applied_resolution_id === "string" ? total.applied_resolution_id : null,
+      resolutionVersion: typeof total.resolution_version === "number" ? total.resolution_version : null,
+      resolutionAppliedAt: typeof total.resolution_applied_at === "string" ? total.resolution_applied_at : null,
+      resolutionImpact: typeof total.resolution_impact === "string" ? total.resolution_impact : null,
     };
-    if (filters.status === "open" && row.status !== "open") return [];
+    if (filters.status === "open" && (row.status !== "open" || row.pendingReview)) return [];
     if (filters.status === "closed" && (row.status !== "closed" || incomplete)) return [];
     if (filters.status === "incomplete" && !incomplete) return [];
     return [row];
@@ -224,7 +255,8 @@ export async function loadReport(request: Request): Promise<ReportResult> {
     paidBreakMinutes: sum(mapped, (item) => item.paidBreakMinutes), unpaidBreakMinutes: sum(mapped, (item) => item.unpaidBreakMinutes),
     latenessMinutes: sum(mapped, (item) => item.latenessMinutes ?? 0), earlyDepartureMinutes: sum(mapped, (item) => item.earlyDepartureMinutes ?? 0),
     detectedOvertimeMinutes: sum(mapped, (item) => item.detectedOvertimeMinutes ?? 0), approvedOvertimeMinutes: sum(mapped, (item) => item.approvedOvertimeMinutes),
-    incomplete: mapped.filter((item) => item.incomplete).length, open: mapped.filter((item) => item.status === "open").length,
+    incomplete: mapped.filter((item) => item.incomplete).length, open: mapped.filter((item) => item.status === "open" && !item.pendingReview).length,
+    pendingReview: mapped.filter((item) => item.pendingReview).length,
     incidents: mapped.filter((item) => item.incidents.length > 0).length,
   };
   const dayMap = new Map<string, { effectiveMinutes: number; scheduledMinutes: number }>();
@@ -282,7 +314,7 @@ function sum(items: ReportRow[], value: (item: ReportRow) => number) {
 }
 
 function emptySummary(): ReportSummary {
-  return { employees: 0, sessions: 0, presenceMinutes: 0, effectiveMinutes: 0, paidBreakMinutes: 0, unpaidBreakMinutes: 0, latenessMinutes: 0, earlyDepartureMinutes: 0, detectedOvertimeMinutes: 0, approvedOvertimeMinutes: 0, incomplete: 0, open: 0, incidents: 0 };
+  return { employees: 0, sessions: 0, presenceMinutes: 0, effectiveMinutes: 0, paidBreakMinutes: 0, unpaidBreakMinutes: 0, latenessMinutes: 0, earlyDepartureMinutes: 0, detectedOvertimeMinutes: 0, approvedOvertimeMinutes: 0, incomplete: 0, open: 0, pendingReview: 0, incidents: 0 };
 }
 
 export function reportResponseError(result: Extract<ReportResult, { ok: false }>) {

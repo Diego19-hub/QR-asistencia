@@ -120,7 +120,7 @@ test("calendario laboral recorre filtros y detalle con APIs reales locales", asy
   await page.getByRole("button", { name: "Volver a registros" }).click();
   await page.getByRole("button", { name: "Movimientos originales" }).click();
   await page.getByRole("button", { name: "Ver eventos originales" }).first().click();
-  await expect(page.getByRole("heading", { name: "Movimientos registrados" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Movimientos originales" })).toBeVisible();
   await expect(page.getByText("Entrada", { exact: true })).toBeVisible();
   await expect(page.getByText("Salida", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Cerrar expediente" })).toBeVisible();

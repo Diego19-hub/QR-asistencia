@@ -27,6 +27,7 @@ const passwordRecoveryE2eOnly = e2eOnly && /recuperación de contraseña/i.test(
 const attendanceCalendarE2eOnly = e2eOnly && /calendario laboral recorre filtros/i.test(e2eGrep ?? "");
 const attendancePersonalHistoryE2eOnly = e2eOnly && /historial personal del trabajador/i.test(e2eGrep ?? "");
 const attendanceCorrectionsE2eOnly = e2eOnly && /corrección y disputa recorren/i.test(e2eGrep ?? "");
+const attendanceCorrectionAgreementE2eOnly = e2eOnly && /QR-065/i.test(e2eGrep ?? "");
 const autonomousTerminalE2eOnly = e2eOnly && /terminal autónoma/i.test(e2eGrep ?? "")
   && /(registra asistencias|suspende captura offline)/i.test(e2eGrep ?? "");
 const autonomousTerminalOfflineE2eOnly = e2eOnly && /terminal autónoma conserva capturas offline/i.test(e2eGrep ?? "");
@@ -79,6 +80,7 @@ const generalSuites = [
   "attendance_adjustment_safety_test.sql",
   "attendance_immutability_test.sql",
   "attendance_disputes_test.sql",
+  "attendance_correction_agreements_test.sql",
   "attendance_pin_lockout_test.sql",
   "employee_portal_rls_behavior_test.sql",
   "company_user_access_behavior_test.sql",
@@ -114,7 +116,7 @@ const companySensitiveDataSuites = [
   "company_employee_sensitive_data_test.sql",
 ];
 const employeeCredentialRecoverySuites = ["employee_credentials_test.sql"];
-const attendanceImmutabilitySuites = ["attendance_integrity_test.sql", "attendance_adjustment_safety_test.sql", "schedule_integrity_test.sql", "attendance_immutability_test.sql", "attendance_disputes_test.sql"];
+const attendanceImmutabilitySuites = ["attendance_integrity_test.sql", "attendance_adjustment_safety_test.sql", "schedule_integrity_test.sql", "attendance_immutability_test.sql", "attendance_disputes_test.sql", "attendance_correction_agreements_test.sql"];
 const attendanceObligationSuites = ["attendance_obligations_test.sql", "schedule_integrity_test.sql"];
 const attendanceObligationExpected = new Map([["attendance_obligations_test.sql", 43], ["schedule_integrity_test.sql", 63]]);
 const attendanceClassificationSuites = ["attendance_classification_test.sql", "attendance_obligations_test.sql", "schedule_integrity_test.sql"];
@@ -168,7 +170,7 @@ function safeCli(args, timeout = 900_000) {
       .replace(/sb_(?:publishable|secret)_[A-Za-z0-9_-]+/gi, "[supabase-key]")
       .replace(/(?:SUPABASE_SERVICE_ROLE_KEY|NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY|ANON_KEY|SERVICE_ROLE_KEY)\s*=\s*[^\s,]+/gi, "[credential-assignment]")
       .replace(/(?:service_role|anon|publishable)[=: ]+[A-Za-z0-9_.-]{24,}/gi, "[credential]")
-      .split(/\r?\n/).filter(Boolean).slice(0, 30).join(" | ").slice(0, 4000);
+      .split(/\r?\n/).filter(Boolean).slice(-30).join(" | ").slice(0, 4000);
     throw new Error(`isolated local Supabase command failed (${args.slice(0, 3).join(" ")}): ${detail || "no diagnostic"}`);
   }
 }
@@ -260,9 +262,11 @@ async function runAttendanceConcurrencyCheck() {
   const localDatabaseUrl = values.DB_URL;
   localUrl(localDatabaseUrl, "attendance race database URL");
   const pool = new pg.Pool({ connectionString: localDatabaseUrl, max: 2 });
-  const [companyId, branchId, employeeId, userId, membershipId, deviceId, idempotencyKey] = Array.from({ length: 7 }, () => randomUUID());
+  const [companyId, branchId, employeeId, userId, membershipId, deviceId, secondDeviceId, firstIdempotencyKey, secondIdempotencyKey,
+    noSourceEmployeeId, noSourceEmployeeUserId, noSourceMembershipId] = Array.from({ length: 12 }, () => randomUUID());
   const qrToken = randomBytes(32).toString("base64url");
   const deviceToken = randomBytes(32).toString("base64url");
+  const secondDeviceToken = randomBytes(32).toString("base64url");
   try {
     const client = await pool.connect();
     try {
@@ -270,15 +274,20 @@ async function runAttendanceConcurrencyCheck() {
       await client.query("INSERT INTO public.companies(id,name,legal_name,require_employee_pin) VALUES($1::uuid,'Disposable attendance race '||$1::uuid::text,'Synthetic race tenant',false)", [companyId]);
       await client.query("INSERT INTO public.branches(id,company_id,name,timezone) VALUES($1,$2,'Synthetic race branch','UTC')", [branchId, companyId]);
       await client.query("INSERT INTO auth.users(id,aud,role,email,encrypted_password,email_confirmed_at,created_at,updated_at) VALUES($1,'authenticated','authenticated',$2,'','now()','now()','now()')", [userId, `attendance-race-${userId}@example.invalid`]);
+      await client.query("INSERT INTO auth.users(id,aud,role,email,encrypted_password,email_confirmed_at,created_at,updated_at) VALUES($1,'authenticated','authenticated',$2,'','now()','now()','now()')", [noSourceEmployeeUserId, `attendance-no-source-race-${noSourceEmployeeUserId}@example.invalid`]);
       await client.query("INSERT INTO public.employees(id,company_id,branch_id,employee_number,first_name,last_name) VALUES($1,$2,$3,$4,'Synthetic','Race')", [employeeId, companyId, branchId, `RACE-${employeeId}`]);
+      await client.query("INSERT INTO public.employees(id,company_id,branch_id,employee_number,first_name,last_name,auth_user_id) VALUES($1,$2,$3,$4,'Synthetic','NoSourceRace',$5)", [noSourceEmployeeId, companyId, branchId, `NO-SOURCE-${noSourceEmployeeId}`, noSourceEmployeeUserId]);
       await client.query("SET LOCAL ROLE service_role");
       await client.query("SELECT set_config('request.jwt.claim.role','service_role',true),set_config('request.jwt.claims','{\"role\":\"service_role\"}',true)");
       await client.query("INSERT INTO public.company_memberships(id,company_id,user_id,role,active) VALUES($1,$2,$3,'supervisor',true)", [membershipId, companyId, userId]);
+      await client.query("INSERT INTO public.company_memberships(id,company_id,user_id,role,active) VALUES($1,$2,$3,'employee',true)", [noSourceMembershipId, companyId, noSourceEmployeeUserId]);
       await client.query("RESET ROLE");
       await client.query("INSERT INTO public.supervisors(company_id,membership_id) VALUES($1,$2)", [companyId, membershipId]);
       await client.query("INSERT INTO public.supervisor_branches(company_id,membership_id,branch_id) VALUES($1,$2,$3)", [companyId, membershipId, branchId]);
       await client.query("INSERT INTO public.authorized_devices(id,company_id,branch_id,membership_id,label) VALUES($1,$2,$3,$4,'Disposable race device')", [deviceId, companyId, branchId, membershipId]);
       await client.query("INSERT INTO private.device_token_hashes(device_id,token_hash) VALUES($1,extensions.digest(convert_to($2,'UTF8'),'sha256'))", [deviceId, deviceToken]);
+      await client.query("INSERT INTO public.authorized_devices(id,company_id,branch_id,membership_id,label) VALUES($1,$2,$3,$4,'Disposable second race device')", [secondDeviceId, companyId, branchId, membershipId]);
+      await client.query("INSERT INTO private.device_token_hashes(device_id,token_hash) VALUES($1,extensions.digest(convert_to($2,'UTF8'),'sha256'))", [secondDeviceId, secondDeviceToken]);
       await client.query("INSERT INTO private.employee_qr_tokens(employee_id,token_hash) VALUES($1,extensions.digest(convert_to($2,'UTF8'),'sha256'))", [employeeId, qrToken]);
       await client.query("COMMIT");
     } catch (error) {
@@ -289,7 +298,7 @@ async function runAttendanceConcurrencyCheck() {
     let ready = 0;
     let releaseStart;
     const startGate = new Promise((resolveGate) => { releaseStart = resolveGate; });
-    const requestClockIn = async () => {
+    const requestClockIn = async (credential, key) => {
       const connection = await pool.connect();
       try {
         await connection.query("BEGIN");
@@ -300,7 +309,7 @@ async function runAttendanceConcurrencyCheck() {
         await startGate;
         const { rows: [{ result }] } = await connection.query(
           "SELECT public.confirm_employee_attendance($1::uuid,$2::text,NULL,$3::text,'clock_in'::public.attendance_event_type,$4::uuid,NULL) AS result",
-          [companyId, qrToken, deviceToken, idempotencyKey],
+          [companyId, qrToken, credential, key],
         );
         await connection.query("COMMIT");
         return { result };
@@ -309,12 +318,16 @@ async function runAttendanceConcurrencyCheck() {
         return { error };
       } finally { connection.release(); }
     };
-    const [first, second] = await Promise.all([requestClockIn(), requestClockIn()]);
+    const [first, second] = await Promise.all([
+      requestClockIn(deviceToken, firstIdempotencyKey),
+      requestClockIn(secondDeviceToken, secondIdempotencyKey),
+    ]);
     const results = [first, second];
     const successes = results.filter((item) => item.result);
     const failures = results.filter((item) => item.error);
     assert.ok(successes.length >= 1, "concurrent legitimate clock-in has a committed winner");
-    assert.ok(failures.every((item) => item.error.code === "23505"), "a contending insert can fail only on a protected uniqueness constraint");
+    assert.equal(failures.length, 1, "concurrent distinct device scans serialize to one winner and one rejected transition");
+    assert.equal(failures[0].error.code, "23514", "the losing device receives the normal invalid-transition response after serialization");
     const eventIds = new Set(successes.map((item) => item.result.eventId));
     assert.equal(eventIds.size, 1, "concurrent successful idempotent requests return one original event");
     const { rows: [snapshot] } = await pool.query(
@@ -323,12 +336,55 @@ async function runAttendanceConcurrencyCheck() {
     );
     assert.equal(snapshot.sessions, 1, "race preserves exactly one attendance session");
     assert.equal(snapshot.events, 1, "race preserves exactly one original clock-in event");
-    const retry = await requestClockIn();
+    const winnerIndex = results.findIndex((item) => item.result);
+    const retry = await requestClockIn(winnerIndex === 0 ? deviceToken : secondDeviceToken, winnerIndex === 0 ? firstIdempotencyKey : secondIdempotencyKey);
     assert.ok(retry.result?.duplicate === true, "retry after concurrent resolution is idempotent");
     assert.equal(retry.result.eventId, [...eventIds][0], "retry returns the original event ID");
     const { rows: [{ occurred_at: originalTimestamp }] } = await pool.query("SELECT occurred_at FROM public.attendance_events WHERE id=$1", [[...eventIds][0]]);
     assert.equal(new Date(retry.result.occurredAt).toISOString(), new Date(originalTimestamp).toISOString(), "retry preserves the original event timestamp");
-    process.stdout.write(`PASS attendance concurrency: 8 assertions; ${failures.length ? "contender hit protected uniqueness and replay recovered" : "both concurrent calls resolved idempotently"}; one session/event retained\n`);
+
+    const { rows: [{ work_date: noSourceWorkDate }] } = await pool.query("SELECT to_char(current_date - 30,'YYYY-MM-DD') work_date");
+    const noSourceRequestId = randomUUID();
+    const noSourceEvents = [
+      { event_type: "clock_in", occurred_at: `${noSourceWorkDate}T09:00:00.000Z` },
+      { event_type: "clock_out", occurred_at: `${noSourceWorkDate}T17:00:00.000Z` },
+    ];
+    let noSourceReady = 0;
+    let releaseNoSourceStart;
+    const noSourceStartGate = new Promise((resolveGate) => { releaseNoSourceStart = resolveGate; });
+    const requestNoSourceCorrection = async () => {
+      const connection = await pool.connect();
+      try {
+        await connection.query("BEGIN");
+        await connection.query("SET LOCAL ROLE authenticated");
+        await connection.query("SELECT set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claims',$2,true)", [noSourceEmployeeUserId, JSON.stringify({ role: "authenticated", sub: noSourceEmployeeUserId })]);
+        noSourceReady += 1;
+        if (noSourceReady === 2) releaseNoSourceStart();
+        await noSourceStartGate;
+        const { rows: [{ result }] } = await connection.query(
+          "SELECT public.create_unrecorded_attendance_correction($1::uuid,$2::uuid,NULL,$3::date,$4::text,$5::jsonb,$6::text,$7::uuid) result",
+          [companyId, noSourceEmployeeId, noSourceWorkDate, "Concurrent synthetic no-source correction", JSON.stringify(noSourceEvents), "No original QR evidence", noSourceRequestId],
+        );
+        await connection.query("COMMIT");
+        return { result };
+      } catch (error) {
+        await connection.query("ROLLBACK").catch(() => {});
+        return { error };
+      } finally { connection.release(); }
+    };
+    const noSourceRace = await Promise.all([requestNoSourceCorrection(), requestNoSourceCorrection()]);
+    assert.equal(noSourceRace.filter((item) => item.result).length, 2, "concurrent identical no-source submissions both resolve successfully");
+    const noSourceIds = new Set(noSourceRace.map((item) => item.result?.id));
+    assert.equal(noSourceIds.size, 1, "employee row lock and idempotency return one correction request ID for concurrent retries");
+    assert.equal(noSourceRace.filter((item) => item.result?.duplicate === true).length, 1, "exactly the losing retry is reported as duplicate");
+    const { rows: [noSourceSnapshot] } = await pool.query(
+      "SELECT (SELECT count(*)::int FROM public.attendance_adjustments WHERE client_request_id=$1 AND source_kind='no_original_session') requests,(SELECT count(*)::int FROM public.attendance_sessions WHERE company_id=$2 AND employee_id=$3 AND origin_kind='agreed_correction') cases,(SELECT count(*)::int FROM public.attendance_events ev JOIN public.attendance_sessions se ON se.id=ev.session_id WHERE se.employee_id=$3) events",
+      [noSourceRequestId, companyId, noSourceEmployeeId],
+    );
+    assert.equal(noSourceSnapshot.requests, 1, "concurrent no-source submission persists one append-only adjustment");
+    assert.equal(noSourceSnapshot.cases, 1, "concurrent no-source submission creates one explicitly tagged case anchor without QR events");
+    assert.equal(noSourceSnapshot.events, 0, "no-source correction concurrency never fabricates original scan events");
+    process.stdout.write(`PASS attendance concurrency: 13 assertions; concurrent scan serialization plus identical no-source idempotency; ${failures.length ? "one losing scan transition" : "idempotent scan retries"}\n`);
   } finally {
     await pool.end();
   }
@@ -365,10 +421,11 @@ async function runPlaywrightLocal(env, secrets) {
   if (performanceOnly) playwrightArgs.push("tests/performance/web-performance.spec.ts");
   if (e2eAuthRealExpiryOnly) playwrightArgs.push("tests/e2e/auth-session-refresh.spec.ts");
   if (attendancePersonalHistoryE2eOnly) playwrightArgs.push("tests/e2e/employee-labor-history-real.spec.ts");
+  if (attendanceCorrectionAgreementE2eOnly) playwrightArgs.push("tests/e2e/attendance-corrections-disputes-real.spec.ts");
   if (autonomousTerminalE2eOnly) playwrightArgs.push("tests/e2e/autonomous-terminal.spec.ts");
   if (autonomousTerminalOfflineE2eOnly) playwrightArgs.push("tests/e2e/autonomous-terminal-offline.spec.ts");
   if (responsiveAuditE2eOnly) playwrightArgs.push("tests/e2e/responsive-audit.spec.ts");
-  if (e2eBaseOnly) playwrightArgs.push("--grep-invert", "calendario laboral recorre filtros|corrección y disputa recorren|historial personal del trabajador|terminal autónoma registra asistencias tras vinculación QR segura|sesión recupera tras expiración real del JWT|credencial QR descarga PNG y PDF decodificables|QR-058 responsive audit");
+  if (e2eBaseOnly) playwrightArgs.push("--grep-invert", "calendario laboral recorre filtros|corrección y disputa recorren|QR-065|historial personal del trabajador|terminal autónoma registra asistencias tras vinculación QR segura|sesión recupera tras expiración real del JWT|credencial QR descarga PNG y PDF decodificables|QR-058 responsive audit");
   if (e2eConfirmationsDisabled) playwrightArgs.push("tests/e2e/company-registration.spec.ts", "--grep", "registro|reintentar un correo existente");
   if (e2eGrep) playwrightArgs.push("--grep", e2eGrep);
   if (process.argv.includes("--ui")) playwrightArgs.push("--ui");
@@ -792,7 +849,7 @@ try {
   } else if (phase9RpcOnly) {
     process.stdout.write("PASS isolated Phase 9.1 RPC authorization suite only; no HTTP Auth, QR processing, PIN verification, scan, or attendance flow started\n");
   } else if (rpcSecurityCiOnly) {
-    process.stdout.write("PASS isolated RPC security CI suite: 254 pgTAP assertions, including 13 for suspended QR-047 offline capability authorization; no HTTP Auth, Next.js, or browser started\n");
+    process.stdout.write("PASS isolated RPC security CI suite: 269 pgTAP assertions, including 13 for suspended QR-047 offline capability authorization; no HTTP Auth, Next.js, or browser started\n");
   } else if (phase10ResidualOnly) {
     process.stdout.write("PASS isolated QR-004 Phase 10.2 authorization/audit suite only; no HTTP Auth, Next.js, QR processing, PIN, scan, or attendance flow started\n");
   } else if (companyRegistrationOnly) {
@@ -877,7 +934,7 @@ try {
     autonomousTerminalE2eFixtures = { credential, employeeQr, foreignEmployeeQr, terminalId, employeeId: employeeA.employeeId, companyId: companyA, branchId: branchA };
   }
 
-  // Exercise attendance adjustment RLS with a supervisor assigned to one
+  // Exercise the current correction contract with a supervisor assigned to one
   // synthetic branch and sessions in both authorized and unauthorized branches.
   const supervisorRecord = await service.from("supervisors").insert({ company_id: companyA, membership_id: supervisorA.memberships[0].id });
   if (supervisorRecord.error) throw new Error(`failed creating synthetic supervisor record (${supervisorRecord.error.code ?? "unknown"})`);
@@ -898,26 +955,36 @@ try {
   assert.equal(branchScopeProbe.error?.code, "42501", "supervisor cannot submit an adjustment for an unassigned branch");
   assert.deepEqual(await snapshot(companyA), beforeAdjustmentDenial, "cross-branch adjustment denial leaves sessions, adjustments, and audit state unchanged");
   process.stdout.write("PASS adjustment RLS rejects a synthetic supervisor write to another branch of the same company\n");
-  const allowedBranchAdjustment = await supervisorA.client.from("attendance_adjustments").insert({ company_id: companyA, session_id: attendanceSessionA, requested_by: supervisorA.userId, reason: "Synthetic authorized correction", proposed_events: [], evidence_captured_at: "2000-01-01T00:00:00Z", impact_classification: "favorable", impact_reasons: ["client_forged"], impact_rules_version: "client-v99", impact_evidence: { forged: true }, impact_classified_at: "2000-01-01T00:00:00Z" }).select("id,impact_classification,impact_reasons,impact_rules_version,evidence_captured_at").single();
-  if (allowedBranchAdjustment.error || !allowedBranchAdjustment.data) throw new Error("supervisor could not submit correction within assigned branch");
-  disputeAdjustmentId = allowedBranchAdjustment.data.id;
-  assert.equal(allowedBranchAdjustment.data.impact_classification, "indeterminada", "server classifies empty evidence as indeterminate instead of trusting the supplied class");
-  assert.deepEqual(allowedBranchAdjustment.data.impact_reasons, ["no_hay_evidencia_original_de_asistencia"]);
-  assert.equal(allowedBranchAdjustment.data.impact_rules_version, "qr021-v1");
-  assert.ok(Date.parse(allowedBranchAdjustment.data.evidence_captured_at) > Date.parse("2000-01-02T00:00:00Z"), "request-time evidence timestamp is generated by the database");
+  const assignedBranchAdjustment = await supervisorA.client.from("attendance_adjustments").insert({ company_id: companyA, session_id: attendanceSessionA, requested_by: supervisorA.userId, reason: "Synthetic assigned-branch correction attempt", proposed_events: [] }).select("id").maybeSingle();
+  assert.equal(assignedBranchAdjustment.error?.code, "42501", "a branch-assigned supervisor cannot propose a correction reserved to the affected employee or Owner");
+  assert.deepEqual(await snapshot(companyA), beforeAdjustmentDenial, "assigned-branch supervisor denial leaves sessions, adjustments, and audit state unchanged");
+  const proposed = await employeeA.client.rpc("submit_my_attendance_adjustment", {
+    p_session_id: attendanceSessionA,
+    p_request_id: randomUUID(),
+    p_reason: "Synthetic employee correction for the Owner review authorization check",
+    p_proposed_events: [
+      { event_type: "clock_in", occurred_at: sessionBase.started_at },
+      { event_type: "clock_out", occurred_at: sessionBase.ended_at },
+    ],
+  });
+  if (proposed.error || !proposed.data?.id) throw new Error(`synthetic employee correction proposal failed (${proposed.error?.code ?? "unknown"})`);
+  disputeAdjustmentId = proposed.data.id;
+  assert.equal(proposed.data.impact_classification, "indeterminada", "server classifies missing original movement evidence as indeterminate");
+  assert.equal(proposed.data.correctionApplied, false, "the request RPC creates no effective correction projection");
+  assert.ok(Date.parse(proposed.data.created_at) > Date.parse("2000-01-02T00:00:00Z"), "request time is generated by the database");
   const beforeReviewDenial = await snapshot(companyA);
-  const unauthorizedReview = await supervisorA.client.rpc("review_attendance_adjustment", { p_adjustment_id: allowedBranchAdjustment.data.id, p_approve: true, p_review_note: "Synthetic unauthorized review" });
+  const unauthorizedReview = await supervisorA.client.rpc("review_attendance_adjustment", { p_adjustment_id: proposed.data.id, p_approve: true, p_review_note: "Synthetic unauthorized review" });
   assert.equal(unauthorizedReview.error?.code, "42501", "supervisor without review permission cannot approve a correction");
   assert.deepEqual(await snapshot(companyA), beforeReviewDenial, "unauthorized correction review leaves status and audit unchanged");
-  const privilegedReview = await service.rpc("review_attendance_adjustment", { p_adjustment_id: allowedBranchAdjustment.data.id, p_approve: true, p_review_note: "Synthetic service role review" });
+  const privilegedReview = await service.rpc("review_attendance_adjustment", { p_adjustment_id: proposed.data.id, p_approve: true, p_review_note: "Synthetic service role review" });
   assert.equal(privilegedReview.error?.code, "42501", "service_role token cannot invoke the authenticated review workflow");
   assert.deepEqual(await snapshot(companyA), beforeReviewDenial, "service_role review rejection leaves request, classification, and audit unchanged");
-  const reviewAuditCount = Number((await dbPool.query("select count(*)::int n from public.audit_log where company_id=$1 and entity_table='attendance_adjustments' and entity_id=$2", [companyA, allowedBranchAdjustment.data.id])).rows[0].n);
-  const ownerReview = await ownerA.client.rpc("review_attendance_adjustment", { p_adjustment_id: allowedBranchAdjustment.data.id, p_approve: true, p_review_note: "Synthetic authorized review" });
+  const reviewAuditCount = Number((await dbPool.query("select count(*)::int n from public.audit_log where company_id=$1 and entity_table='attendance_adjustments' and entity_id=$2", [companyA, proposed.data.id])).rows[0].n);
+  const ownerReview = await ownerA.client.rpc("review_attendance_adjustment", { p_adjustment_id: proposed.data.id, p_approve: true, p_review_note: "Synthetic authorized review" });
   assert.ok(!ownerReview.error, `authorized owner review succeeds (${ownerReview.error?.code ?? "ok"})`);
-  const reviewedAdjustment = await service.from("attendance_adjustments").select("status,reviewed_by,impact_classification").eq("id", allowedBranchAdjustment.data.id).single();
+  const reviewedAdjustment = await service.from("attendance_adjustments").select("status,reviewed_by,impact_classification").eq("id", proposed.data.id).single();
   assert.deepEqual(reviewedAdjustment.data, { status: "approved", reviewed_by: ownerA.userId, impact_classification: "indeterminada" }, "administrative approval remains distinct from impact resolution or application");
-  const reviewAuditAfter = Number((await dbPool.query("select count(*)::int n from public.audit_log where company_id=$1 and entity_table='attendance_adjustments' and entity_id=$2", [companyA, allowedBranchAdjustment.data.id])).rows[0].n);
+  const reviewAuditAfter = Number((await dbPool.query("select count(*)::int n from public.audit_log where company_id=$1 and entity_table='attendance_adjustments' and entity_id=$2", [companyA, proposed.data.id])).rows[0].n);
   assert.equal(reviewAuditAfter, reviewAuditCount + 1, "authorized correction review creates one audit entry");
   const syntheticLegacyAdjustment = await adminA.client.from("attendance_adjustments").insert({ company_id: companyA, session_id: foreignBranchSession, requested_by: adminA.userId, reason: "Synthetic historical foreign-branch correction", proposed_events: [] }).select("id").single();
   if (syntheticLegacyAdjustment.error || !syntheticLegacyAdjustment.data) throw new Error("failed creating synthetic historical adjustment for read-scope check");
@@ -1080,10 +1147,18 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       adjustmentId: disputeAdjustmentId, requestId: randomUUID(), statement: "Duplicate dispute attempt",
     } });
     assert.equal(duplicate.status, 409, "duplicate dispute for a correction is rejected");
-    const raceAdjustment = await adminA.client.from("attendance_adjustments").insert({
-      company_id: companyA, session_id: attendanceSessionA, reason: "Synthetic concurrent dispute correction", proposed_events: [{ secret: "synthetic-sensitive-marker" }],
+    const raceStartedAt = new Date(Date.now() - 60 * 60_000).toISOString();
+    const raceEndedAt = new Date(Date.now() - 30 * 60_000).toISOString();
+    const raceSession = await service.from("attendance_sessions").insert({
+      company_id: companyA, employee_id: employeeA.employeeId, branch_id: branchA,
+      local_work_date: new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Mexico_City" }).format(new Date()),
+      timezone: "America/Mexico_City", status: "closed", started_at: raceStartedAt, ended_at: raceEndedAt,
     }).select("id").single();
-    if (raceAdjustment.error || !raceAdjustment.data) throw new Error("could not create synthetic adjustment for concurrent dispute testing");
+    if (raceSession.error || !raceSession.data) throw new Error("could not create a separate synthetic session for concurrent dispute testing");
+    const raceAdjustment = await ownerA.client.from("attendance_adjustments").insert({
+      company_id: companyA, session_id: raceSession.data.id, reason: "Synthetic concurrent dispute correction", proposed_events: [{ secret: "synthetic-sensitive-marker" }],
+    }).select("id").single();
+    if (raceAdjustment.error || !raceAdjustment.data) throw new Error(`could not create synthetic adjustment for concurrent dispute testing (${raceAdjustment.error?.code ?? "unknown"})`);
     const concurrentDisputes = await Promise.all([0, 1].map((index) => request("/api/attendance/disputes", { user: employeeA, method: "POST", body: {
       adjustmentId: raceAdjustment.data.id, requestId: randomUUID(), statement: `Synthetic concurrent declaration ${index + 1}`,
     } })));
@@ -1269,7 +1344,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     }
     let correctionSessionId = "";
     let foreignAdjustmentId = "";
-    if (attendanceCorrectionsE2eOnly) {
+    if (attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly) {
       const foreignSupervisor = await service.from("supervisors").insert({ company_id: companyB, membership_id: supervisorB.memberships[0].id });
       const foreignSupervisorBranch = await service.from("supervisor_branches").insert({ company_id: companyB, membership_id: supervisorB.memberships[0].id, branch_id: branchB });
       if (foreignSupervisor.error || foreignSupervisorBranch.error) throw new Error("could not seed foreign supervisor scope for QR-022");
@@ -1283,16 +1358,33 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       if (foreignDevice.error || !foreignDevice.data) throw new Error(`could not seed the isolated foreign QR-022 device (${foreignDevice.error?.code ?? "unknown"})`);
       const { rows: [dateRow] } = await dbPool.query("select (clock_timestamp() at time zone 'America/Mexico_City')::date::text local_date");
       const localDate = dateRow.local_date;
-      for (const [tenantId, employeeId, branchId, id, deviceId] of [
-        [companyA, employeeA.employeeId, branchA, "c8200000-0000-4000-8000-000000000001", device.data.id],
-        [companyB, employeeB.employeeId, branchB, "c8200000-0000-4000-8000-000000000002", foreignDevice.data.id],
-      ]) {
+      const correctionSessions = [
+        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: "c8200000-0000-4000-8000-000000000001", deviceId: device.data.id, day: 0 },
+        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: "c8200000-0000-4000-8000-000000000003", deviceId: device.data.id, day: 1 },
+        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: "c8200000-0000-4000-8000-000000000004", deviceId: device.data.id, day: 2 },
+        { tenantId: companyB, employeeId: employeeB.employeeId, branchId: branchB, id: "c8200000-0000-4000-8000-000000000002", deviceId: foreignDevice.data.id, day: 0 },
+      ];
+      for (const [index, item] of correctionSessions.entries()) {
+        const endedAt = new Date(Date.now() - item.day * 24 * 60 * 60_000 - 60 * 60_000).toISOString();
+        const startedAt = new Date(Date.parse(endedAt) - 8 * 60 * 60_000).toISOString();
+        const day = new Date(Date.parse(localDate + "T12:00:00Z") - item.day * 24 * 60 * 60_000).toISOString().slice(0, 10);
         await dbPool.query(`insert into public.attendance_sessions(id,company_id,employee_id,branch_id,local_work_date,timezone,status,started_at,ended_at,scheduled_minutes)
-          values($1,$2,$3,$4,$5,'America/Mexico_City','open',clock_timestamp(),null,480)`, [id, tenantId, employeeId, branchId, localDate]);
+          values($1,$2,$3,$4,$5,'America/Mexico_City','open',$6,null,480)`, [item.id, item.tenantId, item.employeeId, item.branchId, day, startedAt]);
+        const actorId = item.tenantId === companyA ? adminA.userId : adminB.userId;
         await dbPool.query(`insert into public.attendance_events(company_id,session_id,event_type,sequence_no,occurred_at,recorded_by,device_id,idempotency_key,metadata)
-          values($1,$2,'clock_in',1,clock_timestamp(),$3,$4,gen_random_uuid(),'{}')`, [tenantId, id, adminA.userId, deviceId]);
+          values($1,$2,'clock_in',1,$3,$4,$5,gen_random_uuid(),'{}')`, [item.tenantId, item.id, startedAt, actorId, item.deviceId]);
+        await dbPool.query(`insert into public.attendance_events(company_id,session_id,event_type,sequence_no,occurred_at,recorded_by,device_id,idempotency_key,metadata)
+          values($1,$2,'clock_out',2,$3,$4,$5,gen_random_uuid(),'{}')`, [item.tenantId, item.id, endedAt, actorId, item.deviceId]);
+        const { rows: [closed] } = await dbPool.query("select status,ended_at from public.attendance_sessions where id=$1", [item.id]);
+        assert.equal(closed.status, "closed", "the synthetic session is finalized through the real clock-out event transition");
+        if (index < 3) process.stdout.write(`PASS seeded finalized synthetic correction session ${item.day + 1}/3 in disposable Supabase\n`);
       }
       correctionSessionId = "c8200000-0000-4000-8000-000000000001";
+      if (attendanceCorrectionAgreementE2eOnly) {
+        await dbPool.query("update private.attendance_correction_feature_config set application_enabled=true where singleton=true");
+        const { rows: [flag] } = await dbPool.query("select application_enabled from private.attendance_correction_feature_config where singleton=true");
+        assert.equal(flag.application_enabled, true, "only the disposable agreement E2E enables local projection application");
+      }
       const foreignRequest = await adminB.client.from("attendance_adjustments").insert({
         company_id: companyB, session_id: "c8200000-0000-4000-8000-000000000002", requested_by: adminB.userId,
         reason: "Synthetic foreign-company E2E correction.", proposed_events: [],
@@ -1339,6 +1431,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       } : {}),
       ...(passwordRecoveryFixture ? { QR005_RECOVERY_EMAIL: passwordRecoveryFixture.email, QR005_RECOVERY_PASSWORD: passwordRecoveryFixture.password } : {}),
       ...(correctionSessionId ? { QR005_CORRECTION_SESSION_ID: correctionSessionId } : {}),
+      ...(attendanceCorrectionAgreementE2eOnly ? { QR005_CORRECTION_AGREEMENT_SESSION_ID: "c8200000-0000-4000-8000-000000000004" } : {}),
       ...(foreignAdjustmentId ? { QR005_FOREIGN_ADJUSTMENT_ID: foreignAdjustmentId } : {}),
       QR005_UNLINKED_EMPLOYEE_EMAIL: unlinkedEmployee.email,
       QR005_UNLINKED_EMPLOYEE_PASSWORD: unlinkedEmployee.password,
@@ -4799,14 +4892,11 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   await service.from("membership_permission_overrides").delete().eq("company_id", companyA).eq("membership_id", adminA.memberships[0].id).eq("permission_code", "overtime.manage");
   const summarySource = await dbPool.query(`select count(*)::int as sessions,
     coalesce(sum(effective_work_minutes) filter (where status='closed'),0)::bigint as closed_worked_minutes,
-    floor(greatest(0::numeric, extract(epoch from ($3::timestamptz - (
-      select s.started_at from public.attendance_sessions s where s.company_id=$1 and s.id=$4
-    ))))/60)::bigint as open_worked_minutes_at_summary,
     coalesce(sum(case when status='closed' then detected_overtime_minutes else 0 end),0)::bigint as detected_overtime_minutes
     from public.attendance_session_totals where company_id=$1 and employee_id=$2
-      and local_work_date between '2018-01-01' and '2033-12-31'`, [companyA, pagedEmployeeId, attendanceSummary.computed_at, openSummarySession.data.id]);
+      and local_work_date between '2018-01-01' and '2033-12-31'`, [companyA, pagedEmployeeId]);
   assert.equal(Number(summarySource.rows[0].sessions), attendanceSummary.coverage.sessions, "aggregate count matches the source rows");
-  assert.equal(Number(attendanceSummary.metrics.worked_minutes), Number(summarySource.rows[0].closed_worked_minutes) + Number(summarySource.rows[0].open_worked_minutes_at_summary), "aggregate work time matches closed attendance_session_totals and the open session evaluated at the summary snapshot time");
+  assert.equal(Number(attendanceSummary.metrics.worked_minutes), Number(summarySource.rows[0].closed_worked_minutes), "aggregate confirmed work excludes sessions without a confirmed clock-out");
   assert.equal(Number(attendanceSummary.metrics.detected_overtime_minutes), Number(summarySource.rows[0].detected_overtime_minutes), "detected overtime matches source calculations");
   await dbPool.query("analyze public.attendance_sessions");
   const planResult = await dbPool.query(`explain (analyze, buffers, format json) select sum(effective_work_minutes),sum(all_break_minutes),sum(detected_overtime_minutes) from public.attendance_session_totals where company_id=$1 and local_work_date between '2018-01-01' and '2033-12-31'`, [companyA]);

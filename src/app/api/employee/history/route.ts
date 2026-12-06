@@ -42,40 +42,56 @@ export async function GET(request: Request) {
   if (cursorToken && !cursor) return error("invalid_attendance_cursor", "El cursor no corresponde a tu consulta actual.", 400);
   if (cursor && (cursor.localWorkDate < from || cursor.localWorkDate > to)) return error("invalid_attendance_cursor", "El cursor queda fuera del periodo autorizado.", 400);
 
-  let query = scope.supabase.from("attendance_sessions")
-    .select("id,company_id,employee_id,branch_id,local_work_date,timezone,status,started_at,ended_at,scheduled_start_at,scheduled_end_at")
+  let query = scope.supabase.from("attendance_session_totals")
+    .select("session_id,company_id,employee_id,branch_id,local_work_date,timezone,status,started_at,ended_at,scheduled_start_at,scheduled_end_at,scheduled_minutes,presence_minutes,all_break_minutes,non_work_break_minutes,effective_work_minutes,schedule_delta_minutes,lateness_minutes,early_departure_minutes,detected_overtime_minutes,has_incomplete_breaks,pending_review,applied_resolution_id,effective_events,effective_breaks,resolution_version,resolution_applied_at,resolution_impact,origin_kind")
     .eq("company_id", scope.companyId).eq("employee_id", scope.employeeId)
     .gte("local_work_date", from).lte("local_work_date", to)
-    .order("local_work_date", { ascending: false }).order("id", { ascending: false }).limit(pageSize + 1);
-  if (cursor) query = query.or(`local_work_date.lt.${cursor.localWorkDate},and(local_work_date.eq.${cursor.localWorkDate},id.lt.${cursor.id})`);
-  if (status === "open" || status === "closed") query = query.eq("status", status);
-  const { data: fetched, error: sessionsError } = await query;
-  if (sessionsError) return error("attendance_sessions_failed", "No fue posible consultar tus jornadas.", 503);
-  const raw = fetched ?? [];
-  const hasMore = raw.length > pageSize;
-  const sessions = raw.slice(0, pageSize);
-  const last = sessions.at(-1);
-  const nextCursor = hasMore && last ? encodeAttendanceHistoryCursor({ localWorkDate: last.local_work_date, id: last.id }, context) : null;
-  const ids = sessions.map((session) => session.id);
-  const [{ rows: totals, error: totalsError, limited: totalsLimited }, { rows: events, error: eventsError, limited: eventsLimited }, { rows: breaks, error: breaksError, limited: breaksLimited }, { rows: overtime, error: overtimeError, limited: overtimeLimited }] = await Promise.all([
-    ids.length ? readRows((start, end) => scope.supabase.from("attendance_session_totals").select("session_id,company_id,employee_id,local_work_date,timezone,presence_minutes,all_break_minutes,non_work_break_minutes,effective_work_minutes,scheduled_minutes,lateness_minutes,early_departure_minutes,detected_overtime_minutes,has_incomplete_breaks").eq("company_id", scope.companyId).eq("employee_id", scope.employeeId).in("session_id", ids).range(start, end)) : Promise.resolve({ rows: [], error: null, limited: false }),
+    .order("local_work_date", { ascending: false }).order("session_id", { ascending: false }).limit(pageSize + 1);
+  if (cursor) query = query.or(`local_work_date.lt.${cursor.localWorkDate},and(local_work_date.eq.${cursor.localWorkDate},session_id.lt.${cursor.id})`);
+  if (status === "open") query = query.in("status", ["open", "pending_review"]);
+  else if (status === "closed") query = query.eq("status", "closed");
+  const { data: fetchedTotals, error: totalsQueryError } = await query;
+  if (totalsQueryError) return error("attendance_totals_failed", "No fue posible consultar tus jornadas calculadas.", 503);
+  const rawTotals = fetchedTotals ?? [];
+  const hasMore = rawTotals.length > pageSize;
+  const pageTotals = rawTotals.slice(0, pageSize);
+  const last = pageTotals.at(-1);
+  const nextCursor = hasMore && last ? encodeAttendanceHistoryCursor({ localWorkDate: last.local_work_date, id: last.session_id }, context) : null;
+  const ids = pageTotals.map((row) => row.session_id);
+  const [{ rows: sessions, error: sessionsError }, { rows: events, error: eventsError, limited: eventsLimited }, { rows: breaks, error: breaksError, limited: breaksLimited }, { rows: overtime, error: overtimeError, limited: overtimeLimited }] = await Promise.all([
+    ids.length ? readRows((start, end) => scope.supabase.from("attendance_sessions").select("id,company_id,employee_id,branch_id,local_work_date,timezone,status,started_at,ended_at,origin_kind,correction_evidence_summary").eq("company_id", scope.companyId).eq("employee_id", scope.employeeId).in("id", ids).range(start, end)) : Promise.resolve({ rows: [], error: null, limited: false }),
     ids.length ? readRows((start, end) => scope.supabase.from("attendance_events").select("id,session_id,event_type,sequence_no,occurred_at").eq("company_id", scope.companyId).in("session_id", ids).order("sequence_no", { ascending: true }).order("occurred_at", { ascending: true }).range(start, end)) : Promise.resolve({ rows: [], error: null, limited: false }),
     ids.length ? readRows((start, end) => scope.supabase.from("attendance_breaks").select("id,session_id,counts_as_work,started_at,ended_at,is_incomplete").eq("company_id", scope.companyId).in("session_id", ids).order("started_at", { ascending: true }).range(start, end)) : Promise.resolve({ rows: [], error: null, limited: false }),
     ids.length ? readRows((start, end) => scope.supabase.from("overtime_authorizations").select("id,session_id,minutes,status,reason,requested_at,decided_at").eq("company_id", scope.companyId).in("session_id", ids).order("requested_at", { ascending: false }).range(start, end)) : Promise.resolve({ rows: [], error: null, limited: false }),
   ]);
-  if (totalsError || eventsError || breaksError || overtimeError) return error("attendance_details_failed", "No fue posible cargar los movimientos originales y cálculos.", 503);
-  if (totalsLimited || eventsLimited || breaksLimited || overtimeLimited) return error("attendance_detail_resource_limit", "El detalle de esta página supera el límite de movimientos; reduce el tamaño de página para consultar sin datos parciales.", 503);
-  const totalsBySession = new Map((totals ?? []).map((item) => [item.session_id, item]));
+  if (sessionsError || eventsError || breaksError || overtimeError) return error("attendance_details_failed", "No fue posible cargar los movimientos originales y cálculos.", 503);
+  if (eventsLimited || breaksLimited || overtimeLimited) return error("attendance_detail_resource_limit", "El detalle de esta página supera el límite de movimientos; reduce el tamaño de página para consultar sin datos parciales.", 503);
+  const sessionById = new Map((sessions ?? []).map((item) => [item.id, item]));
   const eventsBySession = groupBySession(events ?? []);
   const breaksBySession = groupBySession(breaks ?? []);
   const overtimeBySession = groupBySession(overtime ?? []);
-  const items = sessions.map((session) => ({
-    ...session,
-    totals: totalsBySession.get(session.id) ?? null,
-    events: eventsBySession.get(session.id) ?? [],
-    breaks: breaksBySession.get(session.id) ?? [],
-    overtime: overtimeBySession.get(session.id) ?? [],
-  })).filter((session) => matchesStatus(session, status));
+  const items = pageTotals.flatMap((total) => {
+    const session = sessionById.get(total.session_id);
+    if (!session) return [];
+    const correctionApplied = Boolean(total.applied_resolution_id);
+    return [{
+      ...session,
+      local_work_date: total.local_work_date,
+      timezone: total.timezone,
+      sourceKind: total.origin_kind === "agreed_correction" ? "agreed_correction" as const : "qr_scan" as const,
+      originalStatus: session.status,
+      status: correctionApplied ? "closed" : session.status,
+      totals: total,
+      correctionApplied,
+      effectiveStartedAt: total.started_at,
+      effectiveEndedAt: total.ended_at,
+      effectiveEvents: total.effective_events ?? eventsBySession.get(session.id) ?? [],
+      effectiveBreaks: total.effective_breaks ?? breaksBySession.get(session.id) ?? [],
+      events: eventsBySession.get(session.id) ?? [],
+      breaks: breaksBySession.get(session.id) ?? [],
+      overtime: overtimeBySession.get(session.id) ?? [],
+    }];
+  }).filter((session) => matchesStatus(session, status));
   return Response.json({ from, to, period, items, pagination: { pageSize, hasMore, nextCursor }, filters: { status }, snapshot: "Las páginas son consultas independientes; inserciones concurrentes pueden cambiar las páginas siguientes." }, { headers: { "Cache-Control": "no-store, private", Vary: "Cookie" } });
 }
 
@@ -99,9 +115,9 @@ async function readRows<T>(read: (start: number, end: number) => PromiseLike<{ d
 }
 
 function matchesStatus(session: { status: string; totals: { has_incomplete_breaks: boolean; scheduled_minutes: number | null; lateness_minutes: number | null; early_departure_minutes: number | null } | null }, status: string) {
-  if (status === "incomplete") return session.status === "open" || session.totals?.has_incomplete_breaks === true;
+  if (status === "incomplete") return session.status === "open" || session.status === "pending_review" || session.totals?.has_incomplete_breaks === true;
   if (status === "unscheduled") return session.status === "closed" && session.totals?.scheduled_minutes === null;
-  if (status === "incidents") return session.status === "open" || session.totals?.has_incomplete_breaks === true || session.totals?.scheduled_minutes === null || (session.totals?.lateness_minutes ?? 0) > 0 || (session.totals?.early_departure_minutes ?? 0) > 0;
+  if (status === "incidents") return session.status === "open" || session.status === "pending_review" || session.totals?.has_incomplete_breaks === true || session.totals?.scheduled_minutes === null || (session.totals?.lateness_minutes ?? 0) > 0 || (session.totals?.early_departure_minutes ?? 0) > 0;
   return true;
 }
 

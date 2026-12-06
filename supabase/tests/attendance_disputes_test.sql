@@ -79,6 +79,11 @@ INSERT INTO public.attendance_sessions(id,company_id,employee_id,branch_id,local
  ('b8200000-0000-4000-8000-000000000003','b2100000-0000-4000-8000-000000000002','b4100000-0000-4000-8000-000000000003','b3100000-0000-4000-8000-000000000003',current_date,'UTC','closed',clock_timestamp()-interval '8 hours',clock_timestamp(),480);
 INSERT INTO public.attendance_events(id,company_id,session_id,event_type,sequence_no,occurred_at,recorded_by,device_id,idempotency_key) VALUES
  ('b8100000-0000-4000-8000-000000000001','b2100000-0000-4000-8000-000000000001','b8200000-0000-4000-8000-000000000001','clock_in',1,clock_timestamp()-interval '8 hours','b5100000-0000-4000-8000-000000000003','b7100000-0000-4000-8000-000000000001','b8100000-0000-4000-8000-000000000011');
+RESET ROLE;
+UPDATE public.attendance_sessions SET status='closed',ended_at=clock_timestamp() WHERE id='b8200000-0000-4000-8000-000000000001';
+SET LOCAL ROLE service_role;
+SELECT set_config('request.jwt.claim.role','service_role',true);
+SELECT set_config('request.jwt.claims','{"role":"service_role"}',true);
 INSERT INTO public.break_rules(id,company_id,code,name,effective_from,counts_as_work,required) VALUES
  ('b9100000-0000-4000-8000-000000000001','b2100000-0000-4000-8000-000000000001','dispute-break','Synthetic break',current_date,false,false);
 INSERT INTO public.attendance_breaks(id,company_id,session_id,start_event_id,break_rule_id,counts_as_work,started_at,ended_at) VALUES
@@ -228,7 +233,7 @@ SELECT ok((SELECT count(*)=1 FROM public.attendance_disputes WHERE id=current_se
     FROM public.attendance_disputes WHERE id=current_setting('test.dispute_id')::uuid),'logical deactivation preserves dispute and original evidence');
 SELECT ok((SELECT count(*)=1 FROM public.attendance_events WHERE session_id='b8200000-0000-4000-8000-000000000001')
   AND (SELECT count(*)=1 FROM public.attendance_breaks WHERE session_id='b8200000-0000-4000-8000-000000000001')
-  AND (SELECT status='open' FROM public.attendance_sessions WHERE id='b8200000-0000-4000-8000-000000000001'),'dispute and deactivation preserve original events, session and break');
+  AND (SELECT status='closed' FROM public.attendance_sessions WHERE id='b8200000-0000-4000-8000-000000000001'),'dispute and deactivation preserve original events, finalized session and break');
 SELECT ok((SELECT count(*)=11 FROM public.audit_log WHERE entity_table in ('attendance_disputes','attendance_dispute_statements')
   AND (entity_id=current_setting('test.dispute_id')::uuid OR entity_id IN
     (SELECT id FROM public.attendance_dispute_statements WHERE dispute_id=current_setting('test.dispute_id')::uuid)))

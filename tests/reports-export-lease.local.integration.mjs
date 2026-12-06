@@ -419,7 +419,8 @@ try {
         assert.ok(!text.includes(otherMarker), "Excel export excludes the other tenant's synthetic employee marker");
         assert.ok(workbook.getWorksheet("Movimientos originales"), "Excel includes original movement chronology");
         assert.ok(workbook.getWorksheet("Excepciones"), "Excel includes the authorized exceptions section");
-        assert.ok(text.includes("No confirmadas") || text.includes("Correcciones aprobadas"), "Excel labels labor indicators and unapplied corrections");
+        assert.ok(text.includes("Posibles faltas (no confirmadas)"), "Excel distinguishes possible absences from confirmed absences");
+        assert.ok(text.includes("Sin aplicar"), "Excel distinguishes unapplied corrections from their original evidence");
       } else {
         assert.equal(bytes.subarray(0, 5).toString("ascii"), "%PDF-");
         const text = extractPdfHexText(bytes);

@@ -26,7 +26,7 @@ SELECT has_column('public','attendance_adjustments','impact_rules_version','clas
 SELECT has_column('public','attendance_adjustments','impact_evidence','classification evidence is persisted');
 SELECT has_column('public','attendance_adjustments','impact_classified_at','classification timestamp is server generated');
 SELECT ok(NOT has_function_privilege('anon','private.classify_attendance_adjustment_impact(jsonb,jsonb,timestamp with time zone)','EXECUTE') AND NOT has_function_privilege('authenticated','private.classify_attendance_adjustment_impact(jsonb,jsonb,timestamp with time zone)','EXECUTE'), 'application roles cannot invoke or supply the private classifier result');
-SELECT ok(position('classify_attendance_adjustment_impact' in pg_get_functiondef('private.prepare_attendance_adjustment_request()'::regprocedure)) > 0, 'request insert trigger computes classification from server snapshots');
+SELECT ok(position('classify_attendance_adjustment_impact' in pg_get_functiondef('private.prepare_attendance_agreement_proposal()'::regprocedure)) > 0, 'agreement insert trigger computes classification from server snapshots');
 SELECT ok(NOT has_function_privilege('service_role','public.review_attendance_adjustment(uuid,boolean,text)','EXECUTE'), 'service_role has no effective grant for the user-facing review RPC');
 
 SELECT * FROM finish();

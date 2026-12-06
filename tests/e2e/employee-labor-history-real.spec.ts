@@ -32,7 +32,7 @@ test("historial personal del trabajador consulta API, calendario y movimientos o
   await expect(page.getByRole("heading", { name: "Mis jornadas" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Calendario laboral" })).toBeVisible();
   await expect(page.getByText("Movimientos originales")).toBeVisible();
-  await expect(page.getByText("Entrada", { exact: false }).first()).toBeVisible();
+  await expect(page.locator("ol li").filter({ hasText: /^Entrada/ }).first()).toBeVisible();
   await expect(page.getByLabel("Periodo del historial")).toHaveValue("historical");
 
   await page.setViewportSize({ width: 390, height: 844 });

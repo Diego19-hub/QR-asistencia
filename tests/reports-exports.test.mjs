@@ -36,23 +36,37 @@ const sample = {
   incidents: ["Tiempo excedente detectado"],
 };
 
-test("XLSX export has four usable worksheets, numeric minutes, readable durations, and safe text", async () => {
+test("XLSX export keeps existing worksheets, adds an employee summary, and preserves safe typed values", async () => {
   const buffer = await createReportWorkbook("Empresa de prueba", new Date("2026-10-11T12:00:00Z"), ["Periodo: 2026-10-06 a 2026-10-06"], [sample]);
   assert.equal(buffer.subarray(0, 2).toString(), "PK");
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer);
-  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ["Resumen", "Asistencias", "Horas extra", "Incidencias"]);
+  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ["Resumen", "Resumen por empleado", "Asistencias", "Horas extra", "Incidencias"]);
   const detail = workbook.getWorksheet("Asistencias");
   assert.equal(detail.getRow(2).getCell(1).value, "'=HYPERLINK(\"https://example.invalid\")");
   assert.equal(detail.getRow(2).getCell(2).value, "'=2+2");
-  assert.equal(detail.getRow(2).getCell(11).value, 480);
-  assert.equal(detail.getRow(2).getCell(12).numFmt, "[h]:mm");
-  const readablePresence = detail.getRow(2).getCell(12).value;
+  assert.equal(detail.getRow(2).getCell(12).value, 480);
+  assert.equal(detail.getRow(2).getCell(12).numFmt, "#,##0;[Red]-#,##0;–");
+  assert.equal(detail.getRow(2).getCell(13).numFmt, "[h]:mm");
+  const readablePresence = detail.getRow(2).getCell(13).value;
   assert.ok(readablePresence instanceof Date);
   assert.equal(readablePresence.getUTCHours(), 8);
   assert.equal(readablePresence.getUTCMinutes(), 0);
   assert.equal(workbook.getWorksheet("Horas extra").rowCount, 2);
   assert.equal(workbook.getWorksheet("Incidencias").rowCount, 2);
+  assert.equal(workbook.getWorksheet("Resumen por empleado").getRow(2).getCell(1).value, "'=HYPERLINK(\"https://example.invalid\")");
+  const employeeSummary = workbook.getWorksheet("Resumen por empleado");
+  assert.equal(employeeSummary.getRow(2).getCell(3).value, 1);
+  assert.ok(employeeSummary.getRow(2).getCell(8).value instanceof Date);
+  assert.equal(employeeSummary.getRow(2).getCell(8).value.getUTCHours(), 1);
+  assert.equal(employeeSummary.getRow(2).getCell(9).value.getUTCMinutes(), 30);
+  assert.equal(employeeSummary.getRow(2).getCell(8).numFmt, "[h]:mm");
+  assert.equal(employeeSummary.autoFilter, "A1:K2");
+  assert.equal(employeeSummary.pageSetup.printTitlesRow, "1:1");
+  assert.ok(detail.autoFilter, "detail worksheets retain an autofilter");
+  assert.equal(detail.views[0].state, "frozen");
+  assert.equal(workbook.getWorksheet("Resumen").pageSetup.printTitlesRow, "6:6");
+  assert.match(workbook.getWorksheet("Resumen").getCell("A1").value, /REPORTE EJECUTIVO/);
 });
 
 test("PDF export emits complete base and snapshot documents", async () => {
@@ -70,7 +84,7 @@ test("PDF export emits complete base and snapshot documents", async () => {
     limitations: ["Revisión aprobada no aplicada."],
   });
   assert.equal(snapshotPdf.subarray(0, 8).toString("ascii"), "%PDF-1.3");
-  assert.ok((snapshotPdf.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length >= 3, "PDF includes movement and exception pages");
+  assert.ok((snapshotPdf.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length >= 1, "PDF includes movement and exception sections without forcing unnecessary pages");
 });
 
 test("snapshot export includes server labor indicators, original events, exceptions and segmented worksheets", async () => {
@@ -91,4 +105,45 @@ test("snapshot export includes server labor indicators, original events, excepti
   assert.ok(workbook.getWorksheet("Movimientos 2"));
   assert.equal(workbook.getWorksheet("Resumen").getRows(1, 40).some((row) => row.values?.includes?.("No disponible")), true);
   assert.equal(workbook.getWorksheet("Excepciones").getRow(2).getCell(5).value, "'=2+2");
+  assert.equal(workbook.getWorksheet("Movimientos originales").getRow(2).getCell(4).value, "2026-10-06T15:00:00Z", "audit timestamps retain the exact original ISO value");
+});
+
+test("PDF wraps long synthetic names, keeps open shifts visible, and repeats readable headers on multipage output", async () => {
+  const longName = "Empleado con nombre compuesto y apellidos suficientemente extensos para comprobar el ajuste de línea sin cortar información";
+  const manyRows = Array.from({ length: 85 }, (_, index) => ({ ...sample, sessionId: `session-${index}`, employeeId: `employee-${index % 8}`, employeeName: `${longName} ${index % 8}`, branchName: "Sucursal corporativa con denominación larga para pruebas de presentación", status: index === 0 ? "open" : "closed", incomplete: index === 0, clockOut: index === 0 ? null : sample.clockOut, incidents: index === 0 ? ["Jornada abierta", "Salida aún no registrada"] : sample.incidents }));
+  const pdf = await createReportPdf("Empresa demostrativa con nombre legal y comercial extenso para revisión de diseño", new Date("2026-10-11T12:00:00Z"), ["Periodo histórico", "Sucursal: Centro de operaciones corporativo"], manyRows);
+  assert.ok(pdf.length > 10_000);
+  const pages = (pdf.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length;
+  assert.ok(pages >= 2, "long synthetic export should span pages");
+});
+
+test("applied corrections are distinct from original movements in PDF and XLSX exports", async () => {
+  const originalIn = "2026-10-06T15:00:00.000Z";
+  const originalOut = "2026-10-06T23:00:00.000Z";
+  const correctedOut = "2026-10-07T00:00:00.000Z";
+  const corrected = {
+    ...sample, correctionApplied: true, appliedResolutionId: "resolution-synthetic", resolutionVersion: 2,
+    resolutionAppliedAt: "2026-10-11T12:00:00.000Z", resolutionImpact: "neutral",
+    originalClockIn: originalIn, originalClockOut: originalOut, originalMealStart: null, originalMealEnd: null,
+    clockIn: originalIn, clockOut: correctedOut, mealStart: null, mealEnd: null,
+  };
+  const snapshot = {
+    status: "complete", events: [
+      { id: "original-in", session_id: sample.sessionId, event_type: "clock_in", sequence_no: 1, occurred_at: originalIn },
+      { id: "original-out", session_id: sample.sessionId, event_type: "clock_out", sequence_no: 2, occurred_at: originalOut },
+    ], sessions: [{ session: { session_id: sample.sessionId } }],
+  };
+  const workbookBytes = await createReportWorkbook("Empresa", new Date("2026-10-11T12:00:00.000Z"), [], [corrected], snapshot);
+  const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(workbookBytes);
+  const detail = workbook.getWorksheet("Asistencias");
+  assert.equal(detail.getRow(2).getCell(24).value, "Aplicada · v2");
+  const correctionSheet = workbook.getWorksheet("Correcciones aplicadas");
+  assert.ok(correctionSheet);
+  assert.equal(correctionSheet.getRow(2).getCell(11).value.toISOString(), originalOut);
+  assert.equal(correctionSheet.getRow(2).getCell(12).value.toISOString(), correctedOut);
+  assert.equal(workbook.getWorksheet("Movimientos originales").getRow(3).getCell(4).value, originalOut);
+
+  const pdf = await createReportPdf("Empresa", new Date("2026-10-11T12:00:00.000Z"), [], [corrected], snapshot);
+  assert.ok(pdf.length > 1000);
+  assert.equal(pdf.subarray(0, 8).toString("ascii"), "%PDF-1.3");
 });

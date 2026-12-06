@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight, LoaderCircle, Plus, RefreshCw, ShieldAlert } from "lucide-react";
+import { AttendanceCorrectionEventsEditor, type CorrectionEvent } from "@/components/attendance/attendance-correction-events-editor";
 
 type Branch = { id: string; name: string };
 type SessionOption = { session_id: string; employee_id: string; local_work_date: string; branchName: string; employee: { name: string } };
@@ -14,8 +15,11 @@ type Detail = {
   statements: Array<{ id: string; kind: string; statement: string; createdAt: string }>;
 };
 type Item = {
-  id: string; session_id: string; status: string; impact_classification: string; impact_reasons: string[]; created_at: string;
-  reviewed_at: string | null; review_note: string | null; employee: { id: string; name: string; number: string }; session: { local_work_date: string; branch_id: string };
+  id: string; session_id: string; source_kind?: "recorded_session" | "no_original_session"; status: string; impact_classification: string; impact_reasons: string[]; created_at: string;
+  proposal_version: number; proposal_hash: string; proposer_party: "employee" | "owner" | "unsupported";
+  responses: Array<{ party: "employee" | "owner"; decision: "accepted" | "rejected"; reason: string | null; created_at: string }>;
+  resolution: null | { id: string; resolution_version: number; applied_at: string; impact_classification: string };
+  reviewed_at: string | null; review_note: string | null; employee: { id: string; name: string; number: string }; session: { local_work_date: string; branch_id: string; origin_kind?: string; correction_evidence_summary?: string | null };
   detail: Detail | null;
 };
 type ListPayload = { items: Item[]; page: number; pageSize: number; total: number; pages: number; error?: { message?: string } };
@@ -44,8 +48,14 @@ export function AttendanceCorrectionsPanel({ companyId, branches, sessions }: Pr
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedSession, setSelectedSession] = useState("");
+  const [sourceKind, setSourceKind] = useState<"recorded_session" | "no_original_session">("recorded_session");
+  const [noSourceEmployee, setNoSourceEmployee] = useState("");
+  const [noSourceBranch, setNoSourceBranch] = useState("");
+  const [noSourceDate, setNoSourceDate] = useState("");
+  const [evidenceSummary, setEvidenceSummary] = useState("");
   const [reason, setReason] = useState("");
-  const [proposal, setProposal] = useState("[]");
+  const [proposal, setProposal] = useState<CorrectionEvent[]>([]);
+  const [proposalRequestId, setProposalRequestId] = useState("");
   const [proposalBusy, setProposalBusy] = useState(false);
   const [proposalError, setProposalError] = useState("");
   const [notice, setNotice] = useState("");
@@ -82,13 +92,13 @@ export function AttendanceCorrectionsPanel({ companyId, branches, sessions }: Pr
     if (!selectedSession) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      setProposalBusy(true); setProposalError(""); setProposal("[]");
+      setProposalBusy(true); setProposalError(""); setProposal([]);
       void fetch(`/api/attendance/${encodeURIComponent(selectedSession)}?companyId=${encodeURIComponent(companyId)}`, { cache: "no-store", signal: controller.signal })
         .then(async (response) => {
           const body = await response.json() as SessionDetail;
           if (!response.ok) throw new Error(body.error?.message ?? "No fue posible consultar la evidencia de la jornada.");
-          const events = (body.events ?? []).map(({ event_type, occurred_at }) => ({ event_type, occurred_at }));
-          if (!controller.signal.aborted) setProposal(JSON.stringify(events, null, 2));
+          const events = (body.events ?? []).map(({ event_type, occurred_at }) => ({ event_type: event_type as CorrectionEvent["event_type"], occurred_at }));
+          if (!controller.signal.aborted) setProposal(events);
         }).catch((reasonValue: unknown) => {
           if (!controller.signal.aborted) setProposalError(reasonValue instanceof Error ? reasonValue.message : "No fue posible consultar la evidencia.");
         }).finally(() => { if (!controller.signal.aborted) setProposalBusy(false); });
@@ -98,16 +108,42 @@ export function AttendanceCorrectionsPanel({ companyId, branches, sessions }: Pr
 
   async function createAdjustment(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setNotice(""); setProposalError("");
-    let proposedEvents: unknown;
-    try { proposedEvents = JSON.parse(proposal); } catch { setProposalError("La propuesta debe ser JSON válido."); return; }
-    if (!Array.isArray(proposedEvents)) { setProposalError("La propuesta debe ser una lista de movimientos."); return; }
+    if (sourceKind === "recorded_session" && proposal.length === 0) { setProposalError("Agrega al menos un movimiento para describir la propuesta."); return; }
+    if (sourceKind === "no_original_session" && (!noSourceEmployee || !noSourceBranch || !noSourceDate || proposal.length < 2)) { setProposalError("Selecciona empleado, sucursal, fecha laboral y entrada y salida propuestas."); return; }
+    if (proposal.length > 512 || !proposal.every((item) => /(?:Z|[+-]\d{2}:\d{2})$/.test(item.occurred_at) && !Number.isNaN(Date.parse(item.occurred_at)))) {
+      setProposalError("Cada movimiento debe incluir una fecha y hora válida con zona horaria explícita."); return;
+    }
+    const requestId = proposalRequestId || crypto.randomUUID();
+    setProposalRequestId(requestId);
     const response = await fetch(`/api/attendance/adjustments?companyId=${encodeURIComponent(companyId)}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: selectedSession, reason, proposedEvents }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sourceKind === "no_original_session"
+        ? { requestId, sourceKind, employeeId: noSourceEmployee, branchId: noSourceBranch, workDate: noSourceDate, evidenceSummary: evidenceSummary || null, reason, proposedEvents: proposal }
+        : { requestId, sessionId: selectedSession, reason, proposedEvents: proposal }),
     });
     const body = await response.json() as { item?: { impact_classification: string }; error?: { message?: string } };
     if (!response.ok) { setProposalError(body.error?.message ?? "No fue posible crear la solicitud."); return; }
     setNotice(`Solicitud creada. Clasificación del servidor: ${safeImpact(body.item?.impact_classification ?? "indeterminada")}. La corrección no se ha aplicado.`);
-    setSelectedSession(""); setReason(""); setProposal("[]"); setPage(1); setRefresh((value) => value + 1);
+    setSelectedSession(""); setReason(""); setProposal([]); setProposalRequestId(""); setNoSourceEmployee(""); setNoSourceDate(""); setEvidenceSummary(""); setPage(1); setRefresh((value) => value + 1);
+  }
+
+  async function respond(item: Item, decision: "accepted" | "rejected") {
+    const rejectionReason = decision === "rejected" ? window.prompt("Explica el motivo del rechazo (mínimo 5 caracteres):")?.trim() : null;
+    if (decision === "rejected" && (!rejectionReason || rejectionReason.length < 5)) return;
+    const prompt = decision === "accepted"
+      ? "¿Aceptar expresamente esta versión de la propuesta? Si la otra parte ya aceptó, podrá generar una nueva proyección laboral."
+      : "¿Registrar el rechazo motivado de esta versión? Para proponer cambios será necesaria una nueva solicitud.";
+    if (!window.confirm(prompt)) return;
+    setReviewingId(item.id); setError(""); setNotice("");
+    const response = await fetch(`/api/attendance/adjustments/${encodeURIComponent(item.id)}/agreement`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ proposalVersion: item.proposal_version, proposalHash: item.proposal_hash, decision, reason: rejectionReason, idempotencyKey: crypto.randomUUID() }),
+    });
+    const body = await response.json() as { applied?: boolean; resolutionId?: string | null; error?: { message?: string } };
+    setReviewingId("");
+    if (!response.ok) { setError(body.error?.message ?? "No fue posible registrar el acuerdo."); return; }
+    setNotice(body.applied ? `Acuerdo aplicado como resolución versionada ${body.resolutionId ?? ""}. Los movimientos originales permanecen inmutables.`
+      : decision === "rejected" ? "Rechazo motivado registrado. La propuesta no se aplicó." : "Aceptación expresa registrada. Sigue pendiente la respuesta requerida o el control de activación; no se aplicó ningún cambio laboral.");
+    setRefresh((value) => value + 1);
   }
 
   async function review(item: Item, approve: boolean) {
@@ -128,12 +164,19 @@ export function AttendanceCorrectionsPanel({ companyId, branches, sessions }: Pr
     <details className="rounded-xl border border-blue-100 bg-blue-50/40 p-4">
       <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-semibold text-blue-950"><Plus size={16} />Crear solicitud de corrección</summary>
       <form onSubmit={createAdjustment} className="mt-4 grid gap-3 lg:grid-cols-2">
-        <label className="text-xs font-semibold text-slate-700">Jornada autorizada<select required value={selectedSession} onChange={(event) => setSelectedSession(event.target.value)} className={`${field} mt-1`}><option value="">Selecciona una jornada visible</option>{sessions.map((item) => <option key={item.session_id} value={item.session_id}>{item.local_work_date} · {item.employee.name} · {item.branchName}</option>)}</select><span className="mt-1 block font-normal text-slate-500">La identidad del empleado y la evidencia se derivan de la jornada seleccionada.</span></label>
-        <label className="text-xs font-semibold text-slate-700">Motivo obligatorio<textarea required minLength={5} maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} className="mt-1 min-h-24 w-full rounded-lg border border-slate-200 p-3 text-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100" /></label>
-        <label className="text-xs font-semibold text-slate-700 lg:col-span-2">Propuesta de movimientos en JSON<textarea required value={proposal} onChange={(event) => setProposal(event.target.value)} spellCheck={false} className="mt-1 min-h-36 w-full rounded-lg border border-slate-200 p-3 font-mono text-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100" aria-describedby="proposal-help" /><span id="proposal-help" className="mt-1 block font-normal text-slate-500">Se precarga desde los eventos originales al seleccionar una jornada. El impacto siempre se calcula en servidor.</span></label>
+        <label className="text-xs font-semibold text-slate-700">Tipo de caso<select value={sourceKind} onChange={(event) => { const next = event.target.value as typeof sourceKind; setSourceKind(next); setSelectedSession(""); setNoSourceEmployee(""); setNoSourceDate(""); setProposalRequestId(""); setProposal(next === "no_original_session" ? [{ event_type: "clock_in", occurred_at: "" }, { event_type: "clock_out", occurred_at: "" }] : []); }} className={`${field} mt-1`}><option value="recorded_session">Corregir jornada registrada</option><option value="no_original_session">Proponer jornada sin registro original</option></select></label>
+        {sourceKind === "recorded_session" ? <label className="text-xs font-semibold text-slate-700">Jornada autorizada<select required value={selectedSession} onChange={(event) => { setSelectedSession(event.target.value); setProposalRequestId(""); }} className={`${field} mt-1`}><option value="">Selecciona una jornada visible</option>{sessions.map((item) => <option key={item.session_id} value={item.session_id}>{item.local_work_date} · {item.employee.name} · {item.branchName}</option>)}</select><span className="mt-1 block font-normal text-slate-500">La identidad del empleado y la evidencia se derivan de la jornada seleccionada.</span></label> : <>
+          <label className="text-xs font-semibold text-slate-700">Sucursal autorizada<select required value={noSourceBranch} onChange={(event) => { setNoSourceBranch(event.target.value); setNoSourceEmployee(""); setProposalRequestId(""); }} className={`${field} mt-1`}><option value="">Selecciona sucursal</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
+          <EmployeeAdjustmentFilter companyId={companyId} branchId={noSourceBranch} selectedEmployeeId={noSourceEmployee} idSuffix="new-case" onSelect={(id) => { setNoSourceEmployee(id); setProposalRequestId(""); }} />
+          <label className="text-xs font-semibold text-slate-700">Fecha laboral<input required type="date" value={noSourceDate} onChange={(event) => { setNoSourceDate(event.target.value); setProposalRequestId(""); }} className={`${field} mt-1`} /></label>
+          <label className="text-xs font-semibold text-slate-700">Evidencia disponible (opcional)<textarea maxLength={2000} value={evidenceSummary} onChange={(event) => { setEvidenceSummary(event.target.value); setProposalRequestId(""); }} className="mt-1 min-h-20 w-full rounded-lg border border-slate-200 p-3 text-xs" placeholder="Describe referencias disponibles. No se fabricarán eventos de escaneo." /></label>
+          <p className="text-xs text-amber-900 lg:col-span-2">No existe sesión ni movimiento original. La propuesta quedará identificada como jornada declarada sin evidencia de escaneo y no afectará cálculos hasta el acuerdo expreso de ambas partes.</p>
+        </>}
+        <label className="text-xs font-semibold text-slate-700">Motivo obligatorio<textarea required minLength={5} maxLength={2000} value={reason} onChange={(event) => { setReason(event.target.value); setProposalRequestId(""); }} className="mt-1 min-h-24 w-full rounded-lg border border-slate-200 p-3 text-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100" /></label>
+        <div className="lg:col-span-2"><AttendanceCorrectionEventsEditor events={proposal} onChange={(events) => { setProposal(events); setProposalRequestId(""); }} idPrefix="admin-adjustment" disabled={(sourceKind === "recorded_session" && !selectedSession) || proposalBusy} /></div>
         {proposalBusy ? <p role="status" className="text-xs text-slate-600"><LoaderCircle className="mr-1 inline animate-spin" size={14} />Cargando evidencia original…</p> : null}
         {proposalError ? <p role="alert" className="text-xs text-rose-700 lg:col-span-2">{proposalError}</p> : null}
-        <button type="submit" disabled={!selectedSession || proposalBusy} className="min-h-10 rounded-lg bg-[#14264a] px-4 text-xs font-semibold text-white disabled:opacity-50 lg:col-span-2">Registrar solicitud</button>
+        <button type="submit" disabled={(sourceKind === "recorded_session" ? !selectedSession : !noSourceEmployee || !noSourceBranch || !noSourceDate) || proposalBusy || proposal.length === 0} className="min-h-10 rounded-lg bg-[#14264a] px-4 text-xs font-semibold text-white disabled:opacity-50 lg:col-span-2">Registrar solicitud</button>
       </form>
     </details>
 
@@ -147,11 +190,13 @@ export function AttendanceCorrectionsPanel({ companyId, branches, sessions }: Pr
     </form>
     {loading ? <p role="status" aria-busy="true" className="py-6 text-center text-sm text-slate-500"><LoaderCircle className="mr-2 inline animate-spin" size={16} />Cargando solicitudes…</p> : error ? null : !payload?.items.length ? <p className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">No hay solicitudes en este alcance y con estos filtros.</p> : <div className="space-y-3">
       {payload.items.map((item) => <article key={item.id} className="rounded-xl border border-slate-200 p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-sm font-bold text-slate-900">{item.employee.name} · {item.employee.number}</h3><p className="mt-1 text-xs text-slate-500">Jornada {item.session.local_work_date} · Solicitud {when(item.created_at)}</p></div><div className="flex flex-wrap gap-2"><span className="rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-900">{statusLabels[item.status] ?? item.status}</span><span className="rounded-full border border-slate-200 px-2.5 py-1 text-[11px] font-semibold">Impacto: {safeImpact(item.impact_classification)}</span></div></div>
-        <div className="mt-3 grid gap-3 md:grid-cols-2"><div className="rounded-lg bg-slate-50 p-3"><h4 className="text-xs font-bold">Evidencia original</h4><p className="mt-1 text-xs text-slate-600">{item.detail?.reason ?? "Sin motivo disponible"}</p><EventList label="Movimientos originales" events={(item.detail?.evidence.original_values?.events ?? []).map((event) => ({ event_type: String(event.event_type ?? ""), occurred_at: String(event.occurred_at ?? "") }))} /></div><div className="rounded-lg bg-blue-50/60 p-3"><h4 className="text-xs font-bold">Propuesta · impacto {safeImpact(item.impact_classification)}</h4>{item.detail?.proposalDetailsAvailable ? <EventList label="Movimientos propuestos" events={item.detail.proposedEvents ?? []} /> : <p className="mt-2 text-xs text-amber-800">La propuesta contiene campos no interpretables y su detalle está oculto; la clasificación queda indeterminada.</p>}<p className="mt-2 text-[11px] text-slate-600">Reglas {item.detail?.impactRulesVersion ?? "no disponibles"} · No aplicada al resultado laboral.</p></div></div>
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-sm font-bold text-slate-900">{item.employee.name} · {item.employee.number}</h3><p className="mt-1 text-xs text-slate-500">Jornada {item.session.local_work_date} · Solicitud {when(item.created_at)}</p>{item.source_kind === "no_original_session" ? <p className="mt-1 text-xs font-semibold text-amber-900">Jornada declarada mediante corrección · no existen movimientos originales de QR</p> : null}</div><div className="flex flex-wrap gap-2"><span className="rounded-full bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-900">{statusLabels[item.status] ?? item.status}</span><span className="rounded-full border border-slate-200 px-2.5 py-1 text-[11px] font-semibold">Impacto: {safeImpact(item.impact_classification)}</span></div></div>
+        <div className="mt-3 grid gap-3 md:grid-cols-2"><div className="rounded-lg bg-slate-50 p-3"><h4 className="text-xs font-bold">{item.source_kind === "no_original_session" ? "Evidencia original · no disponible" : "Evidencia original"}</h4><p className="mt-1 text-xs text-slate-600">{item.source_kind === "no_original_session" ? "No se conserva sesión ni evento de escaneo para esta fecha. " : ""}{item.detail?.reason ?? "Sin motivo disponible"}</p>{item.source_kind === "no_original_session" ? <p className="mt-2 text-xs text-slate-600">Evidencia declarada: {item.session.correction_evidence_summary ?? "No proporcionada"}</p> : null}<EventList label="Movimientos originales" events={(item.detail?.evidence.original_values?.events ?? []).map((event) => ({ event_type: String(event.event_type ?? ""), occurred_at: String(event.occurred_at ?? "") }))} /></div><div className="rounded-lg bg-blue-50/60 p-3"><h4 className="text-xs font-bold">{item.source_kind === "no_original_session" ? "Movimientos propuestos (declaración)" : `Propuesta · impacto ${safeImpact(item.impact_classification)}`}</h4>{item.detail?.proposalDetailsAvailable ? <EventList label="Movimientos propuestos" events={item.detail.proposedEvents ?? []} /> : <p className="mt-2 text-xs text-amber-800">La propuesta contiene campos no interpretables y su detalle está oculto; la clasificación queda indeterminada.</p>}<p className="mt-2 text-[11px] text-slate-600">Reglas {item.detail?.impactRulesVersion ?? "no disponibles"} · No aplicada al resultado laboral.</p></div></div>
         <ol aria-label="Historial cronológico de actuaciones" className="mt-3 space-y-2 border-l-2 border-slate-200 pl-3 text-xs"><li><time>{when(item.created_at)}</time> · Solicitud presentada.</li>{item.reviewed_at ? <li><time>{when(item.reviewed_at)}</time> · Revisión {item.status === "approved" ? "favorable" : "desfavorable"}{item.review_note ? `: ${item.review_note}` : ""}. No aplicada.</li> : null}{item.detail?.dispute ? <><li><time>{when(item.detail.dispute.createdAt)}</time> · El trabajador abrió una disputa. Estado: abierta.</li>{item.detail.statements.map((statement) => <li key={statement.id}><time>{when(statement.createdAt)}</time> · {statement.kind === "initial" ? "Inconformidad" : "Aclaración"}: {statement.statement}</li>)}</> : null}</ol>
         {item.detail?.dispute ? <p className="mt-2 inline-flex items-center gap-2 text-[11px] font-semibold text-amber-900"><ShieldAlert size={14} />Disputa abierta · no puede cerrarse desde esta interfaz.</p> : null}
-        {item.status === "pending" ? <div className="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:items-end"><label className="flex-1 text-[11px] font-semibold text-slate-600">Nota de revisión<input value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} maxLength={1000} className={field} /></label><button type="button" disabled={reviewingId === item.id} onClick={() => void review(item, true)} className="min-h-10 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50">Registrar revisión favorable</button><button type="button" disabled={reviewingId === item.id} onClick={() => void review(item, false)} className="min-h-10 rounded-lg border border-rose-200 px-3 text-xs font-semibold text-rose-800 disabled:opacity-50">Registrar desfavorable</button>{reviewingId === item.id ? <LoaderCircle className="animate-spin" size={16} aria-label="Guardando revisión" /> : null}</div> : null}
+        {item.resolution ? <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950"><strong>Corrección aplicada · resolución v{item.resolution.resolution_version}</strong><p className="mt-1">Aplicada {when(item.resolution.applied_at)} mediante aceptación bilateral de la versión {item.proposal_version}. Los eventos originales se conservan intactos.</p><EventList label="Proyección laboral aplicada" events={item.detail?.proposedEvents ?? []} /></div> : null}
+        {item.status === "pending" && !item.detail?.dispute && !item.resolution && item.proposer_party === "employee" && !item.responses.some((entry) => entry.decision === "rejected") && !item.responses.some((entry) => entry.party === "owner") ? <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3"><p className="w-full text-xs text-slate-600">El empleado propuso esta versión (v{item.proposal_version}); tu respuesta Owner se vinculará exactamente a su hash de propuesta.</p><button type="button" disabled={reviewingId === item.id} onClick={() => void respond(item, "accepted")} className="min-h-10 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50">Aceptar propuesta del empleado</button><button type="button" disabled={reviewingId === item.id} onClick={() => void respond(item, "rejected")} className="min-h-10 rounded-lg border border-rose-200 px-3 text-xs font-semibold text-rose-800 disabled:opacity-50">Rechazar con motivo</button></div> : null}
+        {item.status === "pending" ? <div className="mt-3 flex flex-col gap-2 border-t border-slate-100 pt-3 sm:flex-row sm:items-end"><label className="flex-1 text-[11px] font-semibold text-slate-600">Nota de revisión administrativa (no aplica)<input value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} maxLength={1000} className={field} /></label><button type="button" disabled={reviewingId === item.id} onClick={() => void review(item, true)} className="min-h-10 rounded-lg bg-emerald-700 px-3 text-xs font-semibold text-white disabled:opacity-50">Registrar revisión favorable · no aplica</button><button type="button" disabled={reviewingId === item.id} onClick={() => void review(item, false)} className="min-h-10 rounded-lg border border-rose-200 px-3 text-xs font-semibold text-rose-800 disabled:opacity-50">Registrar revisión desfavorable · no aplica</button>{reviewingId === item.id ? <LoaderCircle className="animate-spin" size={16} aria-label="Guardando respuesta" /> : null}</div> : null}
       </article>)}
       <nav aria-label="Paginación de solicitudes" className="flex items-center justify-between"><button type="button" disabled={page <= 1 || loading} onClick={() => setPage((value) => value - 1)} className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs disabled:opacity-40"><ChevronLeft size={15} />Anterior</button><span aria-live="polite" className="text-xs text-slate-500">Página {page} de {payload.pages} · {payload.total} solicitudes</span><button type="button" disabled={page >= payload.pages || loading} onClick={() => setPage((value) => value + 1)} className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs disabled:opacity-40">Siguiente<ChevronRight size={15} /></button></nav>
     </div>}
@@ -165,8 +210,8 @@ type EmployeePickerResponse = {
   error?: { message?: string };
 };
 
-function EmployeeAdjustmentFilter({ companyId, branchId, selectedEmployeeId, onSelect }: {
-  companyId: string; branchId: string; selectedEmployeeId: string; onSelect: (id: string) => void;
+function EmployeeAdjustmentFilter({ companyId, branchId, selectedEmployeeId, onSelect, idSuffix = "filter" }: {
+  companyId: string; branchId: string; selectedEmployeeId: string; onSelect: (id: string) => void; idSuffix?: string;
 }) {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -191,8 +236,8 @@ function EmployeeAdjustmentFilter({ companyId, branchId, selectedEmployeeId, onS
   }, [branchId, companyId, page, search]);
 
   return <div className="space-y-1 text-[11px] font-semibold text-slate-600">
-    <label htmlFor="adjustment-employee-search">Empleado</label>
-    <input id="adjustment-employee-search" aria-label="Buscar empleado para filtrar solicitudes" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Buscar por nombre o número" className={field} />
+    <label htmlFor={`adjustment-employee-search-${idSuffix}`}>Empleado</label>
+    <input id={`adjustment-employee-search-${idSuffix}`} aria-label="Buscar empleado para filtrar solicitudes" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Buscar por nombre o número" className={field} />
     <select aria-label="Filtrar solicitudes por empleado" value={selectedEmployeeId} onChange={(event) => onSelect(event.target.value)} className={field}>
       <option value="">Todos los empleados</option>
       {(result?.items ?? []).map((employee) => <option key={employee.id} value={employee.id}>{employee.employee_number} · {employee.first_name} {employee.last_name}</option>)}

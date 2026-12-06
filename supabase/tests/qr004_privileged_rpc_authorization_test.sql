@@ -5,8 +5,8 @@ SELECT plan(26);
 -- current isolated schema, including the reviewed scanner auto-authorization RPC.
 -- Attendance and PIN RPCs are inspected here only.
 SELECT is((SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-  WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')),94,
-  'effective application catalog contains 94 SECURITY DEFINER functions including Owner scanner, terminal context, invitation preview and offline capability RPCs');
+  WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')),111,
+  'effective application catalog contains 111 SECURITY DEFINER functions including Owner scanner, terminal context, invitation preview, offline capability, correction agreement and unrecorded correction RPCs');
 SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')
     AND pg_get_userbyid(p.proowner)<>'postgres'),
@@ -31,19 +31,19 @@ SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pro
   'PUBLIC has no direct EXECUTE grant on application SECURITY DEFINER functions');
 SELECT is((SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname='public'
-    AND has_function_privilege('authenticated',p.oid,'EXECUTE')),59,
-  'the 59 authenticated public RPCs (including scoped invitation preview and Owner scanner) have explicit operation-level controls');
-SELECT ok((SELECT count(*)=7 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    AND has_function_privilege('authenticated',p.oid,'EXECUTE')),62,
+  'the 62 authenticated public RPCs (including scoped invitation preview, Owner scanner and correction workflows) have explicit operation-level controls');
+SELECT ok((SELECT count(*)=8 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname='private'
     AND has_function_privilege('authenticated',p.oid,'EXECUTE')
     AND p.proname IN ('can_access_branch','can_manage_branch','has_company_permission','is_company_owner','review_attendance_adjustment',
-      'user_can_access_attendance_notification','attendance_labor_day_classifications'))
+      'user_can_access_attendance_notification','attendance_labor_day_classifications','respond_to_attendance_correction'))
   AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
     WHERE p.prosecdef AND p.prokind='f' AND n.nspname='private'
       AND has_function_privilege('authenticated',p.oid,'EXECUTE')
       AND p.proname NOT IN ('can_access_branch','can_manage_branch','has_company_permission','is_company_owner','review_attendance_adjustment',
-        'user_can_access_attendance_notification','attendance_labor_day_classifications')),
-  'authenticated EXECUTE in private is limited to policy helpers and explicitly scoped notification, classification, and review RPCs');
+        'user_can_access_attendance_notification','attendance_labor_day_classifications','respond_to_attendance_correction')),
+  'authenticated EXECUTE in private is limited to policy helpers and explicitly scoped notification, classification, review, and correction-response RPCs');
 SELECT ok(has_function_privilege('service_role','private.bootstrap_first_company(uuid,uuid,text,text,text)','EXECUTE')
   AND NOT has_function_privilege('authenticated','private.bootstrap_first_company(uuid,uuid,text,text,text)','EXECUTE'),
   'initial company bootstrap is service_role-only');

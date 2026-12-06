@@ -31,14 +31,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       ? scope.supabase.from("branches").select("id,name,active").eq("company_id", scope.company.companyId).eq("id", employee.branch_id).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
     (() => {
-      let query = scope.supabase.from("attendance_sessions").select("local_work_date").eq("company_id", scope.company.companyId).eq("employee_id", id);
+      let query = scope.supabase.from("attendance_session_totals").select("local_work_date").eq("company_id", scope.company.companyId).eq("employee_id", id);
       if (branchId) query = query.eq("branch_id", branchId);
-      return query.order("local_work_date", { ascending: true }).order("id", { ascending: true }).limit(1).maybeSingle();
+      return query.order("local_work_date", { ascending: true }).order("session_id", { ascending: true }).limit(1).maybeSingle();
     })(),
     (() => {
-      let query = scope.supabase.from("attendance_sessions").select("local_work_date").eq("company_id", scope.company.companyId).eq("employee_id", id);
+      let query = scope.supabase.from("attendance_session_totals").select("local_work_date").eq("company_id", scope.company.companyId).eq("employee_id", id);
       if (branchId) query = query.eq("branch_id", branchId);
-      return query.order("local_work_date", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle();
+      return query.order("local_work_date", { ascending: false }).order("session_id", { ascending: false }).limit(1).maybeSingle();
     })(),
   ]);
   if (branchResult.error || firstResult.error || lastResult.error) return apiError("attendance_dossier_lookup_failed", "No fue posible consultar la cobertura laboral.", 503);

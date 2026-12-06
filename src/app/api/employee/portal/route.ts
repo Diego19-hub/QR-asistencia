@@ -45,11 +45,12 @@ export async function GET(request: Request) {
     supabase.from("companies").select("id,name").in("id", companyIds),
     supabase.from("schedule_assignments").select("id,company_id,employee_id,template_id,branch_id,starts_on,ends_on,timezone,kind,planned_start_local,planned_end_local,planned_minutes")
       .in("company_id", companyIds).in("employee_id", employeeIds).order("starts_on", { ascending: false }).limit(200),
-    supabase.from("attendance_sessions").select("id,company_id,employee_id,branch_id,local_work_date,timezone,status,started_at,ended_at,scheduled_start_at,scheduled_end_at", { count: "exact" })
-      .in("company_id", companyIds).in("employee_id", employeeIds).order("started_at", { ascending: false })
+    supabase.from("attendance_session_totals").select("session_id,company_id,employee_id,branch_id,local_work_date,timezone,status,started_at,ended_at,scheduled_start_at,scheduled_end_at,presence_minutes,all_break_minutes,non_work_break_minutes,effective_work_minutes,scheduled_minutes,schedule_delta_minutes,lateness_minutes,early_departure_minutes,detected_overtime_minutes,has_incomplete_breaks,pending_review,applied_resolution_id,effective_events,effective_breaks,origin_kind", { count: "exact" })
+      .in("company_id", companyIds).in("employee_id", employeeIds).order("local_work_date", { ascending: false }).order("session_id", { ascending: false })
       .range((parsed.data.page - 1) * 20, parsed.data.page * 20 - 1),
   ]);
   if (companiesError || assignmentsError || sessionsError) return apiError("portal_data_failed", "No fue posible cargar toda tu información.", 503);
+  const sessionRows = (sessions ?? []).map((item) => ({ ...item, id: item.session_id }));
 
   const assignmentRows = assignments ?? [];
   const branchIds = [...new Set([
@@ -61,14 +62,13 @@ export async function GET(request: Request) {
     : { data: [], error: null };
   if (branchesError) return apiError("portal_branches_failed", "No fue posible cargar tus sucursales.", 503);
   const templateIds = [...new Set(assignmentRows.flatMap((item) => item.template_id ? [item.template_id] : []))];
-  const [{ data: templates, error: templatesError }, { data: totals, error: totalsError }] = await Promise.all([
-    templateIds.length ? supabase.from("schedule_templates").select("id,company_id,name,kind,workday_type,entry_tolerance_minutes,effective_from,effective_to")
-      .in("company_id", companyIds).in("id", templateIds) : Promise.resolve({ data: [], error: null }),
-    (sessions ?? []).length ? supabase.from("attendance_session_totals")
-      .select("session_id,company_id,employee_id,local_work_date,presence_minutes,all_break_minutes,non_work_break_minutes,effective_work_minutes,scheduled_minutes,schedule_delta_minutes,lateness_minutes,early_departure_minutes,detected_overtime_minutes,has_incomplete_breaks")
-      .in("company_id", companyIds).in("session_id", (sessions ?? []).map((item) => item.id)) : Promise.resolve({ data: [], error: null }),
-  ]);
-  if (templatesError || totalsError) return apiError("portal_calculation_failed", "No fue posible cargar horarios o cálculos.", 503);
+  const templateResult = templateIds.length
+    ? await supabase.from("schedule_templates").select("id,company_id,name,kind,workday_type,entry_tolerance_minutes,effective_from,effective_to")
+      .in("company_id", companyIds).in("id", templateIds)
+    : { data: [], error: null };
+  const { data: templates, error: templatesError } = templateResult;
+  const totals = sessions;
+  if (templatesError) return apiError("portal_calculation_failed", "No fue posible cargar horarios o cálculos.", 503);
 
   const templateDayRows = templateIds.length
     ? await supabase.from("schedule_template_days").select("id,company_id,template_id,iso_weekday,start_local,end_local,scheduled_minutes")
@@ -87,7 +87,7 @@ export async function GET(request: Request) {
     : { data: [], error: null };
   if (breakRulesError) return apiError("portal_break_rules_failed", "No fue posible cargar las reglas de descanso.", 503);
 
-  const sessionIds = (sessions ?? []).map((item) => item.id);
+  const sessionIds = sessionRows.map((item) => item.id);
   const [{ data: events, error: eventsError }, { data: attendanceBreaks, error: breaksError }, { data: overtime, error: overtimeError }] = await Promise.all([
     sessionIds.length ? supabase.from("attendance_events").select("id,company_id,session_id,event_type,occurred_at")
       .in("company_id", companyIds).in("session_id", sessionIds).order("occurred_at", { ascending: false }).limit(500) : Promise.resolve({ data: [], error: null }),
@@ -146,14 +146,28 @@ export async function GET(request: Request) {
       return assignment.starts_on <= localToday && (!assignment.ends_on || assignment.ends_on >= localToday);
     }) ?? null;
     const template = currentAssignment?.template_id ? templateById.get(currentAssignment.template_id) ?? null : null;
-    const employeeSessions = (sessions ?? []).filter((item) => item.employee_id === employee.id);
-    const attendanceItems = employeeSessions.map((session) => ({
+    const employeeSessions = sessionRows.filter((item) => item.employee_id === employee.id);
+    const attendanceItems = employeeSessions.map((session) => {
+      const totals = totalsBySession.get(session.id) ?? null;
+      const effectiveEvents = totals?.effective_events ?? [];
+      const lastEffectiveEvent = effectiveEvents.at(-1) ?? null;
+      return {
       ...session,
-      latestEvent: latestEventBySession.get(session.id) ?? null,
-      totals: totalsBySession.get(session.id) ?? null,
+      originalStartedAt: session.origin_kind === "qr_scan" ? session.started_at : null,
+      originalEndedAt: session.origin_kind === "qr_scan" ? session.ended_at : null,
+      started_at: totals?.started_at ?? session.started_at,
+      ended_at: totals?.ended_at ?? session.ended_at,
+      status: totals?.applied_resolution_id ? "closed" : session.status,
+      correctionApplied: Boolean(totals?.applied_resolution_id),
+      sourceKind: session.origin_kind === "agreed_correction" ? "agreed_correction" : "qr_scan",
+      latestEvent: lastEffectiveEvent ?? latestEventBySession.get(session.id) ?? null,
+      originalLatestEvent: latestEventBySession.get(session.id) ?? null,
+      totals,
+      effectiveEvents,
+      effectiveBreaks: totals?.effective_breaks ?? [],
       breaks: (attendanceBreaks ?? []).filter((item) => item.session_id === session.id),
       overtime: (overtime ?? []).filter((item) => item.session_id === session.id),
-    }));
+    }; });
     return {
       company: companyById.get(employee.company_id) ?? { id: employee.company_id, name: "Empresa" },
       employee: { id: employee.id, number: employee.employee_number, firstName: employee.first_name, lastName: employee.last_name, active: employee.active },
