@@ -474,7 +474,7 @@ function reportSupabaseContainerState(phase) {
     container.labels["com.supabase.cli.project"] === projectId
     && container.labels["com.docker.compose.project"] === projectId
     && container.labels["com.supabase.cli.workdir"] === workdir
-    && /postgrest|supabase-rest|postgres|(^|[-_])db($|[-_])|kong/i.test(`${container.labels["com.docker.compose.service"] ?? container.name} ${container.image}`));
+    && /postgrest|supabase-rest|postgres|(^|[-_])db($|[-_])|kong|gotrue|(^|[-_])auth($|[-_])/i.test(`${container.labels["com.docker.compose.service"] ?? container.name} ${container.image}`));
   const summary = relevant.map((container) => ({
     service: container.labels["com.docker.compose.service"] ?? container.name,
     state: container.state,
@@ -520,7 +520,7 @@ async function captureSupabaseDiagnostics(reason) {
       }
     }
 
-    for (const container of services.filter((item) => /postgrest|supabase-rest|(^|[-_])rest($|[-_])|postgres|(^|[-_])db($|[-_])|kong/i.test(`${item.service} ${item.image}`))) {
+    for (const container of services.filter((item) => /postgrest|supabase-rest|(^|[-_])rest($|[-_])|postgres|(^|[-_])db($|[-_])|kong|gotrue|(^|[-_])auth($|[-_])/i.test(`${item.service} ${item.image}`))) {
       try {
         const output = execFileSync("docker", ["logs", "--tail", "60", container.id], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"] });
         process.stderr.write(`Sanitized ${container.service} logs: ${safeInfrastructureLog(output) || "no log lines"}\n`);
@@ -1022,8 +1022,14 @@ try {
     await probePostgres("immediately after Supabase startup");
     await probePostgrest("immediately after Supabase startup");
   }
-  safeCli(["db", "reset", "--local"]);
-  process.stdout.write("PASS fresh disposable database with repository migrations applied locally\n");
+  safeCli(["migration", "up", "--local"]);
+  assertOwnedContainerPortsAreLoopback(loopbackNetwork.name);
+  process.stdout.write("PASS pending repository migrations applied to the fresh disposable database without resetting/recreating PostgreSQL\n");
+  if (!isolatedModes.length) {
+    reportSupabaseContainerState("immediately after applying migrations");
+    await probePostgres("immediately after applying migrations");
+    await probePostgrest("immediately after applying migrations");
+  }
   let rpcSecurityCiTotal = 0;
   for (const suite of browserOnly ? [] : suites) {
     const output = safeCli(["test", "db", "--local", `supabase/tests/${suite}`]);
@@ -1087,9 +1093,9 @@ try {
     await runAttendanceConcurrencyCheck();
   }
   if (!isolatedModes.length) {
-    reportSupabaseContainerState("after database reset and SQL suites");
-    await probePostgres("after database reset and SQL suites");
-    await probePostgrest("after database reset and SQL suites");
+    reportSupabaseContainerState("after applying migrations and SQL suites");
+    await probePostgres("after applying migrations and SQL suites");
+    await probePostgrest("after applying migrations and SQL suites");
   }
   if (rpcSecurityCiOnly) {
     assert.deepEqual(suites, rpcSecurityCiSuites, "unified RPC CI mode runs only the approved security suites in order");
