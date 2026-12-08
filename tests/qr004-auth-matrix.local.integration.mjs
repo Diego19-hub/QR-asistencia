@@ -144,6 +144,7 @@ const rpcSecurityCiExpected = new Map([
 ]);
 let temp;
 let startAttempted = false;
+let supabaseStartSucceeded = false;
 let appServer, actionBrowser, qrSecondBrowser, dbPool, service, apiUrl, anonKey, serviceKey, dbUrl, appUrl, mailpitUrl, appOutput = "";
 let resendServer, resendUrl, appPortReservation, nextPort;
 const resendMessages = [];
@@ -217,6 +218,13 @@ function dockerResources(kind) {
       : undefined,
     requestedPortBindings: kind === "containers" ? resource.HostConfig?.PortBindings ?? {} : undefined,
     networkNames: kind === "containers" ? Object.keys(resource.NetworkSettings?.Networks ?? {}) : undefined,
+    networkAliases: kind === "containers" ? Object.fromEntries(Object.entries(resource.NetworkSettings?.Networks ?? {}).map(([name, network]) => [name, network.Aliases ?? []])) : undefined,
+    state: kind === "containers" ? {
+      status: resource.State?.Status ?? "unknown",
+      health: resource.State?.Health?.Status ?? "not-configured",
+      restartCount: resource.RestartCount ?? 0,
+    } : undefined,
+    image: kind === "containers" ? resource.Config?.Image ?? "unknown" : undefined,
   }));
 }
 
@@ -388,7 +396,7 @@ function localUrl(value, name) {
   assert.ok(["127.0.0.1", "localhost", "::1"].includes(parsed.hostname), `${name} must be loopback-only`);
   assert.ok(!["llxyziffgtqnzlguxhyt", "jawdrhewabqajxnswhkn"].some((id) => value.includes(id)), `${name} contains a remote project ref`);
 }
-function safePostgrestFailure(operation, error) {
+function safePostgrestFailure(operation, error, { method = "POST", path = "/rest/v1/companies" } = {}) {
   const code = typeof error?.code === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(error.code) ? error.code : "unknown";
   const status = Number.isInteger(error?.status) ? error.status : null;
   let message = typeof error?.message === "string" ? error.message : "no message";
@@ -404,7 +412,139 @@ function safePostgrestFailure(operation, error) {
     .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, "[id]")
     .split(/\s+/).join(" ").slice(0, 500);
   const statusText = status === null ? "unknown" : String(status);
-  return `${operation} via PostgREST POST /rest/v1/companies (code=${code}, status=${statusText}, message=${message || "no message"})`;
+  return `${operation} via PostgREST ${method} ${path} (code=${code}, status=${statusText}, message=${message || "no message"})`;
+}
+function describeDatabaseUri(uri) {
+  try {
+    const parsed = new URL(uri);
+    return { host: parsed.hostname, port: parsed.port || "5432", database: parsed.pathname.replace(/^\//, "") || "unknown" };
+  } catch {
+    return { host: "unparseable", port: "unknown", database: "unknown" };
+  }
+}
+function safeInfrastructureLog(text) {
+  let safe = String(text ?? "");
+  for (const secret of [anonKey, serviceKey, dbUrl].filter(Boolean)) safe = safe.split(secret).join("[redacted]");
+  return safe
+    .replace(/(postgres(?:ql)?:\/\/)[^:@/]+(?::[^@/]*)?@([^:/?]+)(?::(\d+))?\/([^\s?]+)/gi, (_match, scheme, host, port, database) => `${scheme}[credentials-redacted]@${host}${port ? `:${port}` : ""}/${database}`)
+    .replace(/(?:authorization:\s*bearer\s+|bearer\s+)[A-Za-z0-9._~-]+/gi, "Bearer [redacted]")
+    .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[jwt]")
+    .replace(/sb_(?:publishable|secret)_[A-Za-z0-9_-]+/gi, "[supabase-key]")
+    .replace(/(?:password|secret|token|api[_-]?key)\s*[:=]\s*[^\s,]+/gi, "[redacted]")
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[email]")
+    .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, "[id]")
+    .split(/\r?\n/).filter(Boolean).slice(-35).join(" | ").slice(0, 3000);
+}
+async function probePostgrest(phase) {
+  let response;
+  try {
+    response = await fetch(new URL("/rest/v1/", apiUrl), {
+      headers: { apikey: anonKey },
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch (error) {
+    throw new Error(`PostgREST ${phase} GET /rest/v1 failed before HTTP response (${error?.name === "TimeoutError" ? "timeout after 5000ms" : "connection error"})`);
+  }
+  if (!response.ok) {
+    let payload = {};
+    try { payload = await response.json(); } catch {}
+    throw new Error(safePostgrestFailure(`PostgREST ${phase}`, {
+      code: payload?.code,
+      message: payload?.message,
+      status: response.status,
+    }, { method: "GET", path: "/rest/v1/" }));
+  }
+  process.stdout.write(`PASS PostgREST ${phase}: GET /rest/v1 returned HTTP ${response.status}.\n`);
+}
+async function probePostgres(phase) {
+  const client = new pg.Client({ connectionString: dbUrl, connectionTimeoutMillis: 5000 });
+  try {
+    await client.connect();
+    const { rows: [capacity] } = await client.query("select current_setting('max_connections')::int as max_connections, (select count(*)::int from pg_stat_activity) as open_connections");
+    process.stdout.write(`PASS PostgreSQL ${phase}: TCP connection; open=${capacity.open_connections}, max=${capacity.max_connections}.\n`);
+  } catch (error) {
+    throw new Error(`PostgreSQL ${phase} failed (${error?.code ?? error?.name ?? "connection error"})`);
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+function reportSupabaseContainerState(phase) {
+  const workdir = join(temp, "project");
+  const relevant = dockerResources("containers").filter((container) =>
+    container.labels["com.supabase.cli.project"] === projectId
+    && container.labels["com.docker.compose.project"] === projectId
+    && container.labels["com.supabase.cli.workdir"] === workdir
+    && /postgrest|supabase-rest|postgres|(^|[-_])db($|[-_])|kong/i.test(`${container.labels["com.docker.compose.service"] ?? container.name} ${container.image}`));
+  const summary = relevant.map((container) => ({
+    service: container.labels["com.docker.compose.service"] ?? container.name,
+    state: container.state,
+    networks: container.networkAliases,
+  }));
+  process.stdout.write(`Supabase service state ${phase}: ${JSON.stringify(summary)}\n`);
+  for (const item of summary) assert.equal(item.state.status, "running", `Supabase ${item.service} container is running at ${phase}`);
+}
+async function captureSupabaseDiagnostics(reason) {
+  process.stderr.write(`\nSanitized disposable Supabase diagnostics before cleanup (${reason}):\n`);
+  try {
+    const workdir = temp ? join(temp, "project") : "";
+    const owned = dockerResources("containers").filter((container) =>
+      container.labels["com.supabase.cli.project"] === projectId
+      && container.labels["com.docker.compose.project"] === projectId
+      && container.labels["com.supabase.cli.workdir"] === workdir);
+    const services = owned.map((container) => {
+      const label = container.labels["com.docker.compose.service"] ?? container.name;
+      const details = {
+        service: label,
+        state: container.state,
+        networks: Object.entries(container.networkAliases ?? {}).map(([name, aliases]) => ({ name, aliases })),
+      };
+      process.stderr.write(`${JSON.stringify(details)}\n`);
+      return { ...container, service: label };
+    });
+
+    const postgrest = services.find((container) => /postgrest|supabase-rest|(^|[-_])rest($|[-_])/i.test(`${container.service} ${container.image}`));
+    if (postgrest) {
+      const [raw] = JSON.parse(execFileSync("docker", ["inspect", postgrest.id], { encoding: "utf8" }));
+      const uriEntry = (raw.Config?.Env ?? []).find((entry) => entry.startsWith("PGRST_DB_URI="));
+      const dbUri = uriEntry?.slice("PGRST_DB_URI=".length);
+      const target = dbUri ? describeDatabaseUri(dbUri) : { host: "not-configured", port: "unknown", database: "unknown" };
+      process.stderr.write(`PostgREST DB target: host=${target.host}, port=${target.port}, database=${target.database}; credentials=[redacted].\n`);
+      if (dbUri && target.host !== "unparseable" && target.host !== "not-configured") {
+        try {
+          const output = execFileSync("docker", ["exec", postgrest.id, "getent", "hosts", target.host], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"] });
+          process.stderr.write(`PostgREST DNS lookup for configured database host: ${safeInfrastructureLog(output) || "no address returned"}\n`);
+        } catch (error) {
+          const detail = safeInfrastructureLog(`${error?.stderr ?? ""} ${error?.stdout ?? ""}`);
+          process.stderr.write(`PostgREST DNS lookup command unavailable or failed (exit=${error?.status ?? error?.code ?? "unknown"})${detail ? `: ${detail}` : ""}.\n`);
+        }
+      }
+    }
+
+    for (const container of services.filter((item) => /postgrest|supabase-rest|(^|[-_])rest($|[-_])|postgres|(^|[-_])db($|[-_])|kong/i.test(`${item.service} ${item.image}`))) {
+      try {
+        const output = execFileSync("docker", ["logs", "--tail", "60", container.id], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"] });
+        process.stderr.write(`Sanitized ${container.service} logs: ${safeInfrastructureLog(output) || "no log lines"}\n`);
+      } catch (error) {
+        const detail = safeInfrastructureLog(`${error?.stderr ?? ""} ${error?.stdout ?? ""}`);
+        process.stderr.write(`Could not collect ${container.service} logs (exit=${error?.status ?? error?.code ?? "unknown"})${detail ? `: ${detail}` : ""}.\n`);
+      }
+    }
+
+    if (dbUrl) {
+      const diagnosticPool = dbPool ?? new pg.Pool({ connectionString: dbUrl, max: 1, connectionTimeoutMillis: 3000 });
+      const ownsPool = diagnosticPool !== dbPool;
+      try {
+        const { rows: [capacity] } = await diagnosticPool.query("select current_setting('max_connections')::int as max_connections, (select count(*)::int from pg_stat_activity) as open_connections");
+        process.stderr.write(`PostgreSQL connection capacity: open=${capacity.open_connections}, max=${capacity.max_connections}.\n`);
+      } catch (error) {
+        process.stderr.write(`PostgreSQL capacity query failed (${error?.code ?? error?.name ?? "unknown"}).\n`);
+      } finally {
+        if (ownsPool) await diagnosticPool.end().catch(() => {});
+      }
+    }
+  } catch (error) {
+    process.stderr.write(`Sanitized Supabase diagnostics incomplete (${error?.code ?? error?.name ?? "unknown"}); continuing identity-checked cleanup.\n`);
+  }
 }
 async function runAttendanceConcurrencyCheck() {
   const values = parseEnv(safeCli(["status", "--output", "env"]));
@@ -872,6 +1012,16 @@ try {
       process.stderr.write(`Retrying disposable Supabase with a different port block after confirmed bind collision${collisionPort ? ` on ${collisionPort}` : ""} (${attempt + 1}/${maxAttempts}).\n`);
     },
   });
+  supabaseStartSucceeded = true;
+  const startupValues = parseEnv(safeCli(["status", "--output", "env"]));
+  apiUrl = startupValues.API_URL; anonKey = startupValues.ANON_KEY; serviceKey = startupValues.SERVICE_ROLE_KEY; dbUrl = startupValues.DB_URL;
+  localUrl(apiUrl, "Supabase API URL"); localUrl(dbUrl, "Supabase database URL");
+  assert.ok(anonKey && serviceKey && anonKey !== serviceKey, "local Supabase keys are available in memory");
+  if (!isolatedModes.length) {
+    reportSupabaseContainerState("immediately after startup");
+    await probePostgres("immediately after Supabase startup");
+    await probePostgrest("immediately after Supabase startup");
+  }
   safeCli(["db", "reset", "--local"]);
   process.stdout.write("PASS fresh disposable database with repository migrations applied locally\n");
   let rpcSecurityCiTotal = 0;
@@ -935,6 +1085,11 @@ try {
   }
   if (attendanceImmutabilityOnly || (!isolatedModes.length && !browserOnly)) {
     await runAttendanceConcurrencyCheck();
+  }
+  if (!isolatedModes.length) {
+    reportSupabaseContainerState("after database reset and SQL suites");
+    await probePostgres("after database reset and SQL suites");
+    await probePostgrest("after database reset and SQL suites");
   }
   if (rpcSecurityCiOnly) {
     assert.deepEqual(suites, rpcSecurityCiSuites, "unified RPC CI mode runs only the approved security suites in order");
@@ -1047,16 +1202,12 @@ try {
 
   // Exercise the same API and Server Component guards used by the app. The
   // app receives only loopback Supabase endpoints and an ephemeral local key.
-  const values = parseEnv(safeCli(["status", "--output", "env"]));
-  apiUrl = values.API_URL; anonKey = values.ANON_KEY; serviceKey = values.SERVICE_ROLE_KEY; dbUrl = values.DB_URL;
-  localUrl(apiUrl, "Supabase API URL"); localUrl(dbUrl, "Supabase database URL");
-  assert.ok(anonKey && serviceKey && anonKey !== serviceKey, "local Supabase keys are available in memory");
   dbPool = new pg.Pool({ connectionString: dbUrl, max: authorizationRacesOnly ? 4 : 2 }); await dbPool.query("select 1");
   service = createClient(apiUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const mailpitReady = await fetch(new URL("/api/v1/messages?limit=1", mailpitUrl));
   assert.equal(mailpitReady.status, 200, "isolated local Mailpit API is reachable");
   const companiesSchemaReady = await service.from("companies").select("id").limit(0);
-  if (companiesSchemaReady.error) throw new Error(safePostgrestFailure("PostgREST readiness/schema-cache probe", companiesSchemaReady.error));
+  if (companiesSchemaReady.error) throw new Error(safePostgrestFailure("PostgREST readiness/schema-cache probe", companiesSchemaReady.error, { method: "GET", path: "/rest/v1/companies" }));
   assert.deepEqual(companiesSchemaReady.data, [], "PostgREST is reachable and companies is present in its schema cache");
   const companyAName = `QR004 HTTP Synthetic A ${randomUUID()}`;
   const companyBName = `QR004 HTTP Synthetic B ${randomUUID()}`;
@@ -5186,6 +5337,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
 } catch (error) {
   primaryError = error;
 } finally {
+  if (primaryError && supabaseStartSucceeded) await captureSupabaseDiagnostics(primaryError.message);
   try { await qrSecondBrowser?.close(); } catch (error) { cleanupErrors.push(error); }
   try { await actionBrowser?.close(); } catch (error) { cleanupErrors.push(error); }
   try { await stopNext(); } catch (error) { cleanupErrors.push(error); }
