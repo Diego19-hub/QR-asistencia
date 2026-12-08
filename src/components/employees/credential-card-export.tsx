@@ -17,8 +17,12 @@ type Props = CredentialCardIdentity & {
   className?: string;
 };
 
-const CARD_WIDTH = 1200;
-const CARD_HEIGHT = 757;
+const CARD_SCALE = 1.25;
+const CARD_WIDTH = 1500;
+const CARD_HEIGHT = 946;
+const CARD_QR_SIZE = 512 / CARD_SCALE;
+const CARD_QR_X = 740;
+const CARD_QR_Y = 190;
 const CARD_FILENAME = "credencial-qr";
 const CARD_WIDTH_PT = 85.6 / 25.4 * 72;
 const CARD_HEIGHT_PT = 54 / 25.4 * 72;
@@ -36,10 +40,11 @@ async function makeCredentialCard(qrDataUrl: string, identity: CredentialCardIde
   canvas.height = CARD_HEIGHT;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("No se pudo preparar la credencial.");
+  context.scale(CARD_SCALE, CARD_SCALE);
   context.fillStyle = "#ffffff";
-  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillRect(0, 0, CARD_WIDTH / CARD_SCALE, CARD_HEIGHT / CARD_SCALE);
   context.fillStyle = "#14264a";
-  context.fillRect(0, 0, canvas.width, 160);
+  context.fillRect(0, 0, CARD_WIDTH / CARD_SCALE, 160);
   context.fillStyle = "#93c5fd";
   context.font = "600 24px Arial, sans-serif";
   context.fillText("QR ASISTENCIA · CONTROL DE ASISTENCIA", 54, 56, 1092);
@@ -62,12 +67,15 @@ async function makeCredentialCard(qrDataUrl: string, identity: CredentialCardIde
   context.fillText("Presenta este código al registrar asistencia.", 54, 528, 660);
 
   context.fillStyle = "#f1f5f9";
-  context.fillRect(770, 190, 376, 376);
-  context.drawImage(image, 770, 190, 376, 376);
+  context.fillRect(CARD_QR_X, CARD_QR_Y, CARD_QR_SIZE, CARD_QR_SIZE);
+  // The active credential image is generated at 512×512. Preserve those source
+  // pixels in the 1500px card rather than downsampling QR modules; exact pixel
+  // mapping keeps exported PNGs and the PDF image reliably decodable.
+  context.drawImage(image, CARD_QR_X, CARD_QR_Y, CARD_QR_SIZE, CARD_QR_SIZE);
   context.fillStyle = "#64748b";
   context.font = "600 19px Arial, sans-serif";
   context.textAlign = "center";
-  context.fillText("CÓDIGO QR ACTIVO", 958, 602);
+  context.fillText("CÓDIGO QR ACTIVO", CARD_QR_X + CARD_QR_SIZE / 2, 602);
   context.textAlign = "left";
   context.fillStyle = "#cbd5e1";
   context.fillRect(54, 690, 1092, 2);

@@ -2,6 +2,7 @@
 """End-to-end public-CLI backup/verify/restore rehearsal on disposable PG17."""
 from __future__ import annotations
 
+import json
 import os
 import pty
 import secrets
@@ -20,7 +21,7 @@ NONCE = secrets.token_hex(8)
 PROJECT_ID = f"qr_backup_restore_{NONCE}"
 DATABASE_NAME = f"qr_restore_{NONCE}"
 CONTAINER = f"supabase_db_{PROJECT_ID}"
-NETWORK = "bridge"
+NETWORK = f"qr_backup_restore_net_{NONCE}"
 PASSPHRASE = secrets.token_urlsafe(32)
 WRONG_PASSPHRASE = secrets.token_urlsafe(32)
 LOCAL_PASSWORD = secrets.token_urlsafe(24)
@@ -30,6 +31,7 @@ BASE_CONTAINERS: set[str] = set()
 BASE_NETWORKS: set[str] = set()
 PORT = 0
 CREATED_CONTAINER_ID = ""
+CREATED_NETWORK_ID = ""
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
@@ -82,8 +84,21 @@ def create_tls(directory: Path) -> None:
 
 
 def start_database(tls_directory: Path) -> None:
-    global PORT, CREATED_CONTAINER_ID
+    global PORT, CREATED_CONTAINER_ID, CREATED_NETWORK_ID
     PORT = choose_port()
+    created_network = run([
+        "docker", "network", "create", "--driver", "bridge",
+        "--label", f"com.qr-asistencia.test-run={PROJECT_ID}", NETWORK,
+    ], timeout=30, check_rc=False)
+    if created_network.returncode:
+        raise RuntimeError(f"No se pudo crear la red sintética aislada: exit={created_network.returncode}")
+    CREATED_NETWORK_ID = created_network.stdout.decode(errors="replace").strip()
+    if not CREATED_NETWORK_ID:
+        raise RuntimeError("Docker no devolvió la identidad de la red sintética")
+    inspected_network = json.loads(run(["docker", "network", "inspect", CREATED_NETWORK_ID]).stdout)
+    if (len(inspected_network) != 1 or inspected_network[0].get("Name") != NETWORK
+            or inspected_network[0].get("Labels", {}).get("com.qr-asistencia.test-run") != PROJECT_ID):
+        raise RuntimeError("La red creada no coincide con la identidad de esta ejecución")
     command = (
         "cp /tls_in/ca.crt /tmp/qr-server.crt && "
         "cp /tls_in/ca.key /tmp/qr-server.key && "
@@ -334,6 +349,8 @@ SELECT 'source-ready';
     finally:
         if CREATED_CONTAINER_ID:
             run(["docker", "rm", "--force", CREATED_CONTAINER_ID], check_rc=False)
+        if CREATED_NETWORK_ID:
+            run(["docker", "network", "rm", CREATED_NETWORK_ID], check_rc=False, timeout=30)
         if ROOT_TEMP:
             shutil.rmtree(ROOT_TEMP, ignore_errors=True)
         remaining_containers = docker_names()

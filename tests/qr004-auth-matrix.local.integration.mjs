@@ -216,6 +216,9 @@ function dockerResources(kind) {
     portBindings: kind === "containers"
       ? (Object.keys(resource.NetworkSettings?.Ports ?? {}).length ? resource.NetworkSettings.Ports : resource.HostConfig?.PortBindings ?? {})
       : undefined,
+    volumeMounts: kind === "containers"
+      ? (resource.Mounts ?? []).filter((mount) => mount.Type === "volume").map((mount) => mount.Name).filter(Boolean)
+      : undefined,
     requestedPortBindings: kind === "containers" ? resource.HostConfig?.PortBindings ?? {} : undefined,
     networkNames: kind === "containers" ? Object.keys(resource.NetworkSettings?.Networks ?? {}) : undefined,
     networkAliases: kind === "containers" ? Object.fromEntries(Object.entries(resource.NetworkSettings?.Networks ?? {}).map(([name, network]) => [name, network.Aliases ?? []])) : undefined,
@@ -250,8 +253,11 @@ function dockerHostPorts() {
 }
 
 function createLoopbackNetwork(baseline) {
-  const name = `${projectId}_loopback`;
-  assert.equal(baseline.some((resource) => resource.name === name), false, "random disposable network name is not present in baseline");
+  // Supabase CLI's `test db --local` launches pg_prove on its conventional
+  // `supabase_network_<project>` Docker network. Keep that CLI contract while
+  // configuring the network's effective host binding to loopback.
+  const name = `supabase_network_${projectId}`;
+  assert.equal(baseline.some((resource) => resource.name === name), false, "random disposable Supabase network name is not present in baseline");
   startAttempted = true;
   const workdir = join(temp, "project");
   const id = execFileSync("docker", [
@@ -354,14 +360,30 @@ async function verifyLoopbackDefaultPortBinding(networkName) {
       .split(/\r?\n/).filter(Boolean).slice(-8).join(" | ").slice(0, 1200);
     throw new Error(`synthetic Docker Compose loopback probe failed before Supabase startup (exit=${status})${detail ? `: ${detail}` : ""}; no Supabase services were started`);
   } finally {
+    const probeContainers = dockerResources("containers").filter((resource) => resource.labels["com.supabase.cli.project"] === projectId
+      && resource.labels["com.docker.compose.project"] === probeProject
+      && resource.labels["com.supabase.cli.workdir"] === workdir);
+    const preexistingVolumeIds = new Set(before.volumes.map((resource) => resource.id));
+    const probeVolumeNames = new Set(probeContainers.flatMap((container) => container.volumeMounts ?? []));
+    for (const volumeName of probeVolumeNames) {
+      assert.equal(preexistingVolumeIds.has(volumeName), false, "loopback probe volume was created by this run, not inherited from Docker");
+    }
     removeOwnedDockerResources("containers", before.containers);
+    for (const volumeName of probeVolumeNames) {
+      if (dockerResources("volumes").some((resource) => resource.id === volumeName)) {
+        execFileSync("docker", ["volume", "rm", volumeName], { stdio: "pipe" });
+      }
+    }
     const remaining = dockerResources("containers").filter((resource) => resource.labels["com.supabase.cli.project"] === projectId
       && resource.labels["com.docker.compose.project"] === probeProject
       && resource.labels["com.supabase.cli.workdir"] === workdir);
     assert.deepEqual(remaining, [], "synthetic port-binding probe container is removed before starting Supabase");
     const currentIds = new Set(dockerResources("containers").map((resource) => resource.id));
     for (const resource of before.containers) assert.ok(currentIds.has(resource.id), `synthetic probe cleanup removed pre-existing Docker container: ${resource.name}`);
-    process.stdout.write("PASS synthetic Docker loopback probe containers removed; pre-existing container IDs preserved.\n");
+    const currentVolumeIds = new Set(dockerResources("volumes").map((resource) => resource.id));
+    for (const resource of before.volumes) assert.ok(currentVolumeIds.has(resource.id), `synthetic probe cleanup removed pre-existing Docker volume: ${resource.name}`);
+    for (const volumeName of probeVolumeNames) assert.equal(currentVolumeIds.has(volumeName), false, "synthetic probe removes only its anonymous volumes");
+    process.stdout.write("PASS synthetic Docker loopback probe containers and anonymous volumes removed; pre-existing container and volume IDs preserved.\n");
   }
 }
 

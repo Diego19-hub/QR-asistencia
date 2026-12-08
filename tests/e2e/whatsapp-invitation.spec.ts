@@ -94,6 +94,55 @@ async function expectInviteLoginGuidance(page: Page) {
   await expect(page.getByRole("link", { name: "Volver a la invitación" })).toBeVisible();
 }
 
+function observeInvitationLoginNavigation(page: Page) {
+  const allowedPaths = new Set(["/login", "/invitacion/compartida"]);
+  const events: { type: "navigation" | "response"; method?: string; path: string; status?: number }[] = [];
+  const origin = new URL(page.url()).origin;
+  const safePath = (value: string) => {
+    const url = new URL(value);
+    return url.origin === origin && allowedPaths.has(url.pathname)
+      ? `${url.pathname}${url.search ? `?keys=${[...new Set(url.searchParams.keys())].sort().join(",")}` : ""}`
+      : null;
+  };
+  page.on("framenavigated", (frame) => {
+    if (frame !== page.mainFrame()) return;
+    const path = safePath(frame.url());
+    if (path) events.push({ type: "navigation", path });
+  });
+  page.on("response", (response) => {
+    const path = safePath(response.url());
+    if (path) events.push({ type: "response", method: response.request().method(), path, status: response.status() });
+  });
+  return events;
+}
+
+async function safeInvitationLoginState(page: Page) {
+  return page.evaluate((tokenKey) => {
+    const headings = [...document.querySelectorAll("h1")].map((heading) => heading.textContent?.trim() ?? "");
+    return {
+      pathname: window.location.pathname,
+      queryKeys: [...new Set(new URLSearchParams(window.location.search).keys())].sort(),
+      loginHeading: headings.includes("Iniciar sesión"),
+      invitationHeading: headings.includes("Invitación individual"),
+      loginEmailInput: Boolean(document.querySelector('input[type="email"]')),
+      authenticatedInvitationState: document.body.textContent?.includes("Sesión autenticada. El servidor comprobará") ?? false,
+      shareTokenStillInTab: Boolean(window.sessionStorage.getItem(tokenKey)),
+    };
+  }, "qr-share-invitation-token");
+}
+
+async function clickInvitationLoginAndVerify(page: Page) {
+  const navigation = observeInvitationLoginNavigation(page);
+  try {
+    await page.getByRole("link", { name: "Iniciar sesión para continuar" }).click();
+    await expectInviteLoginGuidance(page);
+  } catch (error) {
+    const state = await safeInvitationLoginState(page).catch(() => ({ unavailable: true }));
+    console.error(`WHATSAPP_INVITATION_LOGIN_DIAGNOSTIC ${JSON.stringify({ navigation, state })}`);
+    throw error;
+  }
+}
+
 async function acceptNewAccountInvitation(page: Page, shareUrl: string, email: string, role: "employee" | "supervisor", companyName: string, qr: { mailpitUrl: URL; baseUrl: URL }) {
   await page.goto(shareUrl);
   await expect(page.getByRole("heading", { name: "Invitación individual" })).toBeVisible();
@@ -102,8 +151,7 @@ async function acceptNewAccountInvitation(page: Page, shareUrl: string, email: s
   await saveVisualEvidence(page, `${role}-whatsapp-invitation-mobile.png`);
   await expect(page.getByRole("link", { name: "Iniciar sesión para continuar" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(sessionStorage.getItem("qr-share-invitation-token")))).toBe(true);
-  await page.getByRole("link", { name: "Iniciar sesión para continuar" }).click();
-  await expectInviteLoginGuidance(page);
+  await clickInvitationLoginAndVerify(page);
 
   // Auth's invite confirmation returns to the pending invitation route. The
   // one-time WhatsApp token stays in this tab and can then be accepted there.

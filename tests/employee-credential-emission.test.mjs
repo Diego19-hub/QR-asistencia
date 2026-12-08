@@ -24,8 +24,12 @@ test("issued QR is rendered as an employee credential with all delivery actions"
   assert.match(exportCard, /Imprimir/);
   assert.match(exportCard, /employeeNumber/);
   assert.match(exportCard, /companyName/);
-  assert.match(exportCard, /CARD_WIDTH = 1200/);
-  assert.match(exportCard, /CARD_HEIGHT = 757/);
+  assert.match(exportCard, /CARD_WIDTH = 1500/);
+  assert.match(exportCard, /CARD_HEIGHT = 946/);
+  assert.match(exportCard, /CARD_SCALE = 1\.25/);
+  assert.match(exportCard, /CARD_QR_SIZE = 512 \/ CARD_SCALE/);
+  assert.match(exportCard, /context\.scale\(CARD_SCALE, CARD_SCALE\)/);
+  assert.match(exportCard, /context\.drawImage\(image, CARD_QR_X, CARD_QR_Y, CARD_QR_SIZE, CARD_QR_SIZE\)/);
   assert.match(exportCard, /85\.6 \/ 25\.4 \* 72/);
   assert.match(exportCard, /54 \/ 25\.4 \* 72/);
   assert.match(exportCard, /@page\{size:85\.6mm 54mm;margin:0\}/);

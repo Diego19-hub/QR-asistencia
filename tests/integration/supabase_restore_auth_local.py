@@ -28,7 +28,7 @@ sys.path.insert(0, str(ROOT))
 from scripts.qr_testing_backup import decrypt_bytes, encrypt_stream
 
 REMOTE_PROJECT_IDS = {"llxyziffgtqnzlguxhyt", "jawdrhewabqajxnswhkn"}
-PREFIX = "qr95d"
+PREFIX = f"qr95d_{secrets.token_hex(8)}"
 EXPECTED = 56
 EMAILS = {
     "owner_a": "restore-admin-a@qr-asistencia.invalid",
@@ -450,7 +450,7 @@ def restore_database() -> tuple[Path, str, str, int, int]:
     encrypted_dump = TEMP / "synthetic.dump.gpg"
     started = time.monotonic()
     # Use the PostgreSQL 17 tool in the source container, with owner/ACL data.
-    proc = subprocess.run(["docker", "exec", "supabase_db_qr95d_source", "pg_dump", "-Fc", "-U", "postgres", "-d", "postgres"], capture_output=True, timeout=900)
+    proc = subprocess.run(["docker", "exec", f"supabase_db_{PREFIX}_source", "pg_dump", "-Fc", "-U", "postgres", "-d", "postgres"], capture_output=True, timeout=900)
     if proc.returncode:
         raise RuntimeError("local pg_dump failed")
     import io
@@ -461,14 +461,14 @@ def restore_database() -> tuple[Path, str, str, int, int]:
         encrypted_dump, (TEMP / "backup.passphrase").read_text(), TEMP / "gnupg")
     if restored_sha256 != source_sha256:
         raise RuntimeError("decrypted local dump SHA-256 did not match source")
-    archive = subprocess.run(["docker", "exec", "-i", "supabase_db_qr95d_restore", "pg_restore", "--list"], input=decrypted_bytes, capture_output=True, timeout=120)
+    archive = subprocess.run(["docker", "exec", "-i", f"supabase_db_{PREFIX}_restore", "pg_restore", "--list"], input=decrypted_bytes, capture_output=True, timeout=120)
     # Destination container receives the archive on stdin; --list does not touch its database.
     if archive.returncode:
         raise RuntimeError("pg_restore archive listing validation failed")
     dump_ms = int((time.monotonic() - started) * 1000)
     target_names = sorted(n for n in docker_names() if n in {
-        "supabase_auth_qr95d_restore", "supabase_rest_qr95d_restore", "supabase_kong_qr95d_restore"})
-    keep = "supabase_db_qr95d_restore"
+        f"supabase_auth_{PREFIX}_restore", f"supabase_rest_{PREFIX}_restore", f"supabase_kong_{PREFIX}_restore"})
+    keep = f"supabase_db_{PREFIX}_restore"
     for name in target_names:
         if name != keep:
             run(["docker", "stop", name], timeout=120)
@@ -601,8 +601,8 @@ def prepare() -> None:
     BASELINE_CODE_QR = {n for n in names if n.endswith("_codigo_QR")}
     if len(BASELINE_CODE_QR) < 4:
         raise RuntimeError("expected pre-existing codigo_QR stack was not detected; refusing to continue")
-    if any("qr95d" in n for n in docker_all_names()) or any("qr95d" in v for v in docker_volumes()) or any("qr95d" in n for n in docker_networks()):
-        raise RuntimeError("existing qr95d resources found; refusing to reuse them")
+    if any(PREFIX in n for n in docker_all_names()) or any(PREFIX in v for v in docker_volumes()) or any(PREFIX in n for n in docker_networks()):
+        raise RuntimeError("resources with this disposable run ID already exist; refusing to reuse them")
     cli_version = run([str(ROOT / "node_modules/.bin/supabase"), "--version"]).strip()
     if not cli_version.startswith("2."):
         raise RuntimeError("repository-local Supabase CLI unavailable")
@@ -641,21 +641,21 @@ def teardown() -> tuple[bool, str]:
     # Narrow fallback removes only names with this run's unique project IDs.
     try:
         for name in list(docker_all_names()):
-            if name.startswith("supabase_") and (name.endswith("_qr95d_source") or name.endswith("_qr95d_restore")):
+            if name.startswith("supabase_") and (name.endswith(f"_{PREFIX}_source") or name.endswith(f"_{PREFIX}_restore")):
                 run(["docker", "rm", "-f", name], check_rc=False, timeout=60)
         for volume in list(docker_volumes()):
-            if "qr95d_source" in volume or "qr95d_restore" in volume:
+            if f"{PREFIX}_source" in volume or f"{PREFIX}_restore" in volume:
                 run(["docker", "volume", "rm", volume], check_rc=False, timeout=60)
         if any(n.endswith("_codigo_QR") for n in docker_names()) != bool(BASELINE_CODE_QR):
             errors.append("codigo_QR stack presence changed")
         if {n for n in docker_names() if n.endswith("_codigo_QR")} != BASELINE_CODE_QR:
             errors.append("codigo_QR container set changed")
-        if any("qr95d" in n for n in docker_all_names()) or any("qr95d" in v for v in docker_volumes()):
+        if any(PREFIX in n for n in docker_all_names()) or any(PREFIX in v for v in docker_volumes()):
             errors.append("temporary Docker resource remains")
         for network in list(docker_networks()):
-            if "qr95d_source" in network or "qr95d_restore" in network:
+            if f"{PREFIX}_source" in network or f"{PREFIX}_restore" in network:
                 run(["docker", "network", "rm", network], check_rc=False, timeout=60)
-        if any("qr95d" in network for network in docker_networks()):
+        if any(PREFIX in network for network in docker_networks()):
             errors.append("temporary Docker network remains")
     except Exception as exc:
         errors.append("Docker teardown verification errored: " + type(exc).__name__)
