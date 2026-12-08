@@ -12,6 +12,7 @@ import { createClient } from "@supabase/supabase-js";
 import { createServerClient } from "@supabase/ssr";
 import pg from "pg";
 import { launchServerActionBrowser } from "./qr004-server-actions.browser.mjs";
+import { collectDockerPublishedPorts, startWithSupabasePortRetries } from "./supabase-port-retry.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const cli = join(root, "node_modules/.bin/supabase");
@@ -171,22 +172,32 @@ function safeCli(args, timeout = 900_000) {
       .replace(/(?:SUPABASE_SERVICE_ROLE_KEY|NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY|ANON_KEY|SERVICE_ROLE_KEY)\s*=\s*[^\s,]+/gi, "[credential-assignment]")
       .replace(/(?:service_role|anon|publishable)[=: ]+[A-Za-z0-9_.-]{24,}/gi, "[credential]")
       .split(/\r?\n/).filter(Boolean).slice(-30).join(" | ").slice(0, 4000);
-    throw new Error(`isolated local Supabase command failed (${args.slice(0, 3).join(" ")}): ${detail || "no diagnostic"}`);
+    const failure = new Error(`isolated local Supabase command failed (${args.slice(0, 3).join(" ")}): ${detail || "no diagnostic"}`);
+    failure.code = typeof error?.code === "string" ? error.code : undefined;
+    failure.sanitizedDiagnostic = detail;
+    throw failure;
   }
 }
 
-async function freePortBlock() {
+async function freePortBlock(attemptedBlocks = new Set()) {
   const mappedPorts = dockerHostPorts();
-  for (let base = 56_000 + Math.floor(Math.random() * 1_500); base < 62_000; base += 10) {
+  const start = 56_000 + Math.floor(Math.random() * 1_500);
+  for (let offset = 0; offset < 600; offset += 10) {
+    const base = 56_000 + ((start - 56_000 + offset) % 6_000);
+    if (attemptedBlocks.has(base)) continue;
     if (Array.from({ length: 10 }, (_, offset) => base + offset).some((port) => mappedPorts.has(port))) continue;
-    const available = await Promise.all(Array.from({ length: 10 }, (_, offset) => new Promise((resolvePort) => {
-      const server = net.createServer();
-      server.once("error", () => resolvePort(false));
-      server.listen(base + offset, "127.0.0.1", () => server.close(() => resolvePort(true)));
-    })));
+    const available = await Promise.all(Array.from({ length: 10 }, (_, portOffset) => probeDockerBindablePort(base + portOffset)));
     if (available.every(Boolean)) return base;
   }
   throw new Error("could not reserve a free local port block");
+}
+
+function probeDockerBindablePort(port) {
+  return new Promise((resolvePort, rejectPort) => {
+    const server = net.createServer();
+    server.once("error", (error) => error.code === "EADDRINUSE" ? resolvePort(false) : rejectPort(error));
+    server.listen(port, "0.0.0.0", () => server.close((error) => error ? rejectPort(error) : resolvePort(true)));
+  });
 }
 
 function dockerResources(kind) {
@@ -201,14 +212,19 @@ function dockerResources(kind) {
     id: kind === "volumes" ? resource.Name : resource.Id,
     name: resource.Name,
     labels: kind === "containers" ? resource.Config?.Labels ?? {} : resource.Labels ?? {},
+    portBindings: kind === "containers"
+      ? (Object.keys(resource.NetworkSettings?.Ports ?? {}).length ? resource.NetworkSettings.Ports : resource.HostConfig?.PortBindings ?? {})
+      : undefined,
+    requestedPortBindings: kind === "containers" ? resource.HostConfig?.PortBindings ?? {} : undefined,
+    networkNames: kind === "containers" ? Object.keys(resource.NetworkSettings?.Networks ?? {}) : undefined,
   }));
 }
 
-function removeOwnedDockerResources(kind, baseline) {
+function removeOwnedDockerResources(kind, baseline, exceptIds = new Set()) {
   const current = dockerResources(kind);
   const baselineIds = new Set(baseline.map((resource) => resource.id));
   const owned = current.filter((resource) => {
-    if (baselineIds.has(resource.id)) return false;
+    if (baselineIds.has(resource.id) || exceptIds.has(resource.id)) return false;
     const labels = resource.labels;
     const projectMatches = labels["com.supabase.cli.project"] === projectId
       && labels["com.docker.compose.project"] === projectId;
@@ -222,8 +238,123 @@ function removeOwnedDockerResources(kind, baseline) {
 }
 
 function dockerHostPorts() {
-  const output = execFileSync("docker", ["container", "ls", "-a", "--format", "{{.Ports}}"], { encoding: "utf8" });
-  return new Set([...output.matchAll(/(?:0\.0\.0\.0|\[::\]):(\d+)->/g)].map((match) => Number(match[1])));
+  return collectDockerPublishedPorts(dockerResources("containers"));
+}
+
+function createLoopbackNetwork(baseline) {
+  const name = `${projectId}_loopback`;
+  assert.equal(baseline.some((resource) => resource.name === name), false, "random disposable network name is not present in baseline");
+  startAttempted = true;
+  const workdir = join(temp, "project");
+  const id = execFileSync("docker", [
+    "network", "create", "--driver", "bridge", "--opt",
+    "com.docker.network.bridge.host_binding_ipv4=127.0.0.1",
+    "--label", `com.supabase.cli.project=${projectId}`,
+    "--label", `com.docker.compose.project=${projectId}`,
+    "--label", `com.supabase.cli.workdir=${workdir}`,
+    name,
+  ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const [network] = JSON.parse(execFileSync("docker", ["network", "inspect", id], { encoding: "utf8" }));
+  assert.equal(network.Id, id, "created loopback network identity matches the returned Docker ID");
+  assert.equal(network.Driver, "bridge", "disposable stack uses an isolated bridge network");
+  assert.equal(network.Options?.["com.docker.network.bridge.host_binding_ipv4"], "127.0.0.1", "published ports bind to IPv4 loopback");
+  assert.equal(network.Labels?.["com.supabase.cli.project"], projectId, "network cleanup is scoped to this disposable Supabase project");
+  assert.equal(network.Labels?.["com.supabase.cli.workdir"], workdir, "network cleanup is scoped to this exact temporary workdir");
+  return { id, name: network.Name };
+}
+
+function assertOwnedContainerPortsAreLoopback(expectedNetworkName) {
+  const workdir = join(temp, "project");
+  const owned = dockerResources("containers").filter((resource) => resource.labels["com.supabase.cli.project"] === projectId
+    && resource.labels["com.docker.compose.project"] === projectId
+    && resource.labels["com.supabase.cli.workdir"] === workdir);
+  assert.ok(owned.length > 0, "started disposable Supabase stack has project-owned containers");
+  for (const container of owned) {
+    assert.ok(container.networkNames.includes(expectedNetworkName), `disposable container ${container.name} is attached to the isolated network`);
+    for (const bindings of Object.values(container.portBindings)) {
+      for (const binding of bindings ?? []) {
+        assert.ok(["127.0.0.1", "::1"].includes(binding.HostIp), `disposable container ${container.name} published host port ${binding.HostPort} on ${binding.HostIp || "all interfaces"}; expected loopback`);
+      }
+    }
+  }
+}
+
+function cleanupFailedSupabaseAttempt(loopbackNetworkId) {
+  for (const kind of ["containers", "networks", "volumes"]) {
+    removeOwnedDockerResources(kind, before[kind], kind === "networks" ? new Set([loopbackNetworkId]) : new Set());
+  }
+  const workdir = join(temp, "project");
+  for (const kind of ["containers", "volumes"]) {
+    const remaining = dockerResources(kind).filter((resource) => resource.labels["com.supabase.cli.project"] === projectId
+      && resource.labels["com.docker.compose.project"] === projectId
+      && (kind !== "containers" || resource.labels["com.supabase.cli.workdir"] === workdir));
+    assert.deepEqual(remaining, [], `failed Supabase start left project-owned ${kind} before retry`);
+  }
+  assert.ok(dockerResources("networks").some((resource) => resource.id === loopbackNetworkId), "owned loopback network is preserved for the retry");
+  for (const kind of Object.keys(before)) {
+    const currentIds = new Set(dockerResources(kind).map((resource) => resource.id));
+    for (const resource of before[kind]) assert.ok(currentIds.has(resource.id), `failed attempt cleanup removed pre-existing Docker ${kind}: ${resource.name}`);
+  }
+}
+
+async function verifyLoopbackDefaultPortBinding(networkName) {
+  const probeProject = projectId;
+  const workdir = join(temp, "project");
+  const reservations = [await freePort(62_500), await freePort(62_500)];
+  const [defaultPort, explicitPort] = reservations.map(({ port }) => port);
+  for (const reservation of reservations) {
+    await new Promise((resolveClose, rejectClose) => reservation.socket.close((error) => error ? rejectClose(error) : resolveClose()));
+  }
+  const compose = `services:\n  probe_default:\n    image: public.ecr.aws/supabase/postgres:17.11.0.004\n    environment:\n      POSTGRES_PASSWORD: ci0041-synthetic-only\n    ports:\n      - "${defaultPort}:5432"\n    networks:\n      - isolated\n    labels:\n      com.supabase.cli.project: "${projectId}"\n      com.supabase.cli.workdir: "${workdir}"\n  probe_explicit:\n    image: public.ecr.aws/supabase/postgres:17.11.0.004\n    environment:\n      POSTGRES_PASSWORD: ci0041-synthetic-only\n    ports:\n      - "127.0.0.1:${explicitPort}:5432"\n    networks:\n      - isolated\n    labels:\n      com.supabase.cli.project: "${projectId}"\n      com.supabase.cli.workdir: "${workdir}"\nnetworks:\n  isolated:\n    external: true\n    name: "${networkName}"\n`;
+  try {
+    execFileSync("docker", ["compose", "--project-name", probeProject, "--file", "-", "up", "--detach", "probe_default", "probe_explicit"], {
+      cwd: root,
+      env: { ...process.env, COMPOSE_PROJECT_NAME: probeProject },
+      input: compose,
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "pipe"],
+      timeout: 120_000,
+    });
+    const probes = dockerResources("containers").filter((resource) => resource.labels["com.supabase.cli.project"] === projectId
+      && resource.labels["com.docker.compose.project"] === probeProject
+      && resource.labels["com.supabase.cli.workdir"] === workdir);
+    const defaultProbe = probes.find((resource) => resource.labels["com.docker.compose.service"] === "probe_default");
+    const explicitProbe = probes.find((resource) => resource.labels["com.docker.compose.service"] === "probe_explicit");
+    assert.ok(defaultProbe && explicitProbe, "synthetic Compose probes have exact project/workdir ownership labels");
+    for (const probe of [defaultProbe, explicitProbe]) assert.ok(probe.networkNames.includes(networkName), `${probe.name} uses the dedicated bridge network`);
+    const reportBinding = (probe, label) => {
+      const effective = Object.values(probe.portBindings).flatMap((bindings) => bindings ?? []);
+      const requested = Object.values(probe.requestedPortBindings).flatMap((bindings) => bindings ?? []);
+      assert.ok(effective.length > 0, `${label} Compose probe exposes effective published-port metadata`);
+      const requestedIps = requested.map((binding) => binding.HostIp || "(unspecified)");
+      const effectiveIps = effective.map((binding) => binding.HostIp || "(unspecified)");
+      process.stdout.write(`Docker loopback probe ${label}: HostConfig.PortBindings HostIp=${requestedIps.join(",") || "(none)"}; NetworkSettings.Ports HostIp=${effectiveIps.join(",")}.\n`);
+      return effective;
+    };
+    const defaultBindings = reportBinding(defaultProbe, "default mapping");
+    const explicitBindings = reportBinding(explicitProbe, "explicit IPv4 loopback");
+    assert.ok(explicitBindings.every((binding) => binding.HostIp === "127.0.0.1"), "explicit Compose host_ip binds only to IPv4 loopback");
+    assert.ok(defaultBindings.every((binding) => ["127.0.0.1", "::1"].includes(binding.HostIp)), "Docker bridge default must restrict effective published ports to IPv4/IPv6 loopback before Supabase starts");
+  } catch (error) {
+    if (error?.code === "ERR_ASSERTION") throw error;
+    const status = error?.status ?? error?.code ?? "unknown";
+    const detail = `${error?.stderr ?? ""}\n${error?.stdout ?? ""}`
+      .replace(/https?:\/\/[^\s)]+/g, "[url]")
+      .replace(/postgres(?:ql)?:\/\/[^\s)]+/gi, "[database-url]")
+      .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[jwt]")
+      .replace(/(?:password|secret|token|api[_-]?key)\s*[:=]\s*[^\s,]+/gi, "[redacted]")
+      .split(/\r?\n/).filter(Boolean).slice(-8).join(" | ").slice(0, 1200);
+    throw new Error(`synthetic Docker Compose loopback probe failed before Supabase startup (exit=${status})${detail ? `: ${detail}` : ""}; no Supabase services were started`);
+  } finally {
+    removeOwnedDockerResources("containers", before.containers);
+    const remaining = dockerResources("containers").filter((resource) => resource.labels["com.supabase.cli.project"] === projectId
+      && resource.labels["com.docker.compose.project"] === probeProject
+      && resource.labels["com.supabase.cli.workdir"] === workdir);
+    assert.deepEqual(remaining, [], "synthetic port-binding probe container is removed before starting Supabase");
+    const currentIds = new Set(dockerResources("containers").map((resource) => resource.id));
+    for (const resource of before.containers) assert.ok(currentIds.has(resource.id), `synthetic probe cleanup removed pre-existing Docker container: ${resource.name}`);
+    process.stdout.write("PASS synthetic Docker loopback probe containers removed; pre-existing container IDs preserved.\n");
+  }
 }
 
 function parseEnv(text) {
@@ -661,48 +792,68 @@ try {
   }
   await cp(join(root, "supabase/templates"), join(workdir, "supabase/templates"), { recursive: true });
   for (const suite of suites) await cp(join(root, "supabase/tests", suite), join(workdir, "supabase/tests", suite));
-  let config = await readFile(join(root, "supabase/config.toml"), "utf8");
-  const base = await freePortBlock();
-  const appPort = await freePort(base + 20);
+  const appPort = await freePort(62_000);
   nextPort = appPort.port;
   appPortReservation = appPort.socket;
   appUrl = `http://127.0.0.1:${nextPort}`;
+  const originalConfig = await readFile(join(root, "supabase/config.toml"), "utf8");
+  let configTemplate = originalConfig;
   const defaultSiteUrl = 'site_url = "http://127.0.0.1:3000"';
-  assert.ok(config.includes(defaultSiteUrl), "temporary Auth site_url setting exists");
-  config = config.replace(defaultSiteUrl, `site_url = "${appUrl}"`);
+  assert.ok(configTemplate.includes(defaultSiteUrl), "temporary Auth site_url setting exists");
+  configTemplate = configTemplate.replace(defaultSiteUrl, `site_url = "${appUrl}"`);
   const defaultRedirectUrls = 'additional_redirect_urls = ["https://127.0.0.1:3000", "http://127.0.0.1:3000/auth/callback?next=%2Frestablecer-contrasena"]';
-  assert.ok(config.includes(defaultRedirectUrls), "temporary Auth redirect allowlist setting exists");
-  config = config.replace(defaultRedirectUrls, `additional_redirect_urls = ["https://127.0.0.1:3000", "${appUrl}/auth/callback?next=%2Frestablecer-contrasena"]`);
-  assert.ok(config.includes(`${appUrl}/auth/callback?next=%2Frestablecer-contrasena`), "recovery callback is allowlisted only for this disposable local application origin");
-  config = config.replace('project_id = "codigo_QR"', `project_id = "${projectId}"`)
-    .replace("port = 54321", `port = ${base}`).replace("port = 54322", `port = ${base + 1}`)
-    .replace("shadow_port = 54320", `shadow_port = ${base + 2}`).replace("port = 54323", `port = ${base + 3}`)
-    .replace("port = 54324", `port = ${base + 4}`).replace("port = 54329", `port = ${base + 9}`).replace("port = 54327", `port = ${base + 7}`);
+  assert.ok(configTemplate.includes(defaultRedirectUrls), "temporary Auth redirect allowlist setting exists");
+  configTemplate = configTemplate.replace(defaultRedirectUrls, `additional_redirect_urls = ["https://127.0.0.1:3000", "${appUrl}/auth/callback?next=%2Frestablecer-contrasena"]`);
+  assert.ok(configTemplate.includes(`${appUrl}/auth/callback?next=%2Frestablecer-contrasena`), "recovery callback is allowlisted only for this disposable local application origin");
+  configTemplate = configTemplate.replace('project_id = "codigo_QR"', `project_id = "${projectId}"`);
   if (e2eAuthRealExpiryOnly) {
-    assert.match(config, /^jwt_expiry = 3600$/m, "repository default JWT expiry remains one hour");
-    config = config.replace(/^jwt_expiry = 3600$/m, "jwt_expiry = 120");
-    assert.match(config, /^jwt_expiry = 120$/m, "short JWT expiry is isolated to the disposable Auth project");
+    assert.match(configTemplate, /^jwt_expiry = 3600$/m, "repository default JWT expiry remains one hour");
+    configTemplate = configTemplate.replace(/^jwt_expiry = 3600$/m, "jwt_expiry = 120");
+    assert.match(configTemplate, /^jwt_expiry = 120$/m, "short JWT expiry is isolated to the disposable Auth project");
   }
-  mailpitUrl = `http://127.0.0.1:${base + 4}`;
-  localUrl(mailpitUrl, "Mailpit URL");
-  assert.match(config, new RegExp(`^project_id = "${projectId}"$`, "m"));
+  assert.match(configTemplate, new RegExp(`^project_id = "${projectId}"$`, "m"));
   if (e2eOnly) {
-    const emailAuthStart = config.indexOf("[auth.email]");
-    const smsAuthStart = config.indexOf("[auth.sms]", emailAuthStart);
+    const emailAuthStart = configTemplate.indexOf("[auth.email]");
+    const smsAuthStart = configTemplate.indexOf("[auth.sms]", emailAuthStart);
     assert.ok(emailAuthStart >= 0 && smsAuthStart > emailAuthStart, "temporary email Auth section is present");
-    const emailAuthConfig = config.slice(emailAuthStart, smsAuthStart);
+    const emailAuthConfig = configTemplate.slice(emailAuthStart, smsAuthStart);
     assert.match(emailAuthConfig, /^enable_confirmations = false$/m, "repository default local Auth confirmation setting is documented");
     assert.match(emailAuthConfig, /^enable_confirmations = false$/m, "local registration must create an Auth session without email confirmation");
   }
-  await writeFile(join(workdir, "supabase/config.toml"), config, { mode: 0o600 });
+  const configForBase = (base) => configTemplate.replace("port = 54321", `port = ${base}`)
+    .replace("port = 54322", `port = ${base + 1}`)
+    .replace("shadow_port = 54320", `shadow_port = ${base + 2}`)
+    .replace("port = 54323", `port = ${base + 3}`)
+    .replace("port = 54324", `port = ${base + 4}`)
+    .replace("port = 54329", `port = ${base + 9}`)
+    .replace("port = 54327", `port = ${base + 7}`);
   for (const kind of Object.keys(before)) {
     assert.equal(before[kind].some((resource) => resource.name.includes(projectId)), false, `random disposable project ID already exists in Docker ${kind}`);
   }
   process.stdout.write(`Disposable local project ${projectId}; no remote link.\n`);
-  // A failed `start` may still have created resources. Always attempt the
-  // identity-checked cleanup after invoking start, including partial failures.
-  startAttempted = true;
-  safeCli(["start", "--exclude", ownerScannerOnly || adminRoleRemovalOnly || privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || attendanceImmutabilityOnly || attendanceObligationsOnly || attendanceClassificationOnly ? auditOnlyExcluded : excluded]);
+  const loopbackNetwork = createLoopbackNetwork(before.networks);
+  await verifyLoopbackDefaultPortBinding(loopbackNetwork.name);
+  // Probe results are advisory only: competing local Docker users can claim a
+  // port before Compose starts. Retry only an explicit Docker/OS bind collision.
+  await startWithSupabasePortRetries({
+    allocatePortBlock: (attemptedBlocks) => freePortBlock(attemptedBlocks),
+    start: async (base, { attempt, maxAttempts }) => {
+      const config = configForBase(base);
+      mailpitUrl = `http://127.0.0.1:${base + 4}`;
+      localUrl(mailpitUrl, "Mailpit URL");
+      await writeFile(join(workdir, "supabase/config.toml"), config, { mode: 0o600 });
+      process.stdout.write(`Starting disposable Supabase attempt ${attempt}/${maxAttempts} on port block ${base}-${base + 9}; requesting loopback-only host binding.\n`);
+      safeCli(["start", "--network-id", loopbackNetwork.name, "--exclude", ownerScannerOnly || adminRoleRemovalOnly || privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || attendanceImmutabilityOnly || attendanceObligationsOnly || attendanceClassificationOnly ? auditOnlyExcluded : excluded]);
+      assertOwnedContainerPortsAreLoopback(loopbackNetwork.name);
+    },
+    cleanupFailedAttempt: async ({ basePort, attempt }) => {
+      process.stderr.write(`Supabase start attempt ${attempt} hit a host-port bind collision in block ${basePort}-${basePort + 9}; removing only resources owned by this disposable attempt before retry.\n`);
+      cleanupFailedSupabaseAttempt(loopbackNetwork.id);
+    },
+    onRetry: ({ attempt, maxAttempts, collisionPort }) => {
+      process.stderr.write(`Retrying disposable Supabase with a different port block after confirmed bind collision${collisionPort ? ` on ${collisionPort}` : ""} (${attempt + 1}/${maxAttempts}).\n`);
+    },
+  });
   safeCli(["db", "reset", "--local"]);
   process.stdout.write("PASS fresh disposable database with repository migrations applied locally\n");
   let rpcSecurityCiTotal = 0;

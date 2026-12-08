@@ -15,6 +15,7 @@ const groups = {
     }],
   ],
   integrations: [
+    ["disposable Supabase port retry", ["run", "test:disposable-supabase-ports"]],
     ["backup restore tooling", ["run", "test:backup-tool:restore-local"]],
     ["report export lease", ["run", "test:reports:lease:local"]],
     ["security matrix", ["run", "test:security:matrix:local"]],
