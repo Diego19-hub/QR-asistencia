@@ -388,6 +388,24 @@ function localUrl(value, name) {
   assert.ok(["127.0.0.1", "localhost", "::1"].includes(parsed.hostname), `${name} must be loopback-only`);
   assert.ok(!["llxyziffgtqnzlguxhyt", "jawdrhewabqajxnswhkn"].some((id) => value.includes(id)), `${name} contains a remote project ref`);
 }
+function safePostgrestFailure(operation, error) {
+  const code = typeof error?.code === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(error.code) ? error.code : "unknown";
+  const status = Number.isInteger(error?.status) ? error.status : null;
+  let message = typeof error?.message === "string" ? error.message : "no message";
+  for (const secret of [anonKey, serviceKey, dbUrl].filter(Boolean)) message = message.split(secret).join("[redacted]");
+  message = message
+    .replace(/https?:\/\/[^\s)]+/gi, "[url]")
+    .replace(/postgres(?:ql)?:\/\/[^\s)]+/gi, "[database-url]")
+    .replace(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[jwt]")
+    .replace(/sb_(?:publishable|secret)_[A-Za-z0-9_-]+/gi, "[supabase-key]")
+    .replace(/(?:password|secret|token|api[_-]?key)\s*[:=]\s*[^\s,]+/gi, "[redacted]")
+    .replace(/QR004 HTTP Synthetic [AB] [A-Za-z0-9-]+/g, "[synthetic-company]")
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[email]")
+    .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, "[id]")
+    .split(/\s+/).join(" ").slice(0, 500);
+  const statusText = status === null ? "unknown" : String(status);
+  return `${operation} via PostgREST POST /rest/v1/companies (code=${code}, status=${statusText}, message=${message || "no message"})`;
+}
 async function runAttendanceConcurrencyCheck() {
   const values = parseEnv(safeCli(["status", "--output", "env"]));
   const localDatabaseUrl = values.DB_URL;
@@ -1037,11 +1055,18 @@ try {
   service = createClient(apiUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const mailpitReady = await fetch(new URL("/api/v1/messages?limit=1", mailpitUrl));
   assert.equal(mailpitReady.status, 200, "isolated local Mailpit API is reachable");
+  const companiesSchemaReady = await service.from("companies").select("id").limit(0);
+  if (companiesSchemaReady.error) throw new Error(safePostgrestFailure("PostgREST readiness/schema-cache probe", companiesSchemaReady.error));
+  assert.deepEqual(companiesSchemaReady.data, [], "PostgREST is reachable and companies is present in its schema cache");
   const companyAName = `QR004 HTTP Synthetic A ${randomUUID()}`;
   const companyBName = `QR004 HTTP Synthetic B ${randomUUID()}`;
   const companyAResult = await service.from("companies").insert({ name: companyAName, legal_name: companyAName }).select("id").single();
   const companyBResult = await service.from("companies").insert({ name: companyBName, legal_name: companyBName }).select("id").single();
-  if (companyAResult.error || companyBResult.error) throw new Error("failed creating synthetic HTTP test companies");
+  const companyCreationFailures = [
+    ["company A", companyAResult.error],
+    ["company B", companyBResult.error],
+  ].filter(([, error]) => error).map(([operation, error]) => safePostgrestFailure(operation, error));
+  if (companyCreationFailures.length) throw new Error(`failed creating synthetic HTTP test companies: ${companyCreationFailures.join("; ")}`);
   const companyA = companyAResult.data.id, companyB = companyBResult.data.id;
   await dbPool.query("insert into private.company_sensitive_data(company_id,address,rfc,employer_registration_number) values ($1,'Synthetic QA Address A','SYN010101ABC','RP-QA-A'),($2,'Synthetic QA Address B','TST010101XYZ','RP-QA-B')", [companyA, companyB]);
   const branchAResult = await service.from("branches").insert({ company_id: companyA, name: `HTTP Branch A ${randomUUID()}`, timezone: "America/Mexico_City" }).select("id").single();
