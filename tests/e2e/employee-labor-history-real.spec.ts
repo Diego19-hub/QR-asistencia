@@ -31,7 +31,7 @@ test("historial personal del trabajador consulta API, calendario y movimientos o
   await page.getByRole("button", { name: "Historial laboral" }).click();
   await expect(page.getByRole("heading", { name: "Mis jornadas" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Calendario laboral" })).toBeVisible();
-  await expect(page.getByText("Movimientos originales")).toBeVisible();
+  await expect(page.getByText("Movimientos originales", { exact: true })).toBeVisible();
   await expect(page.locator("ol li").filter({ hasText: /^Entrada/ }).first()).toBeVisible();
   await expect(page.getByLabel("Periodo del historial")).toHaveValue("historical");
 

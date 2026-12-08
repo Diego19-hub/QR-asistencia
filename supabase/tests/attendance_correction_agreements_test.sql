@@ -1,6 +1,6 @@
 -- QR-065.4/.5 bilateral agreement, versioning and projections. Synthetic/local only.
 begin;
-select plan(72);
+select plan(103);
 
 select ok((select application_enabled=false from private.attendance_correction_feature_config where singleton), 'application remains disabled by default');
 select ok(not has_table_privilege('authenticated','private.attendance_correction_feature_config','INSERT,UPDATE,DELETE')
@@ -46,9 +46,14 @@ insert into public.company_memberships(id,company_id,user_id,role,active) values
 insert into public.supervisors(company_id,membership_id) values
  ('c2100000-0000-4000-8000-000000000001','c6100000-0000-4000-8000-000000000004'),
  ('c2100000-0000-4000-8000-000000000002','c6100000-0000-4000-8000-000000000005');
+insert into public.supervisor_branches(company_id,membership_id,branch_id) values
+ ('c2100000-0000-4000-8000-000000000001','c6100000-0000-4000-8000-000000000004','c3100000-0000-4000-8000-000000000001'),
+ ('c2100000-0000-4000-8000-000000000002','c6100000-0000-4000-8000-000000000005','c3100000-0000-4000-8000-000000000002');
 insert into public.membership_permission_overrides(company_id,membership_id,permission_code,allowed) values
  ('c2100000-0000-4000-8000-000000000001','c6100000-0000-4000-8000-000000000001','attendance.adjust',true),
- ('c2100000-0000-4000-8000-000000000001','c6100000-0000-4000-8000-000000000001','attendance.review_adjustments',true);
+ ('c2100000-0000-4000-8000-000000000001','c6100000-0000-4000-8000-000000000001','attendance.review_adjustments',true),
+ ('c2100000-0000-4000-8000-000000000001','c6100000-0000-4000-8000-000000000004','attendance.adjust',true),
+ ('c2100000-0000-4000-8000-000000000001','c6100000-0000-4000-8000-000000000004','attendance.review_adjustments',false);
 insert into public.authorized_devices(id,company_id,branch_id,membership_id,label) values
  ('c7100000-0000-4000-8000-000000000001','c2100000-0000-4000-8000-000000000001','c3100000-0000-4000-8000-000000000001','c6100000-0000-4000-8000-000000000004','Synthetic agreement device'),
  ('c7100000-0000-4000-8000-000000000002','c2100000-0000-4000-8000-000000000002','c3100000-0000-4000-8000-000000000002','c6100000-0000-4000-8000-000000000005','Synthetic foreign agreement device');
@@ -512,6 +517,201 @@ select throws_ok(format('select public.respond_to_attendance_correction(%L,%s,%L
 reset role;
 select is((select count(*)::integer from public.attendance_correction_resolutions where adjustment_id=current_setting('test.disputed_no_source_adjustment')::uuid),0,
   'dispute leaves the no-source case pending without a resolution');
+
+-- QR-065.8: a scoped Supervisor may propose, but not respond to or apply, an agreement.
+update private.attendance_correction_feature_config set application_enabled=false where singleton;
+select ok(has_function_privilege('authenticated','public.get_supervisor_attendance_correction_branches(uuid)','EXECUTE')
+  and not has_function_privilege('anon','public.get_supervisor_attendance_correction_branches(uuid)','EXECUTE')
+  and not has_function_privilege('service_role','public.get_supervisor_attendance_correction_branches(uuid)','EXECUTE'),
+  'branch context RPC is callable only by authenticated users');
+select ok(has_function_privilege('authenticated','public.list_supervisor_attendance_adjustments(uuid,uuid[],uuid,integer,integer)','EXECUTE')
+  and not has_function_privilege('anon','public.list_supervisor_attendance_adjustments(uuid,uuid[],uuid,integer,integer)','EXECUTE')
+  and not has_function_privilege('service_role','public.list_supervisor_attendance_adjustments(uuid,uuid[],uuid,integer,integer)','EXECUTE'),
+  'minimal status RPC is callable only by authenticated users');
+select ok((select allowed from public.membership_permission_overrides where company_id='c2100000-0000-4000-8000-000000000001'
+    and membership_id='c6100000-0000-4000-8000-000000000004' and permission_code='attendance.adjust')
+  and not (select allowed from public.membership_permission_overrides where company_id='c2100000-0000-4000-8000-000000000001'
+    and membership_id='c6100000-0000-4000-8000-000000000004' and permission_code='attendance.review_adjustments'),
+  'fixture Supervisor can propose with attendance.adjust and has no review permission');
+
+set local role service_role;
+select set_config('request.jwt.claim.role','service_role',true);
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+select pg_temp.seed_final_session('c8200000-0000-4000-8000-000000000016','c2100000-0000-4000-8000-000000000001',
+  'c4100000-0000-4000-8000-000000000001','c3100000-0000-4000-8000-000000000001',current_date-5,
+  'c8100000-0000-4000-8000-000000000019','c8100000-0000-4000-8000-000000000020',
+  statement_timestamp()-interval '125 hours',statement_timestamp()-interval '117 hours');
+create temporary table supervisor_original_events as select id,to_jsonb(e) row_value from public.attendance_events e where e.session_id='c8200000-0000-4000-8000-000000000016';
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claim.role','authenticated',true);
+select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000004',true);
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000004"}',true);
+select is((select jsonb_array_length(public.get_supervisor_attendance_correction_branches('c2100000-0000-4000-8000-000000000001')->'branches')),1,
+  'Supervisor receives only its assigned active branch');
+select throws_ok($$select public.get_supervisor_attendance_correction_branches('c2100000-0000-4000-8000-000000000002')$$,
+  '42501',null,'Supervisor cannot enumerate another company branch context');
+select throws_ok($$select public.list_supervisor_attendance_adjustments('c2100000-0000-4000-8000-000000000002',array['c3100000-0000-4000-8000-000000000002']::uuid[],null,20,0)$$,
+  '42501',null,'Supervisor cannot list another company correction status');
+with inserted as (
+  insert into public.attendance_adjustments(company_id,session_id,requested_by,reason,proposed_events,client_request_id)
+  values('c2100000-0000-4000-8000-000000000001','c8200000-0000-4000-8000-000000000016',auth.uid(),
+    'Supervisor proposes a correction for the authorized branch',jsonb_build_array(
+      jsonb_build_object('event_type','clock_in','occurred_at',to_char((current_date-5+time '09:05') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+      jsonb_build_object('event_type','clock_out','occurred_at',to_char((current_date-5+time '17:05') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'))),
+    'c9200000-0000-4000-8000-000000000032') returning id,proposal_version,proposal_hash,proposer_party,requested_by
+)
+select set_config('test.supervisor_adjustment',id::text,true),set_config('test.supervisor_version',proposal_version::text,true),
+  set_config('test.supervisor_hash',proposal_hash,true) from inserted;
+select is((select proposer_party from public.attendance_adjustments where id=current_setting('test.supervisor_adjustment')::uuid),'supervisor',
+  'proposal author is derived from the authenticated Supervisor');
+select is((select requested_by::text from public.attendance_adjustments where id=current_setting('test.supervisor_adjustment')::uuid),'c5100000-0000-4000-8000-000000000004',
+  'proposal attribution preserves the real Supervisor identity');
+select is((select count(*)::integer from public.attendance_correction_responses where adjustment_id=current_setting('test.supervisor_adjustment')::uuid),0,
+  'Supervisor proposal seeds no Owner or Employee acceptance');
+select ok(exists(select 1 from jsonb_array_elements(public.list_supervisor_attendance_adjustments(
+  'c2100000-0000-4000-8000-000000000001',array['c3100000-0000-4000-8000-000000000001']::uuid[],'c4100000-0000-4000-8000-000000000001',20,0)->'items') item
+  where item->>'id'=current_setting('test.supervisor_adjustment')),
+  'Supervisor status query returns the scoped proposal');
+select ok(exists(select 1 from jsonb_array_elements(public.list_supervisor_attendance_adjustments(
+  'c2100000-0000-4000-8000-000000000001',array['c3100000-0000-4000-8000-000000000001']::uuid[],'c4100000-0000-4000-8000-000000000001',20,0)->'items') item
+  where item->>'id'=current_setting('test.supervisor_adjustment') and not item?'reason' and not item?'proposedEvents'),
+  'Supervisor status query excludes proposal content and raw evidence');
+select throws_ok(format('select public.respond_to_attendance_correction(%L,%s,%L,%L,%L,%L)',current_setting('test.supervisor_adjustment'),
+  current_setting('test.supervisor_version'),current_setting('test.supervisor_hash'),'accepted',null,'c9200000-0000-4000-8000-000000000033'),
+  '42501',null,'Supervisor cannot provide an Owner or Employee agreement response');
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claim.role','authenticated',true);
+select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000001',true);
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000001"}',true);
+select is(public.respond_to_attendance_correction(current_setting('test.supervisor_adjustment')::uuid,current_setting('test.supervisor_version')::integer,
+  current_setting('test.supervisor_hash'),'accepted',null,'c9200000-0000-4000-8000-000000000034')->>'applied','false',
+  'Owner acceptance alone does not apply a Supervisor proposal');
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.role','authenticated',true);
+select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000002',true);
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000002"}',true);
+select is(public.respond_to_attendance_correction(current_setting('test.supervisor_adjustment')::uuid,current_setting('test.supervisor_version')::integer,
+  current_setting('test.supervisor_hash'),'accepted',null,'c9200000-0000-4000-8000-000000000035')->>'applied','false',
+  'Employee acceptance on the same version still cannot apply while the feature flag is disabled');
+reset role;
+select is((select count(*)::integer from public.attendance_correction_responses where adjustment_id=current_setting('test.supervisor_adjustment')::uuid
+  and party in ('owner','employee') and decision='accepted'),2,'agreement records explicit Owner and Employee responses only');
+select is((select count(*)::integer from public.attendance_correction_resolutions where adjustment_id=current_setting('test.supervisor_adjustment')::uuid),0,
+  'bilateral acceptances do not bypass the application feature flag');
+select is((select jsonb_agg(to_jsonb(e) order by e.sequence_no)::text from public.attendance_events e where e.session_id='c8200000-0000-4000-8000-000000000016'),
+  (select jsonb_agg(row_value order by row_value->>'sequence_no')::text from supervisor_original_events),
+  'Supervisor proposal and responses preserve the original QR event rows');
+
+-- Any newer proposal invalidates earlier un-applied acceptances, including a
+-- duplicate response retry. Only the latest exact version can form a resolution.
+set local role authenticated;
+select set_config('request.jwt.claim.role','authenticated',true);
+select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000004',true);
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000004"}',true);
+with inserted as (
+  insert into public.attendance_adjustments(company_id,session_id,requested_by,reason,proposed_events,client_request_id)
+  values('c2100000-0000-4000-8000-000000000001','c8200000-0000-4000-8000-000000000016',auth.uid(),
+    'Supervisor proposes a newer correction version',pg_temp.make_agreement_proposal('c8200000-0000-4000-8000-000000000016',10),
+    'c9200000-0000-4000-8000-000000000041') returning id,proposal_version,proposal_hash
+)
+select set_config('test.supervisor_adjustment_v2',id::text,true),set_config('test.supervisor_version_v2',proposal_version::text,true),
+  set_config('test.supervisor_hash_v2',proposal_hash,true) from inserted;
+with inserted as (
+  insert into public.attendance_adjustments(company_id,session_id,requested_by,reason,proposed_events,client_request_id)
+  values('c2100000-0000-4000-8000-000000000001','c8200000-0000-4000-8000-000000000016',auth.uid(),
+    'Supervisor proposes the current correction version',pg_temp.make_agreement_proposal('c8200000-0000-4000-8000-000000000016',20),
+    'c9200000-0000-4000-8000-000000000042') returning id,proposal_version,proposal_hash
+)
+select set_config('test.supervisor_adjustment_v3',id::text,true),set_config('test.supervisor_version_v3',proposal_version::text,true),
+  set_config('test.supervisor_hash_v3',proposal_hash,true) from inserted;
+select is(current_setting('test.supervisor_version_v2')::integer,current_setting('test.supervisor_version')::integer+1,
+  'new Supervisor proposal receives the next session-wide proposal version');
+select is(current_setting('test.supervisor_version_v3')::integer,current_setting('test.supervisor_version_v2')::integer+1,
+  'successive proposals for a session receive distinct increasing versions');
+select ok(exists(select 1 from jsonb_array_elements(public.list_supervisor_attendance_adjustments(
+  'c2100000-0000-4000-8000-000000000001',array['c3100000-0000-4000-8000-000000000001']::uuid[],'c4100000-0000-4000-8000-000000000001',20,0)->'items') item
+  where item->>'id'=current_setting('test.supervisor_adjustment_v2') and (item->>'superseded')::boolean)
+  and exists(select 1 from jsonb_array_elements(public.list_supervisor_attendance_adjustments(
+    'c2100000-0000-4000-8000-000000000001',array['c3100000-0000-4000-8000-000000000001']::uuid[],'c4100000-0000-4000-8000-000000000001',20,0)->'items') item
+    where item->>'id'=current_setting('test.supervisor_adjustment_v3') and not (item->>'superseded')::boolean),
+  'minimal status query identifies superseded proposals and leaves only the latest version current');
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000001',true);
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000001"}',true);
+select throws_ok(format('select public.respond_to_attendance_correction(%L,%s,%L,%L,%L,%L)',current_setting('test.supervisor_adjustment_v2'),
+  current_setting('test.supervisor_version_v2')::integer,current_setting('test.supervisor_hash_v2'),'accepted',null,'c9200000-0000-4000-8000-000000000043'),
+  '40001',null,'Owner cannot accept a superseded proposal version');
+select is(public.respond_to_attendance_correction(current_setting('test.supervisor_adjustment')::uuid,current_setting('test.supervisor_version')::integer,
+  current_setting('test.supervisor_hash'),'accepted',null,'c9200000-0000-4000-8000-000000000034')->>'applied','false',
+  'idempotent retry of earlier Owner consent cannot apply after newer proposals exist');
+select is((select count(*)::integer from public.attendance_correction_resolutions where session_id='c8200000-0000-4000-8000-000000000016'),0,
+  'superseded acceptances do not create any labor resolution');
+reset role;
+update private.attendance_correction_feature_config set application_enabled=true where singleton;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000001',true);
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000001"}',true);
+select is(public.respond_to_attendance_correction(current_setting('test.supervisor_adjustment_v3')::uuid,current_setting('test.supervisor_version_v3')::integer,
+  current_setting('test.supervisor_hash_v3'),'accepted',null,'c9200000-0000-4000-8000-000000000044')->>'applied','false',
+  'latest proposal still waits for the Employee to accept the same version');
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000002',true);
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000002"}',true);
+select is(public.respond_to_attendance_correction(current_setting('test.supervisor_adjustment_v3')::uuid,current_setting('test.supervisor_version_v3')::integer,
+  current_setting('test.supervisor_hash_v3'),'accepted',null,'c9200000-0000-4000-8000-000000000045')->>'applied','true',
+  'only Owner and Employee accepting the latest identical version create the resolution');
+reset role;
+select is((select proposal_version from public.attendance_correction_resolutions where session_id='c8200000-0000-4000-8000-000000000016'),
+  current_setting('test.supervisor_version_v3')::integer,'resolution records the latest accepted proposal version');
+update private.attendance_correction_feature_config set application_enabled=false where singleton;
+
+set local role service_role;
+select set_config('request.jwt.claim.role','service_role',true);
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+update public.membership_permission_overrides set allowed=false where company_id='c2100000-0000-4000-8000-000000000001'
+  and membership_id='c6100000-0000-4000-8000-000000000004' and permission_code='attendance.adjust';
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.role','authenticated',true);
+select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000004',true);
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000004"}',true);
+select throws_ok($$select public.get_supervisor_attendance_correction_branches('c2100000-0000-4000-8000-000000000001')$$,
+  '42501',null,'revoked attendance.adjust permission blocks subsequent scope requests immediately');
+reset role;
+
+set local role service_role;
+select set_config('request.jwt.claim.role','service_role',true);
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+update public.membership_permission_overrides set allowed=true where company_id='c2100000-0000-4000-8000-000000000001'
+  and membership_id='c6100000-0000-4000-8000-000000000004' and permission_code='attendance.adjust';
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claim.role','authenticated',true);
+select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000004',true);
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000004"}',true);
+with request as (select public.create_unrecorded_attendance_correction(
+  'c2100000-0000-4000-8000-000000000001','c4100000-0000-4000-8000-000000000001','c3100000-0000-4000-8000-000000000001',current_date-60,
+  'Supervisor proposes an explicitly unrecorded workday for the assigned branch',jsonb_build_array(
+    jsonb_build_object('event_type','clock_in','occurred_at',to_char((current_date-60+time '09:00') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"')),
+    jsonb_build_object('event_type','clock_out','occurred_at',to_char((current_date-60+time '17:00') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"'))),
+  'No original QR session or events exist for this declaration','c9200000-0000-4000-8000-000000000036') value)
+select set_config('test.supervisor_no_source',value->>'id',true),set_config('test.supervisor_no_source_session',value->>'sessionId',true),
+  set_config('test.supervisor_no_source_party',value->>'proposerParty',true) from request;
+reset role;
+select is(current_setting('test.supervisor_no_source_party'),'supervisor','no-source declaration preserves Supervisor authorship');
+select is((select origin_kind from public.attendance_sessions where id=current_setting('test.supervisor_no_source_session')::uuid),'agreed_correction',
+  'no-source Supervisor declaration is not fabricated as a QR-origin session');
+select is((select count(*)::integer from public.attendance_events where session_id=current_setting('test.supervisor_no_source_session')::uuid),0,
+  'no-source Supervisor declaration creates no original QR events');
+select is((select count(*)::integer from public.attendance_correction_responses where adjustment_id=current_setting('test.supervisor_no_source')::uuid),0,
+  'no-source Supervisor declaration creates no automatic agreement responses');
 
 select * from finish();
 rollback;

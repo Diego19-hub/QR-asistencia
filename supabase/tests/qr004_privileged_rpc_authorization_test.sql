@@ -5,8 +5,8 @@ SELECT plan(26);
 -- current isolated schema, including the reviewed scanner auto-authorization RPC.
 -- Attendance and PIN RPCs are inspected here only.
 SELECT is((SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-  WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')),111,
-  'effective application catalog contains 111 SECURITY DEFINER functions including Owner scanner, terminal context, invitation preview, offline capability, correction agreement and unrecorded correction RPCs');
+  WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')),113,
+  'effective application catalog contains 113 SECURITY DEFINER functions including scoped Supervisor correction context/status, Owner scanner, terminal context, invitation preview, offline capability, correction agreement and unrecorded correction RPCs');
 SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')
     AND pg_get_userbyid(p.proowner)<>'postgres'),
@@ -31,8 +31,8 @@ SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pro
   'PUBLIC has no direct EXECUTE grant on application SECURITY DEFINER functions');
 SELECT is((SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname='public'
-    AND has_function_privilege('authenticated',p.oid,'EXECUTE')),62,
-  'the 62 authenticated public RPCs (including scoped invitation preview, Owner scanner and correction workflows) have explicit operation-level controls');
+    AND has_function_privilege('authenticated',p.oid,'EXECUTE')),64,
+  'the 64 authenticated public RPCs (including scoped Supervisor correction context/status, invitation preview, Owner scanner and correction workflows) have explicit operation-level controls');
 SELECT ok((SELECT count(*)=8 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname='private'
     AND has_function_privilege('authenticated',p.oid,'EXECUTE')

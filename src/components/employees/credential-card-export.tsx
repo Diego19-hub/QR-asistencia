@@ -63,7 +63,7 @@ async function makeCredentialCard(qrDataUrl: string, identity: CredentialCardIde
 
   context.fillStyle = "#f1f5f9";
   context.fillRect(770, 190, 376, 376);
-  context.drawImage(image, 782, 202, 352, 352);
+  context.drawImage(image, 770, 190, 376, 376);
   context.fillStyle = "#64748b";
   context.font = "600 19px Arial, sans-serif";
   context.textAlign = "center";

@@ -1,4 +1,5 @@
 import { expect, test } from "./fixtures/qr005-test";
+import ExcelJS from "exceljs";
 
 test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su origen declarado", async ({ page, qr }) => {
   const employeeEmail = qr.fixture("EMPLOYEE_EMAIL");
@@ -15,10 +16,11 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   const caseForm = page.locator("details").filter({ hasText: "Solicitar una jornada de un día sin registro original" });
   await caseForm.getByText("Solicitar una jornada de un día sin registro original", { exact: true }).click();
   await caseForm.getByLabel("Fecha laboral").fill(workDate);
-  const localTimestamp = (time: string) => `${workDate}T${time}-06:00`;
-  for (const [index, time] of ["09:00:00", "17:00:00"].entries()) {
-    await caseForm.getByLabel(`Fecha y hora del movimiento ${index + 1}`).fill(localTimestamp(time));
-  }
+  await expect(caseForm.getByLabel("Fecha de Entrada")).toBeEnabled();
+  await caseForm.getByLabel("Fecha de Entrada").fill(workDate);
+  await caseForm.getByLabel("Hora de Entrada").fill("09:00");
+  await caseForm.getByLabel("Fecha de Salida").fill(workDate);
+  await caseForm.getByLabel("Hora de Salida").fill("17:00");
   await caseForm.getByLabel("Motivo obligatorio").fill("QR-065.5 jornada declarada sin evidencia de escaneo original.");
   page.once("dialog", (dialog) => void dialog.accept());
   const requestPromise = page.waitForResponse((response) => response.url().endsWith("/api/employee/adjustments") && response.request().method() === "POST");
@@ -60,8 +62,8 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   const pendingDossier = await pendingDossierResponse.json() as { item: { coverage: { firstWorkDate: string | null } } };
   expect(pendingDossier.item.coverage.firstWorkDate).not.toBe(workDate);
   const ownerForm = ownerPanel.locator("details").filter({ hasText: "Crear solicitud de corrección" });
-  await ownerForm.locator("summary").click();
-  await ownerForm.getByLabel("Tipo de caso").selectOption("no_original_session");
+  await ownerForm.getByText("Crear solicitud de corrección", { exact: true }).click();
+  await ownerForm.getByLabel("Tipo de corrección").selectOption("no_recorded_day");
   await ownerForm.getByLabel("Sucursal autorizada").selectOption(qr.fixture("BRANCH_A_ID"));
   const employeePicker = ownerForm.getByLabel("Filtrar solicitudes por empleado");
   await expect(employeePicker.locator(`option[value="${qr.fixture("EMPLOYEE_A_ID")}"]`)).toHaveCount(1);
@@ -70,15 +72,18 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   ownerWorkDateValue.setUTCDate(ownerWorkDateValue.getUTCDate() - 2);
   const ownerWorkDate = ownerWorkDateValue.toISOString().slice(0, 10);
   await ownerForm.getByLabel("Fecha laboral").fill(ownerWorkDate);
-  await ownerForm.getByLabel("Fecha y hora del movimiento 1").fill(`${ownerWorkDate}T09:30:00-06:00`);
-  await ownerForm.getByLabel("Fecha y hora del movimiento 2").fill(`${ownerWorkDate}T17:00:00-06:00`);
+  await expect(ownerForm.getByLabel("Fecha de Entrada")).toBeEnabled();
+  await ownerForm.getByLabel("Fecha de Entrada").fill(ownerWorkDate);
+  await ownerForm.getByLabel("Hora de Entrada").fill("09:30");
+  await ownerForm.getByLabel("Fecha de Salida").fill(ownerWorkDate);
+  await ownerForm.getByLabel("Hora de Salida").fill("17:00");
   const ownerReason = "QR-065.5 Owner presenta una propuesta separada sin evidencia original.";
   await ownerForm.getByLabel("Motivo obligatorio").fill(ownerReason);
   const ownerFormReady = {
     employee: (await employeePicker.inputValue()) === qr.fixture("EMPLOYEE_A_ID"),
     branch: (await ownerForm.getByLabel("Sucursal autorizada").inputValue()) === qr.fixture("BRANCH_A_ID"),
     workDate: (await ownerForm.getByLabel("Fecha laboral").inputValue()) === ownerWorkDate,
-    events: await ownerForm.getByLabel("Fecha y hora del movimiento 1").isEnabled() && (await ownerForm.getByLabel("Fecha y hora del movimiento 1").inputValue()).length > 0 && (await ownerForm.getByLabel("Fecha y hora del movimiento 2").inputValue()).length > 0,
+    events: await ownerForm.getByLabel("Fecha de Entrada").isEnabled() && (await ownerForm.getByLabel("Hora de Entrada").inputValue()).length > 0 && (await ownerForm.getByLabel("Hora de Salida").inputValue()).length > 0,
   };
   expect(Object.values(ownerFormReady).every(Boolean)).toBe(true);
   const ownerProposalPromise = page.waitForResponse((response) => response.url().includes("/api/attendance/adjustments?") && response.request().method() === "POST");
@@ -116,8 +121,11 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   const revisedForm = page.locator("details").filter({ hasText: "Solicitar una jornada de un día sin registro original" });
   await revisedForm.getByText("Solicitar una jornada de un día sin registro original", { exact: true }).click();
   await revisedForm.getByLabel("Fecha laboral").fill(workDate);
-  await revisedForm.getByLabel("Fecha y hora del movimiento 1").fill(localTimestamp("09:15:00"));
-  await revisedForm.getByLabel("Fecha y hora del movimiento 2").fill(localTimestamp("17:00:00"));
+  await expect(revisedForm.getByLabel("Fecha de Entrada")).toBeEnabled();
+  await revisedForm.getByLabel("Fecha de Entrada").fill(workDate);
+  await revisedForm.getByLabel("Hora de Entrada").fill("09:15");
+  await revisedForm.getByLabel("Fecha de Salida").fill(workDate);
+  await revisedForm.getByLabel("Hora de Salida").fill("17:00");
   await revisedForm.getByLabel("Motivo obligatorio").fill("QR-065.5 versión posterior acordada para corregir la declaración previa.");
   page.once("dialog", (dialog) => void dialog.accept());
   const revisionPromise = page.waitForResponse((response) => response.url().endsWith("/api/employee/adjustments") && response.request().method() === "POST");
@@ -139,11 +147,12 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   expect((await revisionAcceptance).status()).toBe(200);
   const revisedHistory = await page.request.get(new URL(`/api/attendance?companyId=${companyId}&period=historical&from=${workDate}&to=${workDate}&pageSize=50`, qr.baseUrl).toString());
   expect(revisedHistory.status()).toBe(200);
-  const revisedRows = await revisedHistory.json() as { items: Array<{ session_id: string; sourceKind: string; resolution_version: number; effectiveEvents: Array<{ event_type: string; occurred_at: string }> }> };
+  const revisedRows = await revisedHistory.json() as { items: Array<{ session_id: string; timezone: string; sourceKind: string; resolution_version: number; effectiveEvents: Array<{ event_type: string; occurred_at: string }> }> };
   const projectedRows = revisedRows.items.filter((item) => item.session_id === created.item.sessionId);
   expect(projectedRows).toHaveLength(1);
   expect(projectedRows[0].sourceKind).toBe("agreed_correction");
-  expect(projectedRows[0].effectiveEvents[0].occurred_at).toContain("T09:15:00");
+  const projectedEntryTime = new Intl.DateTimeFormat("en-US", { timeZone: projectedRows[0].timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(projectedRows[0].effectiveEvents[0].occurred_at));
+  expect(projectedEntryTime).toBe("09:15");
   const ownerCorrectionsResponse = await page.request.get(new URL(`/api/attendance/adjustments?companyId=${companyId}`, qr.baseUrl).toString());
   expect(ownerCorrectionsResponse.status()).toBe(200);
   const ownerCorrections = await ownerCorrectionsResponse.json() as { items: Array<{ id: string; resolution: { resolution_version: number } | null }> };
@@ -240,6 +249,187 @@ test("QR-065.4 acuerdo bilateral aplica una versión exacta y conserva evidencia
   await employeeContext.close();
 });
 
+test("QR-065.7 presenta propuesta en horas laborales locales y calcula una salida nocturna sin alterar el evento original", async ({ page, qr, browser }, testInfo) => {
+  const sessionId = qr.fixture("CORRECTION_BREAK_SESSION_ID");
+  await qr.signIn(page, qr.fixture("EMPLOYEE_EMAIL"), qr.fixture("EMPLOYEE_PASSWORD"));
+  await expect(page).toHaveURL(/\/mi-qr(?:\?|$)/);
+  const historyResponse = await page.request.get(new URL("/api/employee/history?period=historical&pageSize=100", qr.baseUrl).toString());
+  expect(historyResponse.status()).toBe(200);
+  const history = await historyResponse.json() as { items: Array<{ id: string; local_work_date: string; timezone: string; effectiveEvents: Array<{ event_type: string; occurred_at: string }>; effectiveBreaks: Array<{ started_at: string; ended_at: string | null; counts_as_work: boolean }>; events: Array<{ event_type: string; occurred_at: string }>; breaks: Array<{ started_at: string; ended_at: string | null; counts_as_work: boolean }>; totals: { effective_work_minutes: number | null; all_break_minutes: number } }> };
+  const session = history.items.find((item) => item.id === sessionId);
+  expect(session).toBeTruthy();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Historial laboral" }).click();
+  const card = page.locator(`article[data-session-id="${sessionId}"]`);
+  await card.getByRole("button", { name: /Solicitar revisión de esta jornada|Proponer una nueva versión de corrección/ }).click();
+  const form = card.locator("div.mt-3.space-y-3.rounded-xl.bg-slate-50").last();
+  await expect(form).toBeVisible();
+  const preparationStartedAt = Date.now();
+  await form.locator('select[aria-label="Tipo de corrección"]').selectOption("forgot_clock_out");
+  const entry = session!.effectiveEvents.find((event) => event.event_type === "clock_in") ?? session!.events.find((event) => event.event_type === "clock_in");
+  expect(entry).toBeTruthy();
+  const nextDate = new Date(`${session!.local_work_date}T12:00:00Z`);
+  nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+  await form.getByLabel("Fecha de Entrada").fill(session!.local_work_date);
+  await form.getByLabel("Hora de Entrada").fill("09:25");
+  await form.getByLabel("Fecha de Salida").fill(nextDate.toISOString().slice(0, 10));
+  await form.getByLabel("Hora de Salida").fill("16:35");
+  const preview = form.locator("section[aria-label='Vista previa de la propuesta']");
+  await expect(preview.getByText("30 h 40 min", { exact: true })).toBeVisible();
+  await expect(preview.getByRole("status")).toContainText(/supera 16 horas/i);
+  expect(session!.breaks).toHaveLength(1);
+  expect(session!.effectiveBreaks).toHaveLength(1);
+  await expect(preview.getByText("Descansos originales").locator(".." )).toContainText("30 min");
+  await expect(preview.getByText("Descansos propuestos").locator(".." )).toContainText("30 min");
+  await form.getByLabel("Horas trabajadas propuestas").fill("10");
+  await form.getByLabel("Minutos trabajados propuestos").fill("0");
+  await form.getByRole("button", { name: "Calcular hora de salida" }).click();
+  await expect(form.getByText(/Salida propuesta:.*19:55/)).toBeVisible();
+  await expect(preview.getByText("10 h 00 min", { exact: true })).toBeVisible();
+  expect(Date.now() - preparationStartedAt).toBeLessThan(30_000);
+  const advanced = form.getByText("Ver evidencia original detallada", { exact: true });
+  await advanced.click();
+  const originalTime = new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeStyle: "short", timeZone: session!.timezone }).format(new Date(entry!.occurred_at));
+  await expect(form.locator("li").filter({ hasText: "Entrada" }).filter({ hasText: originalTime })).toBeVisible();
+  const afterPreview = await page.request.get(new URL("/api/employee/history?period=historical&pageSize=100", qr.baseUrl).toString());
+  expect(afterPreview.status()).toBe(200);
+  const afterHistory = await afterPreview.json() as typeof history;
+  expect(afterHistory.items.find((item) => item.id === sessionId)?.events).toEqual(session!.events);
+  expect(afterHistory.items.find((item) => item.id === sessionId)?.totals).toEqual(session!.totals);
+  expect(afterHistory.items.find((item) => item.id === sessionId)?.effectiveBreaks).toEqual(session!.effectiveBreaks);
+  const screenshotStyle = 'header { position: static !important; } nav[aria-label="Navegación móvil"] { display: none !important; } nextjs-portal { display: none !important; }';
+  await form.screenshot({ path: process.env.QR0657_SCREENSHOT_PATH ?? testInfo.outputPath("qr0657-correction-form-mobile.png"), style: screenshotStyle });
+  if (process.env.QR0657_DESKTOP_SCREENSHOT_PATH) {
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await form.screenshot({ path: process.env.QR0657_DESKTOP_SCREENSHOT_PATH, style: screenshotStyle });
+    await page.setViewportSize({ width: 390, height: 844 });
+  }
+
+  const reason = "QR-065.7.1 E2E acuerda 10 horas y conserva el descanso original de 30 minutos.";
+  await form.getByLabel("Motivo obligatorio").fill(reason);
+  page.once("dialog", (dialog) => void dialog.accept());
+  const createPromise = page.waitForResponse((response) => response.url().endsWith("/api/employee/adjustments") && response.request().method() === "POST");
+  await form.getByRole("button", { name: "Enviar solicitud" }).click();
+  const createdResponse = await createPromise;
+  expect(createdResponse.status()).toBe(201);
+  const created = await createdResponse.json() as { item: { id: string; impact_reasons?: string[] }; correctionApplied: boolean };
+  expect(created.correctionApplied).toBe(false);
+  const pendingResponse = await page.request.get(new URL("/api/employee/history?period=historical&pageSize=100", qr.baseUrl).toString());
+  expect(pendingResponse.status()).toBe(200);
+  const pendingHistory = await pendingResponse.json() as typeof history;
+  const pendingSession = pendingHistory.items.find((item) => item.id === sessionId);
+  expect(pendingSession?.totals).toEqual(session!.totals);
+  expect(pendingSession?.events).toEqual(session!.events);
+  expect(pendingSession?.effectiveBreaks).toEqual(session!.effectiveBreaks);
+
+  const employeeContext = await page.request.get(new URL(`/api/employee/adjustments/context?workDate=${session!.local_work_date}`, qr.baseUrl).toString());
+  expect(employeeContext.status()).toBe(200);
+  const manipulatedEmployeeContext = await page.request.get(new URL(`/api/employee/adjustments/context?workDate=${session!.local_work_date}&companyId=${qr.fixture("COMPANY_B_ID")}`, qr.baseUrl).toString());
+  expect(manipulatedEmployeeContext.status()).toBe(400);
+
+  const ownerContext = await browser.newContext();
+  await qr.guardBrowserOrigins(ownerContext);
+  const ownerPage = await ownerContext.newPage();
+  await qr.signIn(ownerPage, qr.fixture("OWNER_EMAIL"), qr.fixture("OWNER_PASSWORD"));
+  await expect(ownerPage).toHaveURL(/\/admin(?:\?|$)/);
+  const ownerContextUrl = new URL(`/api/attendance/adjustments/context?companyId=${qr.fixture("COMPANY_A_ID")}&employeeId=${qr.fixture("EMPLOYEE_A_ID")}&branchId=${qr.fixture("BRANCH_A_ID")}&workDate=${session!.local_work_date}`, qr.baseUrl).toString();
+  const ownerContextStatus = await ownerPage.evaluate(async (url: string) => (await fetch(url)).status, ownerContextUrl);
+  expect(ownerContextStatus).toBe(200);
+  const foreignOwnerUrl = new URL(`/api/attendance/adjustments/context?companyId=${qr.fixture("COMPANY_A_ID")}&employeeId=${qr.fixture("EMPLOYEE_B_ID")}&branchId=${qr.fixture("BRANCH_A_ID")}&workDate=${session!.local_work_date}`, qr.baseUrl).toString();
+  const foreignOwnerStatus = await ownerPage.evaluate(async (url: string) => (await fetch(url)).status, foreignOwnerUrl);
+  expect(foreignOwnerStatus).toBe(404);
+  const supervisorContext = await browser.newContext();
+  await qr.guardBrowserOrigins(supervisorContext);
+  const supervisorPage = await supervisorContext.newPage();
+  await qr.signIn(supervisorPage, qr.fixture("SUPERVISOR_EMAIL"), qr.fixture("SUPERVISOR_PASSWORD"));
+  await expect(supervisorPage).toHaveURL(/\/scanner(?:\?|$)/);
+  const supervisorRouteUrl = new URL(`/api/attendance/adjustments/context?companyId=${qr.fixture("COMPANY_A_ID")}&employeeId=${qr.fixture("EMPLOYEE_A_ID")}&branchId=${qr.fixture("BRANCH_A_ID")}&workDate=${session!.local_work_date}`, qr.baseUrl).toString();
+  const supervisorRouteStatus = await supervisorPage.evaluate(async (url: string) => (await fetch(url)).status, supervisorRouteUrl);
+  expect(supervisorRouteStatus).toBe(403);
+  await supervisorContext.close();
+
+  await ownerPage.goto("/admin/asistencias");
+  const ownerPanel = ownerPage.getByRole("region", { name: "Correcciones y disputas" });
+  const correctionCard = ownerPanel.locator("article").filter({ hasText: reason });
+  await expect(correctionCard).toBeVisible();
+  await expect(correctionCard).toContainText(/No se ha aplicado|no se ha aplicado|pendiente/i);
+  ownerPage.once("dialog", (dialog) => void dialog.accept());
+  const agreementPromise = ownerPage.waitForResponse((response) => response.url().endsWith(`/api/attendance/adjustments/${created.item.id}/agreement`) && response.request().method() === "POST");
+  await correctionCard.getByRole("button", { name: "Aceptar propuesta del empleado" }).click();
+  const agreementResponse = await agreementPromise;
+  expect(agreementResponse.status()).toBe(200);
+  const agreementResult = await agreementResponse.json() as { applied: boolean; applicationEnabled?: boolean; impactClassification?: string; pendingReason?: string };
+  const adjustmentDetailsResponse = await ownerPage.request.get(new URL(`/api/attendance/adjustments?companyId=${qr.fixture("COMPANY_A_ID")}&adjustmentId=${created.item.id}`, qr.baseUrl).toString());
+  const adjustmentDetails = adjustmentDetailsResponse.status() === 200
+    ? (await adjustmentDetailsResponse.json() as { items: Array<{ impact_reasons: string[] }> }).items[0]
+    : undefined;
+  expect(agreementResult.applied, `agreement state: ${JSON.stringify({ applicationEnabled: agreementResult.applicationEnabled, impactClassification: agreementResult.impactClassification, impactReasons: adjustmentDetails?.impact_reasons, pendingReason: agreementResult.pendingReason })}`).toBe(true);
+
+  const appliedResponse = await page.request.get(new URL("/api/employee/history?period=historical&pageSize=100", qr.baseUrl).toString());
+  expect(appliedResponse.status()).toBe(200);
+  const appliedHistory = await appliedResponse.json() as typeof history;
+  const appliedSession = appliedHistory.items.find((item) => item.id === sessionId);
+  expect(appliedSession?.totals.effective_work_minutes).toBe(600);
+  expect(appliedSession?.totals.all_break_minutes).toBe(30);
+  expect(appliedSession?.events).toEqual(session!.events);
+  expect(appliedSession?.effectiveBreaks).toHaveLength(1);
+  expect(appliedSession?.effectiveBreaks[0]).toMatchObject({ counts_as_work: false });
+
+  const date = session!.local_work_date;
+  const personalSummaryUrl = new URL("/api/employee/history/summary", qr.baseUrl);
+  personalSummaryUrl.search = new URLSearchParams({ period: "custom", from: date, to: date, groupBy: "day", status: "all" }).toString();
+  const personalSummaryResponse = await page.request.get(personalSummaryUrl.toString());
+  expect(personalSummaryResponse.status()).toBe(200);
+  const personalSummary = await personalSummaryResponse.json() as { metrics: { worked_minutes: number; break_minutes: number }; series: { items: Array<{ worked_minutes: number; break_minutes: number }> } };
+  expect(personalSummary.metrics).toMatchObject({ worked_minutes: 600, break_minutes: 30 });
+  expect(personalSummary.series.items).toContainEqual(expect.objectContaining({ worked_minutes: 600, break_minutes: 30 }));
+
+  const companyId = qr.fixture("COMPANY_A_ID");
+  const employeeId = qr.fixture("EMPLOYEE_A_ID");
+  const branchId = qr.fixture("BRANCH_A_ID");
+  const ownerSummaryUrl = new URL("/api/attendance/summary", qr.baseUrl);
+  ownerSummaryUrl.search = new URLSearchParams({ companyId, period: "custom", from: date, to: date, groupBy: "day", status: "all", employeeStatus: "all", employeeId, branchId }).toString();
+  const ownerSummaryStatus = await ownerPage.evaluate(async (url: string) => {
+    const response = await fetch(url);
+    if (!response.ok) return { status: response.status, body: null };
+    return { status: response.status, body: await response.json() };
+  }, ownerSummaryUrl.toString());
+  expect(ownerSummaryStatus.status).toBe(200);
+  const ownerSummary = ownerSummaryStatus.body as { metrics: { worked_minutes: number; break_minutes: number }; series: { items: Array<{ worked_minutes: number; break_minutes: number }> } };
+  expect(ownerSummary.metrics).toMatchObject({ worked_minutes: 600, break_minutes: 30 });
+  expect(ownerSummary.series.items).toContainEqual(expect.objectContaining({ worked_minutes: 600, break_minutes: 30 }));
+
+  const dossierRowsUrl = new URL("/api/attendance", qr.baseUrl);
+  dossierRowsUrl.search = new URLSearchParams({ companyId, period: "custom", from: date, to: date, pageSize: "50", employeeId, employeeStatus: "all", branchId }).toString();
+  const dossierRowsStatus = await ownerPage.evaluate(async (url: string) => {
+    const response = await fetch(url);
+    return { status: response.status, body: response.ok ? await response.json() : null };
+  }, dossierRowsUrl.toString());
+  expect(dossierRowsStatus.status).toBe(200);
+  const dossierRows = dossierRowsStatus.body as { items: Array<{ session_id: string; effective_work_minutes: number; all_break_minutes: number; correctionApplied?: boolean }> };
+  const dossierRow = dossierRows.items.find((item) => item.session_id === sessionId);
+  expect(dossierRow).toMatchObject({ effective_work_minutes: 600, all_break_minutes: 30 });
+
+  const exportUrl = (format: "pdf" | "xlsx") => {
+    const url = new URL("/api/employee/history/export", qr.baseUrl);
+    url.search = new URLSearchParams({ format, period: "custom", from: date, to: date }).toString();
+    return url.toString();
+  };
+  const xlsxResponse = await page.request.get(exportUrl("xlsx"));
+  expect(xlsxResponse.status()).toBe(200);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(await xlsxResponse.body() as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+  const employeeSummarySheet = workbook.getWorksheet("Resumen por empleado");
+  expect(employeeSummarySheet).toBeTruthy();
+  const excelDurationMinutes = (value: unknown) => value instanceof Date ? value.getUTCHours() * 60 + value.getUTCMinutes() : Number(value) * 1440;
+  expect(excelDurationMinutes(employeeSummarySheet!.getRow(2).getCell(5).value)).toBeCloseTo(600, 4);
+  expect(excelDurationMinutes(employeeSummarySheet!.getRow(2).getCell(6).value)).toBeCloseTo(30, 4);
+  const pdfResponse = await page.request.get(exportUrl("pdf"));
+  expect(pdfResponse.status()).toBe(200);
+  expect((await pdfResponse.body()).subarray(0, 4).toString("ascii")).toBe("%PDF");
+  await ownerContext.close();
+});
+
 test("corrección y disputa recorren el Centro y el portal con Auth/Supabase local real", async ({ page, qr }, testInfo) => {
   await qr.signIn(page, qr.fixture("ADMIN_EMAIL"), qr.fixture("ADMIN_PASSWORD"));
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
@@ -263,8 +453,9 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await adminPanel.getByLabel("Filtrar solicitudes por empleado").selectOption(records.items[0].employee.id);
   await adminPanel.getByText("Crear solicitud de corrección").click();
   await adminPanel.getByLabel("Jornada autorizada").selectOption(sessionId);
-  await expect(adminPanel.getByLabel("Tipo de movimiento 1")).toHaveValue("clock_in");
-  await expect(adminPanel.getByLabel("Fecha y hora del movimiento 1")).toHaveValue(/(?:Z|[+-]\d{2}:\d{2})$/);
+  await expect(adminPanel.getByLabel("Fecha de Entrada")).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+  await expect(adminPanel.getByLabel("Hora de Entrada")).toHaveValue(/^\d{2}:\d{2}$/);
+  await expect(adminPanel.getByText("Ver evidencia original detallada")).toBeVisible();
   await adminPanel.getByLabel("Motivo obligatorio").fill("Aclarar los movimientos originales de la jornada sintética.");
   const createResponsePromise = page.waitForResponse((response) => response.url().includes("/api/attendance/adjustments") && response.request().method() === "POST");
   await adminPanel.getByRole("button", { name: "Registrar solicitud" }).click();
@@ -281,6 +472,8 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
     headers: { Origin: qr.baseUrl.origin, "Content-Type": "application/json" },
     data: { approve: true, note: "Autoaprobación no permitida" },
   });
+
+
   expect(selfReview.status()).toBe(403);
   const foreignCompanyList = await page.request.get(new URL(`/api/attendance/adjustments?companyId=${companyB}`, qr.baseUrl).toString());
   expect(foreignCompanyList.status()).toBe(403);
@@ -409,3 +602,122 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await page.screenshot({ path: testInfo.outputPath("qr-022-disputas-admin-escritorio.png"), fullPage: true });
 }
 );
+
+test("QR-065.8 Supervisor propone correcciones en su alcance sin aceptar ni aplicar acuerdos", async ({ page, browser, qr }, testInfo) => {
+  const companyId = qr.fixture("COMPANY_A_ID");
+  const branchId = qr.fixture("BRANCH_A_ID");
+  const employeeId = qr.fixture("EMPLOYEE_A_ID");
+  const sessionId = qr.fixture("CORRECTION_AGREEMENT_SESSION_ID");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await qr.signIn(page, qr.fixture("SUPERVISOR_EMAIL"), qr.fixture("SUPERVISOR_PASSWORD"));
+  await expect(page).toHaveURL(/\/scanner(?:\?|$)/);
+  await expect(page.getByRole("heading", { name: "Escáner del supervisor" })).toBeVisible();
+  const panel = page.locator('section[aria-labelledby="supervisor-corrections-heading"]');
+  await expect(panel).toBeAttached();
+  await panel.getByText("Solicitudes de corrección", { exact: true }).click();
+  await panel.getByLabel("Sucursal de corrección").selectOption(branchId);
+  await panel.getByLabel("Buscar empleado para corrección").fill("employee-a");
+  await expect(panel.getByLabel("Empleado para corrección", { exact: true }).locator(`option[value="${employeeId}"]`)).toHaveCount(1);
+  await panel.getByLabel("Empleado para corrección", { exact: true }).selectOption(employeeId);
+  await expect(panel.getByLabel("Jornada para corregir").locator(`option[value="${sessionId}"]`)).toHaveCount(1);
+  await panel.getByLabel("Jornada para corregir").selectOption(sessionId);
+  const reason = "QR-065.8 Supervisor propone una corrección dentro de su sucursal autorizada.";
+  await panel.getByLabel("Motivo de propuesta del Supervisor").fill(reason);
+  const form = panel.locator("div.space-y-3.rounded-xl.bg-slate-50").first();
+  await expect(form.getByRole("region", { name: "Vista previa de la propuesta" })).toBeVisible();
+  const screenshotPath = process.env.QR0658_SCREENSHOT_PATH ?? testInfo.outputPath("qr0658-supervisor-corrections-mobile.png");
+  await panel.screenshot({ path: screenshotPath, style: 'header { position: static !important; } nav[aria-label="Navegación móvil"] { display: none !important; } nextjs-portal { display: none !important; }' });
+  page.once("dialog", (dialog) => void dialog.accept());
+  const createResponsePromise = page.waitForResponse((response) => response.url().endsWith("/api/supervisor/attendance-adjustments") && response.request().method() === "POST");
+  await panel.getByRole("button", { name: "Proponer corrección" }).click();
+  const createdResponse = await createResponsePromise;
+  expect(createdResponse.status()).toBe(201);
+  const created = await createdResponse.json() as { item: { id: string; proposer_party: string; proposal_version: number; proposal_hash: string }; correctionApplied: boolean };
+  expect(created.item.proposer_party).toBe("supervisor");
+  expect(created.correctionApplied).toBe(false);
+  const statusResponse = await page.request.get(new URL(`/api/supervisor/attendance-adjustments?branchId=${branchId}&employeeId=${employeeId}`, qr.baseUrl).toString());
+  expect(statusResponse.status()).toBe(200);
+  const statusPayload = await statusResponse.json() as { items: Array<Record<string, unknown>> };
+  const statusItem = statusPayload.items.find((item) => item.id === created.item.id);
+  expect(statusItem).toMatchObject({ proposerParty: "supervisor", applied: false, employeeDecision: null, ownerDecision: null });
+  expect(statusItem).not.toHaveProperty("reason");
+  expect(statusItem).not.toHaveProperty("proposedEvents");
+
+  const sessionContextResponse = await page.request.get(new URL(`/api/supervisor/attendance-adjustments?branchId=${branchId}&employeeId=${employeeId}`, qr.baseUrl).toString());
+  expect(sessionContextResponse.status()).toBe(200);
+  const sessionContext = await sessionContextResponse.json() as { sessions: Array<{ session_id: string; events: Array<{ event_type: string; occurred_at: string }> }> };
+  const sourceSession = sessionContext.sessions.find((item) => item.session_id === sessionId);
+  expect(sourceSession?.events.length).toBeGreaterThanOrEqual(2);
+  const concurrentEvents = sourceSession!.events.map(({ event_type, occurred_at }) => ({ event_type, occurred_at }));
+  const concurrentSubmissions = await Promise.all([1, 2].map((index) => page.request.post(
+    new URL("/api/supervisor/attendance-adjustments", qr.baseUrl).toString(),
+    { data: { sourceKind: "recorded_session", requestId: crypto.randomUUID(), sessionId, reason: `QR-065.8 carrera de propuestas sintéticas ${index}.`, proposedEvents: concurrentEvents } },
+  )));
+  expect(concurrentSubmissions.map((response) => response.status()).sort()).toEqual([201, 201]);
+  const concurrentItems = await Promise.all(concurrentSubmissions.map(async (response) => (await response.json() as { item: { id: string; proposal_version: number; proposer_party: string }; correctionApplied: boolean })));
+  expect(concurrentItems.every(({ item, correctionApplied }) => item.proposer_party === "supervisor" && !correctionApplied)).toBe(true);
+  const concurrentVersions = concurrentItems.map(({ item }) => item.proposal_version).sort((a, b) => a - b);
+  expect(concurrentVersions).toEqual([created.item.proposal_version + 1, created.item.proposal_version + 2]);
+  const latestStatusResponse = await page.request.get(new URL(`/api/supervisor/attendance-adjustments?branchId=${branchId}&employeeId=${employeeId}`, qr.baseUrl).toString());
+  expect(latestStatusResponse.status()).toBe(200);
+  const latestItems = (await latestStatusResponse.json() as { items: Array<Record<string, unknown>> }).items;
+  for (const { item } of concurrentItems) {
+    expect(latestItems.find((entry) => entry.id === item.id)).toMatchObject({ superseded: item.proposal_version !== concurrentVersions[1], applied: false });
+  }
+  await panel.getByLabel("Buscar empleado para corrección").fill("employee-a-refresh");
+  await expect(panel.getByText(/Versión sustituida · requiere una propuesta vigente/u).first()).toBeVisible();
+  await panel.getByLabel("Buscar empleado para corrección").fill("employee-a");
+  await expect(panel.getByLabel("Empleado para corrección", { exact: true }).locator(`option[value="${employeeId}"]`)).toHaveCount(1);
+  await panel.getByLabel("Empleado para corrección", { exact: true }).selectOption(employeeId);
+  await expect(panel.getByText(/Versión sustituida · requiere una propuesta vigente/u).first()).toBeVisible();
+  const supersededScreenshotPath = process.env.QR0658_SCREENSHOT_PATH?.replace(/\.png$/u, "-superseded-mobile.png")
+    ?? testInfo.outputPath("qr0658-supervisor-corrections-superseded-mobile.png");
+  await panel.screenshot({ path: supersededScreenshotPath, style: 'header { position: static !important; } nav[aria-label="Navegación móvil"] { display: none !important; } nextjs-portal { display: none !important; }' });
+
+  const foreignBranch = await page.request.get(new URL(`/api/supervisor/attendance-adjustments?branchId=${qr.fixture("BRANCH_B_ID")}`, qr.baseUrl).toString());
+  expect(foreignBranch.status()).toBe(403);
+  const agreementAttempt = await page.request.post(new URL(`/api/attendance/adjustments/${created.item.id}/agreement`, qr.baseUrl).toString(), {
+    data: { proposalVersion: created.item.proposal_version, proposalHash: created.item.proposal_hash, decision: "accepted", idempotencyKey: crypto.randomUUID() },
+  });
+  expect(agreementAttempt.status()).toBe(403);
+
+  await panel.getByLabel("Proponer jornada de un día sin sesión original").check();
+  const noSourceDate = await page.evaluate(() => {
+    const date = new Date(`${new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date())}T12:00:00Z`);
+    date.setUTCDate(date.getUTCDate() - 45);
+    return date.toISOString().slice(0, 10);
+  });
+  await panel.getByLabel("Fecha laboral propuesta").fill(noSourceDate);
+  await expect(panel.getByLabel("Fecha de Entrada")).toBeEnabled();
+  await panel.getByLabel("Fecha de Entrada").fill(noSourceDate);
+  await panel.getByLabel("Hora de Entrada").fill("09:00");
+  await panel.getByLabel("Fecha de Salida").fill(noSourceDate);
+  await panel.getByLabel("Hora de Salida").fill("17:00");
+  await panel.getByLabel("Motivo de propuesta del Supervisor").fill("QR-065.8 Supervisor declara jornada sin registros originales, pendiente de acuerdo bilateral.");
+  page.once("dialog", (dialog) => void dialog.accept());
+  const noSourcePromise = page.waitForResponse((response) => response.url().endsWith("/api/supervisor/attendance-adjustments") && response.request().method() === "POST");
+  await panel.getByRole("button", { name: "Proponer corrección" }).click();
+  const noSourceResponse = await noSourcePromise;
+  expect(noSourceResponse.status()).toBe(201);
+  const noSource = await noSourceResponse.json() as { item: { id: string; proposerParty: string; originalEvidence: string }; correctionApplied: boolean };
+  expect(noSource.item.proposerParty).toBe("supervisor");
+  expect(noSource.item.originalEvidence).toBe("none");
+  expect(noSource.correctionApplied).toBe(false);
+  const noSourceStatuses = await page.request.get(new URL(`/api/supervisor/attendance-adjustments?branchId=${branchId}&employeeId=${employeeId}`, qr.baseUrl).toString());
+  expect(noSourceStatuses.status()).toBe(200);
+  const noSourceItems = (await noSourceStatuses.json() as { items: Array<Record<string, unknown>> }).items;
+  expect(noSourceItems.find((item) => item.id === noSource.item.id)).toMatchObject({ sourceKind: "no_original_session", proposerParty: "supervisor", applied: false, employeeDecision: null, ownerDecision: null });
+
+  const ownerContext = await browser.newContext();
+  await qr.guardBrowserOrigins(ownerContext);
+  const ownerPage = await ownerContext.newPage();
+  await qr.signIn(ownerPage, qr.fixture("OWNER_EMAIL"), qr.fixture("OWNER_PASSWORD"));
+  await expect(ownerPage).toHaveURL(/\/admin(?:\?|$)/);
+  const ownerNotifications = await ownerPage.request.get(new URL("/api/attendance/notifications?filter=all&pageSize=50", qr.baseUrl).toString());
+  expect(ownerNotifications.status()).toBe(200);
+  const notificationPayload = await ownerNotifications.json() as { items: Array<{ adjustment_id: string; company_id: string }> };
+  expect(notificationPayload.items.some((item) => item.adjustment_id === created.item.id && item.company_id === companyId)).toBe(true);
+  for (const { item } of concurrentItems) expect(notificationPayload.items.some((notification) => notification.adjustment_id === item.id && notification.company_id === companyId)).toBe(true);
+  expect(notificationPayload.items.some((item) => item.adjustment_id === noSource.item.id && item.company_id === companyId)).toBe(true);
+  await ownerContext.close();
+});

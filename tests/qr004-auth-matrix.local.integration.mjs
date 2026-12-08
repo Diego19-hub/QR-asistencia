@@ -955,9 +955,27 @@ try {
   assert.equal(branchScopeProbe.error?.code, "42501", "supervisor cannot submit an adjustment for an unassigned branch");
   assert.deepEqual(await snapshot(companyA), beforeAdjustmentDenial, "cross-branch adjustment denial leaves sessions, adjustments, and audit state unchanged");
   process.stdout.write("PASS adjustment RLS rejects a synthetic supervisor write to another branch of the same company\n");
-  const assignedBranchAdjustment = await supervisorA.client.from("attendance_adjustments").insert({ company_id: companyA, session_id: attendanceSessionA, requested_by: supervisorA.userId, reason: "Synthetic assigned-branch correction attempt", proposed_events: [] }).select("id").maybeSingle();
-  assert.equal(assignedBranchAdjustment.error?.code, "42501", "a branch-assigned supervisor cannot propose a correction reserved to the affected employee or Owner");
-  assert.deepEqual(await snapshot(companyA), beforeAdjustmentDenial, "assigned-branch supervisor denial leaves sessions, adjustments, and audit state unchanged");
+  const originalEventIds = await service.from("attendance_events").select("id").eq("company_id", companyA).eq("session_id", attendanceSessionA).order("sequence_no");
+  if (originalEventIds.error) throw new Error("could not capture original attendance evidence before the scoped Supervisor proposal");
+  const assignedBranchAdjustment = await supervisorA.client.from("attendance_adjustments").insert({
+    company_id: companyA,
+    session_id: attendanceSessionA,
+    requested_by: supervisorA.userId,
+    reason: "Synthetic assigned-branch Supervisor proposal",
+    proposed_events: [
+      { event_type: "clock_in", occurred_at: sessionBase.started_at },
+      { event_type: "clock_out", occurred_at: sessionBase.ended_at },
+    ],
+  }).select("id,session_id,requested_by,status,proposer_party").single();
+  assert.ok(!assignedBranchAdjustment.error && assignedBranchAdjustment.data, `branch-assigned Supervisor can propose through the protected insert path (${assignedBranchAdjustment.error?.code ?? "ok"})`);
+  assert.equal(assignedBranchAdjustment.data.requested_by, supervisorA.userId, "the database records the authenticated Supervisor as proposal author");
+  assert.equal(assignedBranchAdjustment.data.proposer_party, "supervisor", "the proposer party is derived by the database");
+  assert.equal(assignedBranchAdjustment.data.status, "pending", "a Supervisor proposal remains pending for Owner and Employee agreement");
+  assert.deepEqual(await snapshot(companyA).then((current) => current.sessions), beforeAdjustmentDenial.sessions, "authorized Supervisor proposal leaves attendance sessions unchanged");
+  const originalEventIdsAfterProposal = await service.from("attendance_events").select("id").eq("company_id", companyA).eq("session_id", attendanceSessionA).order("sequence_no");
+  assert.deepEqual(originalEventIdsAfterProposal.data?.map((event) => event.id) ?? [], originalEventIds.data?.map((event) => event.id) ?? [], "Supervisor proposal does not modify or invent original QR attendance events");
+  const { rows: supervisorResolutionRows } = await dbPool.query("select id from public.attendance_correction_resolutions where company_id=$1 and session_id=$2", [companyA, attendanceSessionA]);
+  assert.equal(supervisorResolutionRows.length, 0, "Supervisor proposal does not apply a correction without the bilateral agreement");
   const proposed = await employeeA.client.rpc("submit_my_attendance_adjustment", {
     p_session_id: attendanceSessionA,
     p_request_id: randomUUID(),
@@ -1343,6 +1361,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       process.stdout.write("PASS seeded one synthetic closed session with original movements for QR-031 in disposable Supabase\n");
     }
     let correctionSessionId = "";
+    let correctionBreakSessionId = "";
     let foreignAdjustmentId = "";
     if (attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly) {
       const foreignSupervisor = await service.from("supervisors").insert({ company_id: companyB, membership_id: supervisorB.memberships[0].id });
@@ -1359,10 +1378,11 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       const { rows: [dateRow] } = await dbPool.query("select (clock_timestamp() at time zone 'America/Mexico_City')::date::text local_date");
       const localDate = dateRow.local_date;
       const correctionSessions = [
-        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: "c8200000-0000-4000-8000-000000000001", deviceId: device.data.id, day: 0 },
-        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: "c8200000-0000-4000-8000-000000000003", deviceId: device.data.id, day: 1 },
-        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: "c8200000-0000-4000-8000-000000000004", deviceId: device.data.id, day: 2 },
-        { tenantId: companyB, employeeId: employeeB.employeeId, branchId: branchB, id: "c8200000-0000-4000-8000-000000000002", deviceId: foreignDevice.data.id, day: 0 },
+        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: "c8200000-0000-4000-8000-000000000001", deviceId: device.data.id, day: 0, withBreak: false },
+        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: "c8200000-0000-4000-8000-000000000003", deviceId: device.data.id, day: 1, withBreak: false },
+        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: "c8200000-0000-4000-8000-000000000004", deviceId: device.data.id, day: 2, withBreak: false },
+        ...(attendanceCorrectionAgreementE2eOnly ? [{ tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: "c8200000-0000-4000-8000-000000000005", deviceId: device.data.id, day: 3, withBreak: true }] : []),
+        { tenantId: companyB, employeeId: employeeB.employeeId, branchId: branchB, id: "c8200000-0000-4000-8000-000000000002", deviceId: foreignDevice.data.id, day: 0, withBreak: false },
       ];
       for (const [index, item] of correctionSessions.entries()) {
         const endedAt = new Date(Date.now() - item.day * 24 * 60 * 60_000 - 60 * 60_000).toISOString();
@@ -1375,6 +1395,18 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
           values($1,$2,'clock_in',1,$3,$4,$5,gen_random_uuid(),'{}')`, [item.tenantId, item.id, startedAt, actorId, item.deviceId]);
         await dbPool.query(`insert into public.attendance_events(company_id,session_id,event_type,sequence_no,occurred_at,recorded_by,device_id,idempotency_key,metadata)
           values($1,$2,'clock_out',2,$3,$4,$5,gen_random_uuid(),'{}')`, [item.tenantId, item.id, endedAt, actorId, item.deviceId]);
+        if (item.withBreak) {
+          const { rows: eventRows } = await dbPool.query("select id,event_type from public.attendance_events where company_id=$1 and session_id=$2", [item.tenantId, item.id]);
+          const clockInId = eventRows.find((row) => row.event_type === "clock_in")?.id;
+          const clockOutId = eventRows.find((row) => row.event_type === "clock_out")?.id;
+          if (!clockInId || !clockOutId) throw new Error("could not locate synthetic event references for the original break fixture");
+          const breakStart = new Date(Date.parse(startedAt) + 2 * 60 * 60_000).toISOString();
+          const breakEnd = new Date(Date.parse(breakStart) + 30 * 60_000).toISOString();
+          const breakResult = await dbPool.query(`insert into public.attendance_breaks(company_id,session_id,start_event_id,end_event_id,counts_as_work,is_incomplete,started_at,ended_at)
+            values($1,$2,$3,$4,false,false,$5,$6)`, [item.tenantId, item.id, clockInId, clockOutId, breakStart, breakEnd]);
+          if (breakResult.rowCount !== 1) throw new Error("could not seed one synthetic original 30-minute break");
+          correctionBreakSessionId = item.id;
+        }
         const { rows: [closed] } = await dbPool.query("select status,ended_at from public.attendance_sessions where id=$1", [item.id]);
         assert.equal(closed.status, "closed", "the synthetic session is finalized through the real clock-out event transition");
         if (index < 3) process.stdout.write(`PASS seeded finalized synthetic correction session ${item.day + 1}/3 in disposable Supabase\n`);
@@ -1402,6 +1434,9 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       ...(process.env.QR004_CHROME_NO_SANDBOX === "1" ? { QR004_CHROME_NO_SANDBOX: "1" } : {}),
       ...(process.env.QR058_RESPONSIVE_EVIDENCE_DIR ? { QR058_RESPONSIVE_EVIDENCE_DIR: process.env.QR058_RESPONSIVE_EVIDENCE_DIR } : {}),
       ...(process.env.QR0561_EVIDENCE_DIR ? { QR0561_EVIDENCE_DIR: process.env.QR0561_EVIDENCE_DIR } : {}),
+      ...(process.env.QR0657_SCREENSHOT_PATH ? { QR0657_SCREENSHOT_PATH: process.env.QR0657_SCREENSHOT_PATH } : {}),
+      ...(process.env.QR0657_DESKTOP_SCREENSHOT_PATH ? { QR0657_DESKTOP_SCREENSHOT_PATH: process.env.QR0657_DESKTOP_SCREENSHOT_PATH } : {}),
+      ...(process.env.QR0658_SCREENSHOT_PATH ? { QR0658_SCREENSHOT_PATH: process.env.QR0658_SCREENSHOT_PATH } : {}),
       QR005_BASE_URL: appUrl,
       QR005_SUPABASE_URL: apiUrl,
       QR005_MAILPIT_URL: mailpitUrl,
@@ -1432,6 +1467,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       ...(passwordRecoveryFixture ? { QR005_RECOVERY_EMAIL: passwordRecoveryFixture.email, QR005_RECOVERY_PASSWORD: passwordRecoveryFixture.password } : {}),
       ...(correctionSessionId ? { QR005_CORRECTION_SESSION_ID: correctionSessionId } : {}),
       ...(attendanceCorrectionAgreementE2eOnly ? { QR005_CORRECTION_AGREEMENT_SESSION_ID: "c8200000-0000-4000-8000-000000000004" } : {}),
+      ...(correctionBreakSessionId ? { QR005_CORRECTION_BREAK_SESSION_ID: correctionBreakSessionId } : {}),
       ...(foreignAdjustmentId ? { QR005_FOREIGN_ADJUSTMENT_ID: foreignAdjustmentId } : {}),
       QR005_UNLINKED_EMPLOYEE_EMAIL: unlinkedEmployee.email,
       QR005_UNLINKED_EMPLOYEE_PASSWORD: unlinkedEmployee.password,
@@ -1456,9 +1492,9 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       QR005_REVOKED_SUPERVISOR_PASSWORD: revokedSupervisor.password,
       QR005_REVOKED_SUPERVISOR_MEMBERSHIP_ID: revokedSupervisor.memberships[0].id,
       QR005_COMPANY_A_ID: companyA,
+      QR005_BRANCH_A_ID: branchA,
       QR005_COMPANY_B_ID: companyB,
       QR005_EMPLOYEE_B_ID: employeeB.employeeId,
-      QR005_BRANCH_A_ID: branchA,
       QR005_BRANCH_B_ID: branchB,
       ...(autonomousTerminalE2eFixtures ? {
         QR005_AUTONOMOUS_TERMINAL_CREDENTIAL: autonomousTerminalE2eFixtures.credential,

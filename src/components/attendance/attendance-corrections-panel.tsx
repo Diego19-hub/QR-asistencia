@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight, LoaderCircle, Plus, RefreshCw, ShieldAlert } from "lucide-react";
-import { AttendanceCorrectionEventsEditor, type CorrectionEvent } from "@/components/attendance/attendance-correction-events-editor";
+import { AttendanceCorrectionEventsEditor, type CorrectionEvent, type CorrectionScenario } from "@/components/attendance/attendance-correction-events-editor";
+import { mergeCorrectionBreaks } from "@/lib/attendance/correction-local-time";
 
-type Branch = { id: string; name: string };
-type SessionOption = { session_id: string; employee_id: string; local_work_date: string; branchName: string; employee: { name: string } };
+type Branch = { id: string; name: string; timezone: string };
+type SessionOption = { session_id: string; employee_id: string; local_work_date: string; timezone: string; branchTimezone: string; branchName: string; employee: { name: string } };
 type Detail = {
   adjustmentId: string; reviewStatus: string; correctionApplied: false; reason: string; proposedEvents: Array<{ event_type: string; occurred_at: string }> | null; proposalDetailsAvailable: boolean;
   impactClassification: string; impactReasons: string[]; impactRulesVersion: string; requestedAt: string;
@@ -23,7 +24,8 @@ type Item = {
   detail: Detail | null;
 };
 type ListPayload = { items: Item[]; page: number; pageSize: number; total: number; pages: number; error?: { message?: string } };
-type SessionDetail = { events: Array<{ event_type: string; occurred_at: string }>; error?: { message?: string } };
+type SessionBreak = { started_at: string; ended_at: string | null; counts_as_work: boolean; is_incomplete?: boolean };
+type SessionDetail = { session?: { local_work_date: string; timezone: string; status: string }; totals?: { effective_work_minutes: number | null; presence_minutes: number | null; scheduled_minutes: number | null; effective_events: CorrectionEvent[]; effective_breaks: SessionBreak[] }; events: Array<{ event_type: string; occurred_at: string }>; breaks?: SessionBreak[]; effectiveEvents?: CorrectionEvent[]; effectiveBreaks?: SessionBreak[]; error?: { message?: string } };
 type Props = { companyId: string; branches: Branch[]; sessions: SessionOption[] };
 
 const field = "h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100";
@@ -49,12 +51,26 @@ export function AttendanceCorrectionsPanel({ companyId, branches, sessions }: Pr
   const [error, setError] = useState("");
   const [selectedSession, setSelectedSession] = useState("");
   const [sourceKind, setSourceKind] = useState<"recorded_session" | "no_original_session">("recorded_session");
+  const [scenario, setScenario] = useState<CorrectionScenario>("correct_clock_in_out");
   const [noSourceEmployee, setNoSourceEmployee] = useState("");
   const [noSourceBranch, setNoSourceBranch] = useState("");
   const [noSourceDate, setNoSourceDate] = useState("");
+  const [noSourceTimezone, setNoSourceTimezone] = useState("");
+  const [noSourceTimezoneSource, setNoSourceTimezoneSource] = useState("");
+  const [noSourceContextLoading, setNoSourceContextLoading] = useState(false);
+  const [noSourceContextError, setNoSourceContextError] = useState("");
+  const noSourceContextRequest = useRef(0);
   const [evidenceSummary, setEvidenceSummary] = useState("");
   const [reason, setReason] = useState("");
   const [proposal, setProposal] = useState<CorrectionEvent[]>([]);
+  const [proposalOriginalEvents, setProposalOriginalEvents] = useState<CorrectionEvent[]>([]);
+  const [proposalOriginalBreaks, setProposalOriginalBreaks] = useState<SessionBreak[]>([]);
+  const [proposalSessionTimezone, setProposalSessionTimezone] = useState("");
+  const [proposalSessionDate, setProposalSessionDate] = useState("");
+  const [proposalPreviousWorkMinutes, setProposalPreviousWorkMinutes] = useState<number | null>(null);
+  const [proposalPreviousPresenceMinutes, setProposalPreviousPresenceMinutes] = useState<number | null>(null);
+  const [proposalScheduledMinutes, setProposalScheduledMinutes] = useState<number | null>(null);
+  const [proposalUnconfirmed, setProposalUnconfirmed] = useState(false);
   const [proposalRequestId, setProposalRequestId] = useState("");
   const [proposalBusy, setProposalBusy] = useState(false);
   const [proposalError, setProposalError] = useState("");
@@ -62,6 +78,29 @@ export function AttendanceCorrectionsPanel({ companyId, branches, sessions }: Pr
   const [reviewingId, setReviewingId] = useState("");
   const [reviewNote, setReviewNote] = useState("");
   const listCompanyId = notificationAdjustment ? searchParams.get("companyId") || companyId : companyId;
+  const selectedSessionOption = sessions.find((item) => item.session_id === selectedSession);
+  const proposalTimezone = sourceKind === "no_original_session"
+    ? noSourceTimezone || branches.find((branch) => branch.id === noSourceBranch)?.timezone || "America/Mexico_City"
+    : proposalSessionTimezone || selectedSessionOption?.timezone || selectedSessionOption?.branchTimezone || "America/Mexico_City";
+  const proposalWorkDate = sourceKind === "no_original_session" ? noSourceDate : proposalSessionDate || selectedSessionOption?.local_work_date || "";
+  const proposalComplete = proposal.length > 0 && proposal.every((item) => /(?:Z|[+-]\d{2}:\d{2})$/.test(item.occurred_at) && !Number.isNaN(Date.parse(item.occurred_at)));
+
+  async function loadNoSourceContext(employee: string, branch: string, date: string) {
+    const request = ++noSourceContextRequest.current;
+    if (!employee || !branch || !date) { setNoSourceContextLoading(false); setNoSourceContextError(""); setNoSourceTimezone(""); setNoSourceTimezoneSource(""); return; }
+    setNoSourceContextLoading(true); setNoSourceContextError("");
+    const params = new URLSearchParams({ companyId, employeeId: employee, branchId: branch, workDate: date });
+    try {
+      const response = await fetch(`/api/attendance/adjustments/context?${params}`, { cache: "no-store" });
+      const body = await response.json() as { timezone?: string; timezoneSource?: string; error?: { message?: string } };
+      if (!response.ok || !body.timezone) throw new Error(body.error?.message ?? "No fue posible determinar la zona horaria laboral.");
+      if (request === noSourceContextRequest.current) { setNoSourceTimezone(body.timezone); setNoSourceTimezoneSource(body.timezoneSource ?? ""); }
+    } catch (cause) {
+      if (request === noSourceContextRequest.current) setNoSourceContextError(cause instanceof Error ? cause.message : "No fue posible determinar la zona horaria laboral.");
+    } finally {
+      if (request === noSourceContextRequest.current) setNoSourceContextLoading(false);
+    }
+  }
 
   const query = useMemo(() => {
     const params = new URLSearchParams({ companyId: listCompanyId, page: String(page), pageSize: "20", status, impact });
@@ -92,33 +131,43 @@ export function AttendanceCorrectionsPanel({ companyId, branches, sessions }: Pr
     if (!selectedSession) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      setProposalBusy(true); setProposalError(""); setProposal([]);
+      setProposalBusy(true); setProposalError(""); setProposal([]); setProposalOriginalEvents([]); setProposalOriginalBreaks([]);
       void fetch(`/api/attendance/${encodeURIComponent(selectedSession)}?companyId=${encodeURIComponent(companyId)}`, { cache: "no-store", signal: controller.signal })
         .then(async (response) => {
           const body = await response.json() as SessionDetail;
           if (!response.ok) throw new Error(body.error?.message ?? "No fue posible consultar la evidencia de la jornada.");
-          const events = (body.events ?? []).map(({ event_type, occurred_at }) => ({ event_type: event_type as CorrectionEvent["event_type"], occurred_at }));
-          if (!controller.signal.aborted) setProposal(events);
+          const originalEvents = (body.events ?? []).map(({ event_type, occurred_at }) => ({ event_type: event_type as CorrectionEvent["event_type"], occurred_at }));
+          const events = body.totals?.effective_events ?? body.effectiveEvents ?? originalEvents;
+          const effectiveBreaks = body.totals?.effective_breaks ?? body.effectiveBreaks ?? body.breaks ?? [];
+          if (!controller.signal.aborted) {
+            setProposal(mergeCorrectionBreaks(events, effectiveBreaks)); setProposalOriginalEvents(originalEvents); setProposalOriginalBreaks(body.breaks ?? []);
+            setProposalSessionTimezone(body.session?.timezone ?? sessions.find((item) => item.session_id === selectedSession)?.timezone ?? "");
+            setProposalSessionDate(body.session?.local_work_date ?? sessions.find((item) => item.session_id === selectedSession)?.local_work_date ?? "");
+            setProposalPreviousWorkMinutes(body.totals?.effective_work_minutes ?? null);
+            setProposalPreviousPresenceMinutes(body.totals?.presence_minutes ?? null);
+            setProposalScheduledMinutes(body.totals?.scheduled_minutes ?? null);
+            setProposalUnconfirmed(body.session?.status !== "closed");
+          }
         }).catch((reasonValue: unknown) => {
           if (!controller.signal.aborted) setProposalError(reasonValue instanceof Error ? reasonValue.message : "No fue posible consultar la evidencia.");
         }).finally(() => { if (!controller.signal.aborted) setProposalBusy(false); });
     }, 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [companyId, selectedSession]);
+  }, [companyId, selectedSession, sessions]);
 
   async function createAdjustment(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setNotice(""); setProposalError("");
-    if (sourceKind === "recorded_session" && proposal.length === 0) { setProposalError("Agrega al menos un movimiento para describir la propuesta."); return; }
-    if (sourceKind === "no_original_session" && (!noSourceEmployee || !noSourceBranch || !noSourceDate || proposal.length < 2)) { setProposalError("Selecciona empleado, sucursal, fecha laboral y entrada y salida propuestas."); return; }
+    if (sourceKind === "recorded_session" && !proposalComplete) { setProposalError("Completa fechas y horas válidas para cada movimiento propuesto."); return; }
+    if (sourceKind === "no_original_session" && (!noSourceEmployee || !noSourceBranch || !noSourceDate || proposal.length < 2 || proposal.length > 20 || !proposalComplete || noSourceContextLoading || noSourceContextError)) { setProposalError("Selecciona empleado, sucursal, fecha laboral y completa los movimientos propuestos."); return; }
     if (proposal.length > 512 || !proposal.every((item) => /(?:Z|[+-]\d{2}:\d{2})$/.test(item.occurred_at) && !Number.isNaN(Date.parse(item.occurred_at)))) {
-      setProposalError("Cada movimiento debe incluir una fecha y hora válida con zona horaria explícita."); return;
+      setProposalError("Completa la fecha y hora de cada movimiento propuesto."); return;
     }
     const requestId = proposalRequestId || crypto.randomUUID();
     setProposalRequestId(requestId);
     const response = await fetch(`/api/attendance/adjustments?companyId=${encodeURIComponent(companyId)}`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sourceKind === "no_original_session"
-        ? { requestId, sourceKind, employeeId: noSourceEmployee, branchId: noSourceBranch, workDate: noSourceDate, evidenceSummary: evidenceSummary || null, reason, proposedEvents: proposal }
-        : { requestId, sessionId: selectedSession, reason, proposedEvents: proposal }),
+        ? { requestId, sourceKind, employeeId: noSourceEmployee, branchId: noSourceBranch, workDate: noSourceDate, evidenceSummary: evidenceSummary || null, reason, proposedEvents: proposal.map(({ event_type, occurred_at }) => ({ event_type, occurred_at })) }
+        : { requestId, sessionId: selectedSession, reason, proposedEvents: proposal.map(({ event_type, occurred_at }) => ({ event_type, occurred_at })) }),
     });
     const body = await response.json() as { item?: { impact_classification: string }; error?: { message?: string } };
     if (!response.ok) { setProposalError(body.error?.message ?? "No fue posible crear la solicitud."); return; }
@@ -164,19 +213,21 @@ export function AttendanceCorrectionsPanel({ companyId, branches, sessions }: Pr
     <details className="rounded-xl border border-blue-100 bg-blue-50/40 p-4">
       <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-semibold text-blue-950"><Plus size={16} />Crear solicitud de corrección</summary>
       <form onSubmit={createAdjustment} className="mt-4 grid gap-3 lg:grid-cols-2">
-        <label className="text-xs font-semibold text-slate-700">Tipo de caso<select value={sourceKind} onChange={(event) => { const next = event.target.value as typeof sourceKind; setSourceKind(next); setSelectedSession(""); setNoSourceEmployee(""); setNoSourceDate(""); setProposalRequestId(""); setProposal(next === "no_original_session" ? [{ event_type: "clock_in", occurred_at: "" }, { event_type: "clock_out", occurred_at: "" }] : []); }} className={`${field} mt-1`}><option value="recorded_session">Corregir jornada registrada</option><option value="no_original_session">Proponer jornada sin registro original</option></select></label>
-        {sourceKind === "recorded_session" ? <label className="text-xs font-semibold text-slate-700">Jornada autorizada<select required value={selectedSession} onChange={(event) => { setSelectedSession(event.target.value); setProposalRequestId(""); }} className={`${field} mt-1`}><option value="">Selecciona una jornada visible</option>{sessions.map((item) => <option key={item.session_id} value={item.session_id}>{item.local_work_date} · {item.employee.name} · {item.branchName}</option>)}</select><span className="mt-1 block font-normal text-slate-500">La identidad del empleado y la evidencia se derivan de la jornada seleccionada.</span></label> : <>
-          <label className="text-xs font-semibold text-slate-700">Sucursal autorizada<select required value={noSourceBranch} onChange={(event) => { setNoSourceBranch(event.target.value); setNoSourceEmployee(""); setProposalRequestId(""); }} className={`${field} mt-1`}><option value="">Selecciona sucursal</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
-          <EmployeeAdjustmentFilter companyId={companyId} branchId={noSourceBranch} selectedEmployeeId={noSourceEmployee} idSuffix="new-case" onSelect={(id) => { setNoSourceEmployee(id); setProposalRequestId(""); }} />
-          <label className="text-xs font-semibold text-slate-700">Fecha laboral<input required type="date" value={noSourceDate} onChange={(event) => { setNoSourceDate(event.target.value); setProposalRequestId(""); }} className={`${field} mt-1`} /></label>
+        {sourceKind === "recorded_session" ? <label className="text-xs font-semibold text-slate-700">Jornada autorizada<select required value={selectedSession} onChange={(event) => { setSelectedSession(event.target.value); setProposalRequestId(""); setProposalOriginalEvents([]); setProposalOriginalBreaks([]); setProposalPreviousWorkMinutes(null); setProposalPreviousPresenceMinutes(null); setProposalScheduledMinutes(null); }} className={`${field} mt-1`}><option value="">Selecciona una jornada visible</option>{sessions.map((item) => <option key={item.session_id} value={item.session_id}>{item.local_work_date} · {item.employee.name} · {item.branchName}</option>)}</select><span className="mt-1 block font-normal text-slate-500">La identidad del empleado y la evidencia se derivan de la jornada seleccionada.</span></label> : <>
+          <label className="text-xs font-semibold text-slate-700">Sucursal autorizada<select required value={noSourceBranch} onChange={(event) => { const branch = event.target.value; setNoSourceBranch(branch); setNoSourceEmployee(""); setProposalRequestId(""); void loadNoSourceContext("", branch, noSourceDate); }} className={`${field} mt-1`}><option value="">Selecciona sucursal</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
+          <EmployeeAdjustmentFilter companyId={companyId} branchId={noSourceBranch} selectedEmployeeId={noSourceEmployee} idSuffix="new-case" onSelect={(id) => { setNoSourceEmployee(id); setProposalRequestId(""); void loadNoSourceContext(id, noSourceBranch, noSourceDate); }} />
+          <label className="text-xs font-semibold text-slate-700">Fecha laboral<input required type="date" value={noSourceDate} onChange={(event) => { const date = event.target.value; setNoSourceDate(date); setProposalRequestId(""); void loadNoSourceContext(noSourceEmployee, noSourceBranch, date); }} className={`${field} mt-1`} /></label>
+          {noSourceContextLoading ? <p role="status" className="text-xs text-slate-600">Consultando asignación y zona horaria laboral…</p> : null}
+          {noSourceContextError ? <p role="alert" className="text-xs text-rose-700">{noSourceContextError}</p> : null}
+          {!noSourceContextLoading && !noSourceContextError && noSourceTimezoneSource && noSourceTimezoneSource !== "historical_assignment" ? <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">No hay zona histórica verificable para esta fecha. Se interpreta con la zona actual de la sucursal ({noSourceTimezone}).</p> : null}
           <label className="text-xs font-semibold text-slate-700">Evidencia disponible (opcional)<textarea maxLength={2000} value={evidenceSummary} onChange={(event) => { setEvidenceSummary(event.target.value); setProposalRequestId(""); }} className="mt-1 min-h-20 w-full rounded-lg border border-slate-200 p-3 text-xs" placeholder="Describe referencias disponibles. No se fabricarán eventos de escaneo." /></label>
           <p className="text-xs text-amber-900 lg:col-span-2">No existe sesión ni movimiento original. La propuesta quedará identificada como jornada declarada sin evidencia de escaneo y no afectará cálculos hasta el acuerdo expreso de ambas partes.</p>
         </>}
         <label className="text-xs font-semibold text-slate-700">Motivo obligatorio<textarea required minLength={5} maxLength={2000} value={reason} onChange={(event) => { setReason(event.target.value); setProposalRequestId(""); }} className="mt-1 min-h-24 w-full rounded-lg border border-slate-200 p-3 text-xs focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100" /></label>
-        <div className="lg:col-span-2"><AttendanceCorrectionEventsEditor events={proposal} onChange={(events) => { setProposal(events); setProposalRequestId(""); }} idPrefix="admin-adjustment" disabled={(sourceKind === "recorded_session" && !selectedSession) || proposalBusy} /></div>
+        <div className="lg:col-span-2"><AttendanceCorrectionEventsEditor events={proposal} onChange={(events) => { setProposal(events); setProposalRequestId(""); }} idPrefix="admin-adjustment" resetKey={`${scenario}:${selectedSession}:${proposalWorkDate}`} timeZone={proposalTimezone} workDate={proposalWorkDate} scenario={scenario} onScenarioChange={(next) => { setScenario(next); setSourceKind(next === "no_recorded_day" ? "no_original_session" : "recorded_session"); setProposalRequestId(""); if (next === "no_recorded_day") { setSelectedSession(""); setProposalOriginalEvents([]); setProposalOriginalBreaks([]); setProposalSessionTimezone(""); setProposalSessionDate(""); setProposalPreviousWorkMinutes(null); setProposalPreviousPresenceMinutes(null); setProposalScheduledMinutes(null); setProposal([{ event_type: "clock_in", occurred_at: "" }, { event_type: "clock_out", occurred_at: "" }]); } else if (scenario === "no_recorded_day") { setProposal([]); setSelectedSession(""); } }} originalEvents={proposalOriginalEvents} originalBreaks={proposalOriginalBreaks} previousWorkMinutes={proposalPreviousWorkMinutes} previousPresenceMinutes={proposalPreviousPresenceMinutes} previousUnconfirmed={proposalUnconfirmed} scheduledMinutes={proposalScheduledMinutes} disabled={(sourceKind === "recorded_session" && !selectedSession) || proposalBusy || (sourceKind === "no_original_session" && (noSourceContextLoading || Boolean(noSourceContextError)))} allowNoRecord /></div>
         {proposalBusy ? <p role="status" className="text-xs text-slate-600"><LoaderCircle className="mr-1 inline animate-spin" size={14} />Cargando evidencia original…</p> : null}
         {proposalError ? <p role="alert" className="text-xs text-rose-700 lg:col-span-2">{proposalError}</p> : null}
-        <button type="submit" disabled={(sourceKind === "recorded_session" ? !selectedSession : !noSourceEmployee || !noSourceBranch || !noSourceDate) || proposalBusy || proposal.length === 0} className="min-h-10 rounded-lg bg-[#14264a] px-4 text-xs font-semibold text-white disabled:opacity-50 lg:col-span-2">Registrar solicitud</button>
+        <button type="submit" disabled={(sourceKind === "recorded_session" ? !selectedSession : !noSourceEmployee || !noSourceBranch || !noSourceDate || noSourceContextLoading || Boolean(noSourceContextError)) || proposalBusy || !proposalComplete} className="min-h-10 rounded-lg bg-[#14264a] px-4 text-xs font-semibold text-white disabled:opacity-50 lg:col-span-2">Registrar solicitud</button>
       </form>
     </details>
 
