@@ -254,8 +254,11 @@ test("invitación WhatsApp asigna rol de empleado a una cuenta existente y respe
   const inviteePage = await inviteeContext.newPage();
   const retry = testInfo.retry;
   expect(retry).toBeLessThan(2);
-  const inviteeEmail = qr.fixture(`WHATSAPP_EXISTING_EMPLOYEE_EMAIL_RETRY_${retry}`);
-  const inviteePassword = qr.fixture(`WHATSAPP_EXISTING_EMPLOYEE_PASSWORD_RETRY_${retry}`);
+  const retryFixtures = [
+    { email: qr.fixture("WHATSAPP_EXISTING_EMPLOYEE_EMAIL_RETRY_0"), password: qr.fixture("WHATSAPP_EXISTING_EMPLOYEE_PASSWORD_RETRY_0") },
+    { email: qr.fixture("WHATSAPP_EXISTING_EMPLOYEE_EMAIL_RETRY_1"), password: qr.fixture("WHATSAPP_EXISTING_EMPLOYEE_PASSWORD_RETRY_1") },
+  ];
+  const { email: inviteeEmail, password: inviteePassword } = retryFixtures[retry];
   try {
     await qr.signIn(adminPage, qr.fixture("ADMIN_B_EMAIL"), qr.fixture("ADMIN_B_PASSWORD"));
     const shareUrl = await createShareInvitation(adminPage, qr.baseUrl, inviteeEmail, "employee", qr.fixture("COMPANY_B_NAME"));
@@ -272,8 +275,11 @@ test("invitación WhatsApp asigna rol de supervisor a una cuenta existente y res
   const inviteePage = await inviteeContext.newPage();
   const retry = testInfo.retry;
   expect(retry).toBeLessThan(2);
-  const inviteeEmail = qr.fixture(`WHATSAPP_EXISTING_SUPERVISOR_EMAIL_RETRY_${retry}`);
-  const inviteePassword = qr.fixture(`WHATSAPP_EXISTING_SUPERVISOR_PASSWORD_RETRY_${retry}`);
+  const retryFixtures = [
+    { email: qr.fixture("WHATSAPP_EXISTING_SUPERVISOR_EMAIL_RETRY_0"), password: qr.fixture("WHATSAPP_EXISTING_SUPERVISOR_PASSWORD_RETRY_0") },
+    { email: qr.fixture("WHATSAPP_EXISTING_SUPERVISOR_EMAIL_RETRY_1"), password: qr.fixture("WHATSAPP_EXISTING_SUPERVISOR_PASSWORD_RETRY_1") },
+  ];
+  const { email: inviteeEmail, password: inviteePassword } = retryFixtures[retry];
   try {
     await qr.signIn(adminPage, qr.fixture("ADMIN_B_EMAIL"), qr.fixture("ADMIN_B_PASSWORD"));
     const shareUrl = await createShareInvitation(adminPage, qr.baseUrl, inviteeEmail, "supervisor", qr.fixture("COMPANY_B_NAME"));

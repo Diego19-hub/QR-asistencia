@@ -13,6 +13,7 @@ import { createServerClient } from "@supabase/ssr";
 import pg from "pg";
 import { launchServerActionBrowser } from "./qr004-server-actions.browser.mjs";
 import { collectDockerPublishedPorts, startWithSupabasePortRetries } from "./supabase-port-retry.mjs";
+import { assertQr005FixtureContract } from "./qr005-fixture-contract.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const cli = join(root, "node_modules/.bin/supabase");
@@ -735,6 +736,8 @@ async function writeFakeQrCameraVideo(qrValue, destination) {
   await writeFile(destination, Buffer.concat([header, ...Array.from({ length: 60 }, () => frame)]), { mode: 0o600 });
 }
 async function runPlaywrightLocal(env, secrets) {
+  const fixtureContract = assertQr005FixtureContract(root);
+  process.stdout.write(`PASS QR005 fixture contract: ${fixtureContract.fixtureReferenceCount} referenced fixture names match ${fixtureContract.exportedEnvironmentCount} exported environment keys; no Docker required for this check\n`);
   const playwrightArgs = [join(root, "node_modules/@playwright/test/cli.js"), "test", "--config", join(root, "playwright.config.ts")];
   if (performanceOnly) playwrightArgs.push("tests/performance/web-performance.spec.ts");
   if (e2eAuthRealExpiryOnly) playwrightArgs.push("tests/e2e/auth-session-refresh.spec.ts");
@@ -1729,7 +1732,6 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       assert.equal(foreignFirstDate.error?.code, "42501", "first-date RPC rejects a foreign employee/company pair");
       process.stdout.write("PASS seeded one synthetic closed session with original movements for QR-031 in disposable Supabase\n");
     }
-    let correctionSessionId = "";
     let correctionBreakSessionId = "";
     let foreignAdjustmentId = "";
     if (attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly) {
@@ -1780,7 +1782,6 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         assert.equal(closed.status, "closed", "the synthetic session is finalized through the real clock-out event transition");
         if (index < 3) process.stdout.write(`PASS seeded finalized synthetic correction session ${item.day + 1}/3 in disposable Supabase\n`);
       }
-      correctionSessionId = attendanceCorrectionRetryFixtures[0].ownerRequest;
       if (attendanceCorrectionAgreementE2eOnly) {
         await dbPool.query("update private.attendance_correction_feature_config set application_enabled=true where singleton=true");
         const { rows: [flag] } = await dbPool.query("select application_enabled from private.attendance_correction_feature_config where singleton=true");
@@ -1810,7 +1811,6 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       QR005_SUPABASE_URL: apiUrl,
       QR005_MAILPIT_URL: mailpitUrl,
       QR005_RESULTS_DIR: join(temp, "playwright-results"),
-      QR005_AUTH_CONFIRMATIONS: "disabled",
       QR005_ADMIN_EMAIL: adminA.email,
       QR005_ADMIN_PASSWORD: adminA.password,
       QR005_OWNER_EMAIL: ownerA.email,
@@ -1834,12 +1834,11 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         QR005_WHATSAPP_EXISTING_SUPERVISOR_PASSWORD_RETRY_1: whatsappExistingAccounts.supervisor[1].password,
       } : {}),
       ...(passwordRecoveryFixture ? { QR005_RECOVERY_EMAIL: passwordRecoveryFixture.email, QR005_RECOVERY_PASSWORD: passwordRecoveryFixture.password } : {}),
-      ...(correctionSessionId ? { QR005_CORRECTION_SESSION_ID: correctionSessionId } : {}),
       ...(attendanceCorrectionsE2eOnly ? {
-        QR005_CORRECTION_OWNER_SESSION_RETRY_0_ID: attendanceCorrectionRetryFixtures[0].ownerRequest,
-        QR005_CORRECTION_OWNER_SESSION_RETRY_1_ID: attendanceCorrectionRetryFixtures[1].ownerRequest,
-        QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_0_ID: attendanceCorrectionRetryFixtures[0].employeeRequest,
-        QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_1_ID: attendanceCorrectionRetryFixtures[1].employeeRequest,
+        QR005_CORRECTION_OWNER_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].ownerRequest,
+        QR005_CORRECTION_OWNER_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].ownerRequest,
+        QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].employeeRequest,
+        QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].employeeRequest,
       } : {}),
       ...(attendanceCorrectionAgreementE2eOnly ? { QR005_CORRECTION_AGREEMENT_SESSION_ID: "c8200000-0000-4000-8000-000000000004" } : {}),
       ...(correctionBreakSessionId ? { QR005_CORRECTION_BREAK_SESSION_ID: correctionBreakSessionId } : {}),
@@ -1852,7 +1851,6 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       QR005_INACTIVE_MEMBERSHIP_PASSWORD: inactiveMembership.password,
       QR005_INACTIVE_EMPLOYEE_EMAIL: inactiveEmployee.email,
       QR005_INACTIVE_EMPLOYEE_PASSWORD: inactiveEmployee.password,
-      QR005_INACTIVE_EMPLOYEE_ID: inactiveEmployee.employeeId,
       ...(dossierInactiveEmployeeId ? { QR005_DOSSIER_INACTIVE_EMPLOYEE_ID: dossierInactiveEmployeeId } : {}),
       QR005_MULTI_ADMIN_EMAIL: multiAdmin.email,
       QR005_MULTI_ADMIN_PASSWORD: multiAdmin.password,
@@ -1876,9 +1874,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         QR005_AUTONOMOUS_EMPLOYEE_QR: autonomousTerminalE2eFixtures.employeeQr,
         QR005_AUTONOMOUS_FOREIGN_EMPLOYEE_QR: autonomousTerminalE2eFixtures.foreignEmployeeQr,
         QR005_AUTONOMOUS_TERMINAL_ID: autonomousTerminalE2eFixtures.terminalId,
-        QR005_AUTONOMOUS_EMPLOYEE_ID: autonomousTerminalE2eFixtures.employeeId,
         QR005_AUTONOMOUS_COMPANY_ID: autonomousTerminalE2eFixtures.companyId,
-        QR005_AUTONOMOUS_BRANCH_ID: autonomousTerminalE2eFixtures.branchId,
       } : {}),
       QR005_COMPANY_A_NAME: companyAName,
       QR005_COMPANY_B_NAME: companyBName,
@@ -1897,6 +1893,26 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         QR009_BRANCH_ID: branchA,
       } : {}),
     };
+    if (attendanceCorrectionsE2eOnly) {
+      const retrySessionValues = [
+        childEnv.QR005_CORRECTION_OWNER_SESSION_RETRY_0,
+        childEnv.QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_0,
+        childEnv.QR005_CORRECTION_OWNER_SESSION_RETRY_1,
+        childEnv.QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_1,
+      ];
+      assert.ok(retrySessionValues.every(Boolean), "both correction E2E retries receive Owner and Employee session fixtures");
+      assert.equal(new Set(retrySessionValues).size, retrySessionValues.length, "correction retries use four distinct sessions");
+    }
+    if (whatsappExistingAccounts) {
+      const retryEmails = [
+        childEnv.QR005_WHATSAPP_EXISTING_EMPLOYEE_EMAIL_RETRY_0,
+        childEnv.QR005_WHATSAPP_EXISTING_EMPLOYEE_EMAIL_RETRY_1,
+        childEnv.QR005_WHATSAPP_EXISTING_SUPERVISOR_EMAIL_RETRY_0,
+        childEnv.QR005_WHATSAPP_EXISTING_SUPERVISOR_EMAIL_RETRY_1,
+      ];
+      assert.ok(retryEmails.every(Boolean), "WhatsApp retries receive existing-account fixtures for both roles");
+      assert.equal(new Set(retryEmails).size, retryEmails.length, "WhatsApp retries use distinct existing accounts per role");
+    }
     await mkdir(childEnv.QR005_RESULTS_DIR, { recursive: true, mode: 0o700 });
     const attendanceReadOnlySnapshot = attendancePersonalHistoryE2eOnly || employeeCredentialExportE2eOnly || responsiveAuditE2eOnly ? await readAttendanceSnapshot() : null;
     await runPlaywrightLocal(childEnv, [

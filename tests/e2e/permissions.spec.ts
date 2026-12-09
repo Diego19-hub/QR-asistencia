@@ -47,9 +47,14 @@ test("Owner abre el escáner desde su menú y autoriza una sucursal de su empres
 });
 
 test("cuentas sin membresía activa no alcanzan rutas protegidas", async ({ page, qr }) => {
-  for (const key of ["NO_MEMBERSHIP", "INACTIVE_MEMBERSHIP", "INACTIVE_EMPLOYEE"]) {
+  const accounts = [
+    { key: "NO_MEMBERSHIP", email: qr.fixture("NO_MEMBERSHIP_EMAIL"), password: qr.fixture("NO_MEMBERSHIP_PASSWORD") },
+    { key: "INACTIVE_MEMBERSHIP", email: qr.fixture("INACTIVE_MEMBERSHIP_EMAIL"), password: qr.fixture("INACTIVE_MEMBERSHIP_PASSWORD") },
+    { key: "INACTIVE_EMPLOYEE", email: qr.fixture("INACTIVE_EMPLOYEE_EMAIL"), password: qr.fixture("INACTIVE_EMPLOYEE_PASSWORD") },
+  ];
+  for (const { key, email, password } of accounts) {
     await page.context().clearCookies();
-    await qr.signIn(page, qr.fixture(`${key}_EMAIL`), qr.fixture(`${key}_PASSWORD`));
+    await qr.signIn(page, email, password);
     await expect(page).toHaveURL(/\/crear-empresa(?:\?|$)/);
     if (key === "NO_MEMBERSHIP") {
       await expect(page.getByRole("heading", { name: "Completar alta de empresa" })).toBeVisible();

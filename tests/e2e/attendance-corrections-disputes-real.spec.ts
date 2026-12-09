@@ -446,9 +446,18 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   const records = await recordsResponse.json() as { items: Array<{ session_id: string; employee: { id: string; employeeNumber: string } }> };
   expect(records.items.length).toBeGreaterThan(0);
   expect(testInfo.retry, "the disposable runner provisions independent fixtures for the configured single retry").toBeLessThan(2);
-  const retrySuffix = testInfo.retry === 0 ? "RETRY_0" : "RETRY_1";
-  const sessionId = qr.fixture(`CORRECTION_OWNER_SESSION_${retrySuffix}`);
-  const employeeRequestSessionId = qr.fixture(`CORRECTION_EMPLOYEE_SESSION_${retrySuffix}`);
+  const retryFixtures = [
+    {
+      ownerSessionId: qr.fixture("CORRECTION_OWNER_SESSION_RETRY_0"),
+      employeeSessionId: qr.fixture("CORRECTION_EMPLOYEE_SESSION_RETRY_0"),
+    },
+    {
+      ownerSessionId: qr.fixture("CORRECTION_OWNER_SESSION_RETRY_1"),
+      employeeSessionId: qr.fixture("CORRECTION_EMPLOYEE_SESSION_RETRY_1"),
+    },
+  ];
+  const sessionId = retryFixtures[testInfo.retry].ownerSessionId;
+  const employeeRequestSessionId = retryFixtures[testInfo.retry].employeeSessionId;
   expect(employeeRequestSessionId).not.toBe(sessionId);
   const selectedRecord = records.items.find((item) => item.session_id === sessionId);
   expect(selectedRecord, "each Playwright attempt must use its own seeded correction session").toBeTruthy();
