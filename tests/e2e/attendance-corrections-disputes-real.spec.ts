@@ -431,6 +431,11 @@ test("QR-065.7 presenta propuesta en horas laborales locales y calcula una salid
 });
 
 test("corrección y disputa recorren el Centro y el portal con Auth/Supabase local real", async ({ page, qr }, testInfo) => {
+  // This single flow covers Owner, employee, dispute, notification, and immutable
+  // evidence checks. CI previously reached its final notifications navigation
+  // at the 45s test-wide deadline, so grant this one integration test 15s more;
+  // navigation and assertion timeouts remain unchanged.
+  test.setTimeout(60_000);
   await qr.signIn(page, qr.fixture("ADMIN_EMAIL"), qr.fixture("ADMIN_PASSWORD"));
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
 
@@ -440,7 +445,15 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   expect(recordsResponse.status()).toBe(200);
   const records = await recordsResponse.json() as { items: Array<{ session_id: string; employee: { id: string; employeeNumber: string } }> };
   expect(records.items.length).toBeGreaterThan(0);
-  const sessionId = records.items[0].session_id;
+  expect(testInfo.retry, "the disposable runner provisions independent fixtures for the configured single retry").toBeLessThan(2);
+  const retrySuffix = testInfo.retry === 0 ? "RETRY_0" : "RETRY_1";
+  const sessionId = qr.fixture(`CORRECTION_OWNER_SESSION_${retrySuffix}`);
+  const employeeRequestSessionId = qr.fixture(`CORRECTION_EMPLOYEE_SESSION_${retrySuffix}`);
+  expect(employeeRequestSessionId).not.toBe(sessionId);
+  const selectedRecord = records.items.find((item) => item.session_id === sessionId);
+  expect(selectedRecord, "each Playwright attempt must use its own seeded correction session").toBeTruthy();
+  expect(records.items.some((item) => item.session_id === employeeRequestSessionId), "each attempt must have an independent employee-request session").toBe(true);
+  const employee = selectedRecord!.employee;
   const originalResponse = await page.request.get(new URL(`/api/attendance/${sessionId}?companyId=${companyA}`, qr.baseUrl).toString());
   expect(originalResponse.status()).toBe(200);
   const original = await originalResponse.json() as { events: Array<{ id: string; event_type: string; occurred_at: string }>; session: { status: string; started_at: string; ended_at: string | null } };
@@ -448,9 +461,9 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await page.goto("/admin/asistencias");
   const adminPanel = page.getByRole("region", { name: "Correcciones y disputas" });
   await expect(adminPanel).toBeVisible();
-  await adminPanel.getByLabel("Buscar empleado para filtrar solicitudes").fill(records.items[0].employee.employeeNumber);
-  await expect(adminPanel.getByLabel("Filtrar solicitudes por empleado").locator(`option[value="${records.items[0].employee.id}"]`)).toBeAttached();
-  await adminPanel.getByLabel("Filtrar solicitudes por empleado").selectOption(records.items[0].employee.id);
+  await adminPanel.getByLabel("Buscar empleado para filtrar solicitudes").fill(employee.employeeNumber);
+  await expect(adminPanel.getByLabel("Filtrar solicitudes por empleado").locator(`option[value="${employee.id}"]`)).toBeAttached();
+  await adminPanel.getByLabel("Filtrar solicitudes por empleado").selectOption(employee.id);
   await adminPanel.getByText("Crear solicitud de corrección").click();
   await adminPanel.getByLabel("Jornada autorizada").selectOption(sessionId);
   await expect(adminPanel.getByLabel("Fecha de Entrada")).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
@@ -460,11 +473,13 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   const createResponsePromise = page.waitForResponse((response) => response.url().includes("/api/attendance/adjustments") && response.request().method() === "POST");
   await adminPanel.getByRole("button", { name: "Registrar solicitud" }).click();
   const createResponse = await createResponsePromise;
-  expect(createResponse.status()).toBe(201);
-  const createBody = await createResponse.json() as { item: { id: string; impact_classification: string }; correctionApplied: boolean };
+  const createBody = await createResponse.json() as { item?: { id: string; impact_classification: string }; correctionApplied?: boolean; error?: { code?: string } };
+  expect(createResponse.status(), `correction request returned HTTP ${createResponse.status()} (code=${createBody.error?.code ?? "unavailable"})`).toBe(201);
+  expect(createBody.item).toBeTruthy();
+  const createdItem = createBody.item!;
   expect(createBody.correctionApplied).toBe(false);
-  expect(["favorable", "neutral", "perjudicial", "indeterminada"]).toContain(createBody.item.impact_classification);
-  const adjustmentId = createBody.item.id;
+  expect(["favorable", "neutral", "perjudicial", "indeterminada"]).toContain(createdItem.impact_classification);
+  const adjustmentId = createdItem.id;
   await expect(adminPanel.getByText("Clasificación del servidor", { exact: false })).toBeVisible();
   await expect(adminPanel.getByText(/no se ha aplicado/i)).toBeVisible();
 
@@ -552,7 +567,8 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   expect([403, 404]).toContain(foreignEvidence.status());
 
   await page.getByRole("button", { name: "Historial laboral" }).click();
-  const personalSession = page.locator("article").filter({ hasText: "Movimientos originales" }).nth(1);
+  const personalSession = page.locator(`article[data-session-id="${employeeRequestSessionId}"]`);
+  await expect(personalSession).toContainText("Movimientos originales");
   await expect(personalSession.getByRole("button", { name: "Solicitar revisión de esta jornada" })).toBeVisible();
   await personalSession.getByRole("button", { name: "Solicitar revisión de esta jornada" }).click();
   await personalSession.getByLabel("Motivo obligatorio").fill("Olvidé registrar la salida de esta jornada.");

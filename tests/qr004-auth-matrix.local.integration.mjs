@@ -58,12 +58,19 @@ const attendanceObligationsOnly = process.argv.includes("--attendance-obligation
 const attendanceClassificationOnly = process.argv.includes("--attendance-classification-only");
 const employeePortalOnly = process.argv.includes("--employee-portal-only");
 const attendanceIntegrityOnly = process.argv.includes("--attendance-integrity-only");
+// These modes intentionally start only PostgreSQL and pgTAP. Keep this list
+// aligned with the Supabase service exclusion below; they do not need API keys.
+const databaseOnlyMode = ownerScannerOnly || adminRoleRemovalOnly || privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || attendanceImmutabilityOnly || attendanceObligationsOnly || attendanceClassificationOnly;
 const isolatedModes = [supervisorDeviceRlsOnly, ownerScannerOnly, adminRoleRemovalOnly, autonomousTerminalOnly, autonomousTerminalContextOnly, autonomousTerminalOfflineOnly, privilegedRpcAuditOnly, phase9RpcOnly, rpcSecurityCiOnly, phase10ResidualOnly, authorizationRacesOnly, companyRegistrationOnly, companySensitiveDataOnly, employeeCredentialRecoveryOnly, attendanceImmutabilityOnly, attendanceHistoryOnly, attendanceObligationsOnly, attendanceClassificationOnly, employeePortalOnly, attendanceIntegrityOnly].filter(Boolean);
 assert.ok(isolatedModes.length <= 1 && !(isolatedModes.length && (e2eOnly || performanceOnly)), "isolated security modes cannot be combined with another mode");
 assert.ok(!e2eBaseOnly || (e2eOnly && !e2eGrep), "base E2E mode requires the broad local E2E run without a custom grep");
 const browserOnly = e2eOnly || performanceOnly;
 const performanceResultsFile = process.env.QR009_RESULTS_FILE ?? join(tmpdir(), `qr009-runtime-${Date.now()}.json`);
 const projectId = `qr004_disposable_${randomBytes(6).toString("hex")}`;
+const attendanceCorrectionRetryFixtures = [
+  { ownerRequest: "c8200000-0000-4000-8000-000000000001", employeeRequest: "c8200000-0000-4000-8000-000000000003" },
+  { ownerRequest: "c8200000-0000-4000-8000-000000000004", employeeRequest: "c8200000-0000-4000-8000-000000000005" },
+];
 // The local fixture key uses the same 64-hex format as production configuration.
 // It is generated per run, passed only to the disposable Next process, and redacted.
 const qrCredentialEncryptionKey = randomBytes(32).toString("hex");
@@ -1023,7 +1030,7 @@ try {
       localUrl(mailpitUrl, "Mailpit URL");
       await writeFile(join(workdir, "supabase/config.toml"), config, { mode: 0o600 });
       process.stdout.write(`Starting disposable Supabase attempt ${attempt}/${maxAttempts} on port block ${base}-${base + 9}; requesting loopback-only host binding.\n`);
-      safeCli(["start", "--network-id", loopbackNetwork.name, "--exclude", ownerScannerOnly || adminRoleRemovalOnly || privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || attendanceImmutabilityOnly || attendanceObligationsOnly || attendanceClassificationOnly ? auditOnlyExcluded : excluded]);
+      safeCli(["start", "--network-id", loopbackNetwork.name, "--exclude", databaseOnlyMode ? auditOnlyExcluded : excluded]);
       assertOwnedContainerPortsAreLoopback(loopbackNetwork.name);
     },
     cleanupFailedAttempt: async ({ basePort, attempt }) => {
@@ -1037,8 +1044,15 @@ try {
   supabaseStartSucceeded = true;
   const startupValues = parseEnv(safeCli(["status", "--output", "env"]));
   apiUrl = startupValues.API_URL; anonKey = startupValues.ANON_KEY; serviceKey = startupValues.SERVICE_ROLE_KEY; dbUrl = startupValues.DB_URL;
-  localUrl(apiUrl, "Supabase API URL"); localUrl(dbUrl, "Supabase database URL");
-  assert.ok(anonKey && serviceKey && anonKey !== serviceKey, "local Supabase keys are available in memory");
+  localUrl(dbUrl, "Supabase database URL");
+  // If the CLI reports an API URL in a database-only mode, still reject a
+  // non-loopback value. Its absence is expected because Kong/PostgREST are
+  // intentionally excluded and no HTTP client is created in these modes.
+  if (apiUrl) localUrl(apiUrl, "Supabase API URL");
+  if (!databaseOnlyMode) {
+    localUrl(apiUrl, "Supabase API URL");
+    assert.ok(anonKey && serviceKey && anonKey !== serviceKey, "local Supabase keys are available in memory");
+  }
   if (!isolatedModes.length) {
     reportSupabaseContainerState("immediately after startup");
     await probePostgres("immediately after Supabase startup");
@@ -1733,10 +1747,10 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       const { rows: [dateRow] } = await dbPool.query("select (clock_timestamp() at time zone 'America/Mexico_City')::date::text local_date");
       const localDate = dateRow.local_date;
       const correctionSessions = [
-        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: "c8200000-0000-4000-8000-000000000001", deviceId: device.data.id, day: 0, withBreak: false },
-        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: "c8200000-0000-4000-8000-000000000003", deviceId: device.data.id, day: 1, withBreak: false },
-        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: "c8200000-0000-4000-8000-000000000004", deviceId: device.data.id, day: 2, withBreak: false },
-        ...(attendanceCorrectionAgreementE2eOnly ? [{ tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: "c8200000-0000-4000-8000-000000000005", deviceId: device.data.id, day: 3, withBreak: true }] : []),
+        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: attendanceCorrectionRetryFixtures[0].ownerRequest, deviceId: device.data.id, day: 0, withBreak: false },
+        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: attendanceCorrectionRetryFixtures[0].employeeRequest, deviceId: device.data.id, day: 1, withBreak: false },
+        ...(attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly ? [{ tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: attendanceCorrectionRetryFixtures[1].ownerRequest, deviceId: device.data.id, day: 2, withBreak: false }] : []),
+        ...(attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly ? [{ tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: attendanceCorrectionRetryFixtures[1].employeeRequest, deviceId: device.data.id, day: 3, withBreak: attendanceCorrectionAgreementE2eOnly }] : []),
         { tenantId: companyB, employeeId: employeeB.employeeId, branchId: branchB, id: "c8200000-0000-4000-8000-000000000002", deviceId: foreignDevice.data.id, day: 0, withBreak: false },
       ];
       for (const [index, item] of correctionSessions.entries()) {
@@ -1766,7 +1780,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         assert.equal(closed.status, "closed", "the synthetic session is finalized through the real clock-out event transition");
         if (index < 3) process.stdout.write(`PASS seeded finalized synthetic correction session ${item.day + 1}/3 in disposable Supabase\n`);
       }
-      correctionSessionId = "c8200000-0000-4000-8000-000000000001";
+      correctionSessionId = attendanceCorrectionRetryFixtures[0].ownerRequest;
       if (attendanceCorrectionAgreementE2eOnly) {
         await dbPool.query("update private.attendance_correction_feature_config set application_enabled=true where singleton=true");
         const { rows: [flag] } = await dbPool.query("select application_enabled from private.attendance_correction_feature_config where singleton=true");
@@ -1821,6 +1835,12 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       } : {}),
       ...(passwordRecoveryFixture ? { QR005_RECOVERY_EMAIL: passwordRecoveryFixture.email, QR005_RECOVERY_PASSWORD: passwordRecoveryFixture.password } : {}),
       ...(correctionSessionId ? { QR005_CORRECTION_SESSION_ID: correctionSessionId } : {}),
+      ...(attendanceCorrectionsE2eOnly ? {
+        QR005_CORRECTION_OWNER_SESSION_RETRY_0_ID: attendanceCorrectionRetryFixtures[0].ownerRequest,
+        QR005_CORRECTION_OWNER_SESSION_RETRY_1_ID: attendanceCorrectionRetryFixtures[1].ownerRequest,
+        QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_0_ID: attendanceCorrectionRetryFixtures[0].employeeRequest,
+        QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_1_ID: attendanceCorrectionRetryFixtures[1].employeeRequest,
+      } : {}),
       ...(attendanceCorrectionAgreementE2eOnly ? { QR005_CORRECTION_AGREEMENT_SESSION_ID: "c8200000-0000-4000-8000-000000000004" } : {}),
       ...(correctionBreakSessionId ? { QR005_CORRECTION_BREAK_SESSION_ID: correctionBreakSessionId } : {}),
       ...(foreignAdjustmentId ? { QR005_FOREIGN_ADJUSTMENT_ID: foreignAdjustmentId } : {}),
