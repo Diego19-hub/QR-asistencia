@@ -540,7 +540,7 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await page.getByRole("button", { name: "Solicitudes y disputas" }).click();
   const employeePanel = page.getByRole("region", { name: "Solicitudes y disputas" });
   await expect(employeePanel.getByText("Aclarar los movimientos originales", { exact: false }).first()).toBeVisible();
-  await expect(employeePanel.getByText(/Revisión administrativa favorable · no aplicada/)).toBeVisible();
+  await expect(employeePanel.getByText(/Revisión administrativa favorable · no aplicada/).first()).toBeVisible();
   await expect(employeePanel.getByText("Entrada", { exact: true }).first()).toBeVisible();
   const employeeNotifications = await page.request.get(new URL("/api/attendance/notifications", qr.baseUrl).toString());
   expect(employeeNotifications.status()).toBe(200);
@@ -584,17 +584,22 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await page.getByRole("button", { name: "Historial laboral" }).click();
   const personalSession = page.locator(`article[data-session-id="${employeeRequestSessionId}"]`);
   await expect(personalSession).toContainText("Movimientos originales");
-  await expect(personalSession.getByRole("button", { name: "Solicitar revisión de esta jornada" })).toBeVisible();
-  await personalSession.getByRole("button", { name: "Solicitar revisión de esta jornada" }).click();
-  await personalSession.getByLabel("Motivo obligatorio").fill("Olvidé registrar la salida de esta jornada.");
-  page.once("dialog", (dialog) => void dialog.accept());
+  await personalSession.getByRole("button", { name: "Solicitar corrección" }).click();
+  await personalSession.getByRole("button", { name: "Falta la salida" }).click();
+  await personalSession.getByRole("button", { name: "Continuar" }).click();
+  const employeeWorkDate = await personalSession.getByLabel("Fecha de Entrada").inputValue();
+  await personalSession.getByLabel("Fecha de Salida").fill(employeeWorkDate);
+  await personalSession.getByLabel("Hora de Salida").fill("17:00");
+  await personalSession.getByLabel(/¿Qué debemos saber/).fill("Olvidé registrar la salida de esta jornada.");
+  await personalSession.getByRole("button", { name: "Continuar" }).click();
+  await personalSession.getByLabel(/Confirmo que revisé esta propuesta/).check();
   const employeeRequestPromise = page.waitForResponse((response) => response.url().endsWith("/api/employee/adjustments") && response.request().method() === "POST");
   await personalSession.getByRole("button", { name: "Enviar solicitud" }).click();
   const employeeRequest = await employeeRequestPromise;
   expect(employeeRequest.status()).toBe(201);
   const employeeRequestBody = await employeeRequest.json() as { item: { id: string }; correctionApplied: boolean };
   expect(employeeRequestBody.correctionApplied).toBe(false);
-  await expect(personalSession.getByRole("status").filter({ hasText: "la solicitud no cambia la asistencia" })).toBeVisible();
+  await expect(personalSession.getByRole("status").filter({ hasText: "Los movimientos originales siguen intactos" })).toBeVisible();
 
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
