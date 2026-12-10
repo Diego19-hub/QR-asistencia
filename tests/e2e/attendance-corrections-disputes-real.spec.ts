@@ -73,6 +73,15 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   ownerWorkDateValue.setUTCDate(ownerWorkDateValue.getUTCDate() - 2);
   const ownerWorkDate = ownerWorkDateValue.toISOString().slice(0, 10);
   await ownerForm.getByLabel("Fecha laboral").fill(ownerWorkDate);
+  await ownerForm.getByRole("button", { name: "Por horas trabajadas" }).click();
+  await expect(ownerForm.getByLabel("Hora de Entrada")).toBeVisible();
+  await ownerForm.getByLabel("Fecha de Entrada").fill(ownerWorkDate);
+  await ownerForm.getByLabel("Hora de Entrada").fill("09:30");
+  await ownerForm.getByLabel("Horas trabajadas propuestas").fill("7");
+  await ownerForm.getByLabel("Minutos trabajados propuestos").fill("30");
+  await expect(ownerForm.getByText(/Salida calculada:.*17:00/)).toBeVisible();
+  await expect(ownerForm.getByLabel("Hora de Salida")).toHaveCount(0);
+  await ownerForm.getByRole("button", { name: "Horario personalizado" }).click();
   await expect(ownerForm.getByLabel("Fecha de Entrada")).toBeEnabled();
   await ownerForm.getByLabel("Fecha de Entrada").fill(ownerWorkDate);
   await ownerForm.getByLabel("Hora de Entrada").fill("09:30");
@@ -241,7 +250,7 @@ test("QR-065.4 acuerdo bilateral aplica una versión exacta y conserva evidencia
   expect(replayResponses.map((response) => response.status())).toEqual([200, 200]);
   const replayBodies = await Promise.all(replayResponses.map((response) => response.json() as Promise<{ applied: boolean; duplicate?: boolean; resolutionId: string }>));
   expect(replayBodies.every((body) => body.applied && body.resolutionId === applied.resolutionId)).toBe(true);
-  await expect(panel.getByText(new RegExp(`Acuerdo aplicado como resolución versionada ${applied.resolutionId}`))).toBeVisible();
+  await expect(panel.getByText(new RegExp(`Acuerdo bilateral aplicado como resolución versionada ${applied.resolutionId}`))).toBeVisible();
 
   const detailResponse = await page.request.get(new URL(`/api/attendance/${sessionId}?companyId=${companyId}`, qr.baseUrl).toString());
   expect(detailResponse.status()).toBe(200);
@@ -318,7 +327,6 @@ test("QR-065.7 presenta propuesta en horas laborales locales y calcula una salid
   await form.getByRole("button", { name: "Por horas trabajadas" }).click();
   await form.getByLabel("Horas trabajadas propuestas").fill("10");
   await form.getByLabel("Minutos trabajados propuestos").fill("0");
-  await form.getByRole("button", { name: "Calcular hora de salida" }).click();
   await expect(form.getByText(/Salida calculada:.*19:55/)).toBeVisible();
   await expect(preview.getByText("10 h 00 min", { exact: true })).toBeVisible();
   await captureQR066Evidence(page, "shared-calculator-mobile");
@@ -552,10 +560,8 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   const ownerPanel = page.getByRole("region", { name: "Correcciones y disputas" });
   const reviewCard = ownerPanel.locator("article").filter({ hasText: "Aclarar los movimientos originales de la jornada sintética." });
   await expect(reviewCard).toHaveCount(1);
-  await reviewCard.getByLabel("Nota de revisión").fill("Revisión independiente de la solicitud por otra cuenta.");
-  await reviewCard.getByRole("button", { name: "Registrar revisión favorable" }).click();
-  await expect(ownerPanel.getByText(/No se modificó ni aplicó el resultado laboral/)).toBeVisible();
-  await expect(reviewCard.locator("span").filter({ hasText: "Revisión favorable · no aplicada" })).toBeVisible();
+  await expect(reviewCard.getByLabel("Nota de revisión administrativa (no aplica)")).toHaveCount(0);
+  await expect(reviewCard.getByRole("button", { name: /Registrar revisión (favorable|desfavorable)/ })).toHaveCount(0);
   const ownerNotifications = await page.request.get(new URL("/api/attendance/notifications?filter=unread", qr.baseUrl).toString());
   expect(ownerNotifications.status()).toBe(200);
   const ownerNotificationData = await ownerNotifications.json() as { items: Array<{ adjustment_id: string; event_type: string }> };

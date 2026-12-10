@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { calculateCorrectionClockOut, correctionBreakMinutes } from "../src/lib/attendance/correction-local-time.ts";
 import { correctionEffectiveMinutes, correctionScheduleEvents, mergeCorrectionScheduleReference, switchCorrectionPreparationMode } from "../src/lib/attendance/correction-preparation.ts";
+import { prepareCorrectionScenarioEvents } from "../src/lib/attendance/correction-scenarios.ts";
 
 const weekdayReference = {
   source: "historical_assignment",
@@ -117,4 +118,18 @@ test("la calculadora rechaza duración inválida y el cambio a horario personali
   assert.equal(custom.mode, "custom");
   assert.equal(custom.events, events, "mode changes keep the same draft movements");
   assert.deepEqual(events, [{ event_type: "clock_in", occurred_at: "fecha-inválida" }, { event_type: "clock_out", occurred_at: "" }]);
+});
+
+test("una propuesta sin evidencia original prepara entrada y salida editables en todas las modalidades", () => {
+  for (const scenario of ["no_recorded_day", "correct_clock_in_out"]) {
+    const proposal = prepareCorrectionScenarioEvents([], scenario);
+    assert.deepEqual(proposal.map(({ event_type, occurred_at }) => [event_type, occurred_at]), [
+      ["clock_in", ""], ["clock_out", ""],
+    ]);
+    for (const mode of ["usual_schedule", "worked_hours", "custom"]) {
+      const switched = switchCorrectionPreparationMode(proposal, mode);
+      assert.equal(switched.events.find((event) => event.event_type === "clock_in")?.occurred_at, "");
+      assert.equal(switched.events.find((event) => event.event_type === "clock_out")?.occurred_at, "");
+    }
+  }
 });

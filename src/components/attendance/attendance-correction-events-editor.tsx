@@ -76,7 +76,8 @@ type AttendanceCorrectionEventsEditorProps = {
 };
 
 export function AttendanceCorrectionEventsEditor(props: AttendanceCorrectionEventsEditorProps) {
-  return <CorrectionEventsEditorContent key={`${props.resetKey ?? ""}:${props.scenario}`} {...props} onChange={(events) => props.onChange(orderCorrectionEvents(events))} />;
+  const editableEvents = props.events.length ? props.events : prepareCorrectionScenarioEvents([], props.scenario);
+  return <CorrectionEventsEditorContent key={`${props.resetKey ?? ""}:${props.scenario}`} {...props} events={editableEvents} onChange={(events) => props.onChange(orderCorrectionEvents(events))} />;
 }
 
 function CorrectionEventsEditorContent({
@@ -114,6 +115,8 @@ function CorrectionEventsEditorContent({
   const clockOutIndex = events.findIndex((event) => event.event_type === "clock_out");
   const clockIn = clockInIndex >= 0 ? events[clockInIndex] : null;
   const clockOut = clockOutIndex >= 0 ? events[clockOutIndex] : null;
+  const hasValidClockIn = Boolean(clockIn?.occurred_at && Number.isFinite(Date.parse(clockIn.occurred_at)));
+  const hasValidClockOut = Boolean(clockOut?.occurred_at && Number.isFinite(Date.parse(clockOut.occurred_at)));
   const originalClockIn = originalEvents.find((event) => event.event_type === "clock_in");
   const originalClockOut = originalEvents.find((event) => event.event_type === "clock_out");
   const originalBreakMinutes = correctionTotalBreakMinutes(originalBreaks);
@@ -136,28 +139,6 @@ function CorrectionEventsEditorContent({
     setPreviewError("");
   }
 
-  function calculateClockOut() {
-    setPreviewError("");
-    if (!clockIn?.occurred_at) { setPreviewError("Completa la entrada propuesta antes de calcular la salida."); return; }
-    const hours = Number(workedHours); const minutes = Number(workedMinutes);
-    if (!Number.isInteger(hours) || hours < 0 || !Number.isInteger(minutes) || minutes < 0 || minutes > 59) {
-      setPreviewError("Completa una duración válida para calcular la salida."); return;
-    }
-    const output = calculateCorrectionClockOut(clockIn.occurred_at, hours * 60 + minutes, breakMinutesTotal, timeZone);
-    if (!output) { setPreviewError("La entrada o la duración no se pueden interpretar en la zona laboral."); return; }
-    setOutDate(output.date); setOutTime(output.time);
-    const candidates = output.candidates;
-    if (candidates.length === 1) {
-      setCalculatedCandidates([]);
-      onChange(clockOutIndex >= 0
-        ? events.map((item, index) => index === clockOutIndex ? { ...item, occurred_at: candidates[0].iso } : item)
-        : orderCorrectionEvents([...events, { event_type: "clock_out", occurred_at: candidates[0].iso }]));
-      setTimeEditorRevision((revision) => revision + 1);
-    }
-    else if (candidates.length > 1) { setCalculatedCandidates(candidates); setPreviewError("La hora se repite por un cambio horario. Elige qué ocurrencia corresponde."); }
-    else { setCalculatedCandidates([]); setPreviewError("La salida calculada cae en una hora local inexistente; ajusta la duración o edítala manualmente."); }
-  }
-
   function useUsualSchedule() {
     if (!scheduleReference) return;
     const referenceEvents = correctionScheduleEvents(scheduleReference, workDate, timeZone);
@@ -170,8 +151,33 @@ function CorrectionEventsEditorContent({
   }
 
   const activePreparationMode = enablePreparationModes ? preparationMode : "custom";
+  function updateEvents(nextEvents: CorrectionEvent[], hours = workedHours, minutes = workedMinutes) {
+    const ordered = orderCorrectionEvents(nextEvents);
+    onChange(ordered);
+    if (activePreparationMode !== "worked_hours" || !hours || !Number.isFinite(Number(hours))) return;
+    const entry = ordered.find((event) => event.event_type === "clock_in")?.occurred_at;
+    if (!entry || !Number.isFinite(Date.parse(entry))) return;
+    const breaks = ordered.filter((event) => event.event_type === "break_start" || event.event_type === "break_end");
+    if (breaks.some((event) => !event.occurred_at || !Number.isFinite(Date.parse(event.occurred_at)))
+      || ordered.filter((event) => event.event_type === "break_start").length !== ordered.filter((event) => event.event_type === "break_end").length) return;
+    const durationHours = Number(hours); const durationMinutes = Number(minutes);
+    if (!Number.isInteger(durationHours) || durationHours < 0 || !Number.isInteger(durationMinutes) || durationMinutes < 0 || durationMinutes > 59) return;
+    const output = calculateCorrectionClockOut(entry, durationHours * 60 + durationMinutes, correctionBreakMinutes(ordered), timeZone);
+    if (!output) { setPreviewError("Revisa la entrada y el tiempo trabajado."); return; }
+    setOutDate(output.date); setOutTime(output.time);
+    if (output.candidates.length !== 1) {
+      setCalculatedCandidates(output.candidates);
+      setPreviewError(output.candidates.length ? "La hora se repite por un cambio horario. Elige la ocurrencia correspondiente." : "La hora calculada no existe por un cambio horario; ajusta el tiempo trabajado.");
+      return;
+    }
+    const candidate = output.candidates[0];
+    setCalculatedCandidates([]); setPreviewError("");
+    if (ordered.find((event) => event.event_type === "clock_out")?.occurred_at === candidate.iso) return;
+    onChange(orderCorrectionEvents(ordered.map((event) => event.event_type === "clock_out" ? { ...event, occurred_at: candidate.iso } : event)));
+    setTimeEditorRevision((revision) => revision + 1);
+  }
   const visibleEvents = !enablePreparationModes || activePreparationMode === "custom" ? events : activePreparationMode === "worked_hours"
-    ? events.filter((event) => event.event_type === "clock_in" || event.event_type === "break_start" || event.event_type === "break_end")
+    ? events.filter((event) => (event.event_type === "clock_in" && !hasValidClockIn) || event.event_type === "break_start" || event.event_type === "break_end")
     : [];
   const modeOptions: Array<[CorrectionPreparationMode, string, string]> = [
     ["usual_schedule", "Jornada habitual", "Preparar con el horario asignado"],
@@ -185,6 +191,7 @@ function CorrectionEventsEditorContent({
     {showScenario ? <label className="block text-sm font-semibold text-slate-800">Tipo de situación<select aria-label="Tipo de corrección" value={scenario} onChange={(event) => changeScenario(event.target.value as CorrectionScenario)} className={field}>{Object.entries(scenarioLabels).filter(([value]) => (allowNoRecord || value !== "no_recorded_day") && value !== "forgot_both_movements").map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label> : <p className="text-sm font-bold text-slate-800">{scenarioLabels[scenario]}</p>}
     <p className="text-xs leading-5 text-slate-600">Las fechas y horas se interpretan en la zona laboral de esta jornada ({timeZone}). No se utiliza la zona del teléfono ni se completa el horario programado automáticamente.</p>
     {scenario === "no_recorded_day" ? <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">Esta jornada no tiene registros QR originales. La propuesta se identificará como declaración y requerirá acuerdo expreso de ambas partes; no fabricará evidencia.</p> : null}
+    {!hasValidClockIn || !hasValidClockOut ? <p role="status" className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">Por completar: {[!hasValidClockIn ? "entrada" : "", !hasValidClockOut ? "salida" : ""].filter(Boolean).join(" y ")}.</p> : null}
     {enablePreparationModes ? <section aria-label="Modalidad para preparar la propuesta" className="space-y-2">
       <p className="text-sm font-bold text-slate-900">¿Cómo quieres preparar los horarios?</p>
       <div className="grid gap-2 sm:grid-cols-3">{modeOptions.map(([value, title, description]) => <button key={value} type="button" aria-pressed={preparationMode === value} onClick={() => { const next = switchCorrectionPreparationMode(events, value); setPreparationMode(next.mode); onChange(next.events); setPreviewError(""); setCalculatedCandidates([]); setOutDate(""); setOutTime(""); }} className={`min-h-16 rounded-xl border p-3 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 ${preparationMode === value ? "border-blue-800 bg-blue-50 ring-1 ring-blue-800" : "border-slate-200 bg-white hover:bg-slate-50"}`}><span className="block text-xs font-bold text-slate-900">{title}</span><span className="mt-1 block text-[11px] text-slate-600">{description}</span></button>)}</div>
@@ -198,15 +205,18 @@ function CorrectionEventsEditorContent({
       {scheduleReference?.workday ? <><p className="mt-2 text-xs text-slate-700">{scheduleReference.label} · {scheduleReference.start}–{scheduleReference.end} · {scheduleReference.scheduledMinutes ?? "—"} min programados</p>{scheduleReference.breaks.length ? <ul className="mt-2 space-y-1 text-xs text-slate-700">{scheduleReference.breaks.map((item, index) => <li key={`${item.name}-${index}`}>{item.name}: {item.start}–{item.end} · {item.countsAsWork ? "cuenta como tiempo trabajado" : "no laborado"}</li>)}</ul> : <p className="mt-2 text-xs text-slate-600">Sin descansos programados.</p>}<button type="button" disabled={disabled || scheduleLoading} onClick={useUsualSchedule} className="mt-3 min-h-11 rounded-xl bg-blue-900 px-4 text-sm font-semibold text-white disabled:opacity-50">Usar como referencia</button><p className="mt-2 text-[11px] leading-5 text-slate-600">Este horario es solo una referencia; no es evidencia de asistencia. Antes de cargarlo, pediremos tu confirmación y conservaremos los movimientos válidos ya capturados.</p></> : null}
     </section> : null}
     {enablePreparationModes && activePreparationMode === "usual_schedule" && previewError ? <p role="alert" className="text-xs text-rose-700">{previewError}</p> : null}
-    {activePreparationMode === "worked_hours" || !enablePreparationModes ? <div className="rounded-xl border border-blue-100 bg-blue-50/40 p-3 sm:p-4">
-      <h3 className="text-sm font-bold text-slate-900">Calcular la salida por tiempo efectivo</h3><p className="mt-1 text-xs text-slate-600">Indica cuánto trabajaste. Se sumarán solo los descansos no laborados; los descansos laborados se conservan dentro del tiempo efectivo.</p>
-      <div className="mt-3 grid gap-3 sm:grid-cols-3"><label className="text-xs font-semibold text-slate-700">Horas trabajadas<input disabled={disabled} aria-label="Horas trabajadas propuestas" type="number" min="0" value={workedHours} onChange={(event) => setWorkedHours(event.target.value)} className={field} placeholder="10" /></label><label className="text-xs font-semibold text-slate-700">Minutos trabajados<input disabled={disabled} aria-label="Minutos trabajados propuestos" type="number" min="0" max="59" value={workedMinutes} onChange={(event) => setWorkedMinutes(event.target.value)} className={field} /></label><p className="self-end rounded-xl border border-slate-200 bg-white px-3 py-3 text-xs text-slate-700">Descanso no laborado · <strong>{durationLabel(breakMinutesTotal)}</strong></p></div>
-      <button type="button" disabled={disabled} onClick={calculateClockOut} className="mt-3 min-h-11 rounded-xl border border-blue-200 bg-white px-4 text-sm font-semibold text-blue-900 disabled:opacity-50">Calcular hora de salida</button>{outDate && outTime ? <p className="mt-2 text-sm font-semibold text-slate-800">Salida calculada: {new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${outDate}T12:00:00Z`))} · {outTime}</p> : null}{calculatedCandidates.length > 1 ? <label className="mt-2 block text-xs font-semibold text-amber-950">Elige la ocurrencia de la hora<select aria-label="Elegir ocurrencia de la salida calculada" value="" onChange={(change) => { const candidate = calculatedCandidates.find((item) => item.iso === change.target.value); if (!candidate) return; onChange(clockOutIndex >= 0 ? events.map((item, index) => index === clockOutIndex ? { ...item, occurred_at: candidate.iso } : item) : orderCorrectionEvents([...events, { event_type: "clock_out", occurred_at: candidate.iso }])); setCalculatedCandidates([]); setTimeEditorRevision((revision) => revision + 1); }} className={field}><option value="">Selecciona zona de ocurrencia</option>{calculatedCandidates.map((candidate) => <option key={candidate.iso} value={candidate.iso}>{laborOffsetLabel(candidate.offsetMinutes)}</option>)}</select></label> : null}{previewError ? <p role="alert" className="mt-2 text-xs text-rose-700">{previewError}</p> : null}
+    {activePreparationMode === "worked_hours" || !enablePreparationModes ? <div className="grid gap-3 sm:grid-cols-2">
+      {visibleEvents.map((event) => { const index = events.indexOf(event); return <CorrectionEventTimeFields key={`${idPrefix}-${resetKey}-${timeEditorRevision}-${index}-${event.event_type}`} event={event} index={index} timeZone={timeZone} workDate={workDate} disabled={disabled} onChange={(changedIndex, occurred_at) => updateEvents(events.map((item, itemIndex) => itemIndex === changedIndex ? { ...item, occurred_at } : item))} onCountsAsWork={(changedIndex, countsAsWork) => updateEvents(events.map((item, itemIndex) => itemIndex === changedIndex || (item.event_type === "break_end" && itemIndex > changedIndex && events.slice(changedIndex + 1, itemIndex).every((between) => between.event_type !== "break_start")) ? { ...item, counts_as_work: countsAsWork } : item))} onRemove={(removedIndex) => updateEvents(events.filter((_, itemIndex) => itemIndex !== removedIndex))} />; })}
     </div> : null}
-    <div className="grid gap-3 sm:grid-cols-2">
-      {visibleEvents.map((event) => { const index = events.indexOf(event); return <CorrectionEventTimeFields key={`${idPrefix}-${resetKey}-${timeEditorRevision}-${index}-${event.event_type}`} event={event} index={index} timeZone={timeZone} workDate={workDate} disabled={disabled} onChange={(changedIndex, occurred_at) => onChange(events.map((item, itemIndex) => itemIndex === changedIndex ? { ...item, occurred_at } : item))} onCountsAsWork={(changedIndex, countsAsWork) => onChange(events.map((item, itemIndex) => itemIndex === changedIndex || (item.event_type === "break_end" && itemIndex > changedIndex && events.slice(changedIndex + 1, itemIndex).every((between) => between.event_type !== "break_start")) ? { ...item, counts_as_work: countsAsWork } : item))} onRemove={(removedIndex) => onChange(events.filter((_, itemIndex) => itemIndex !== removedIndex))} />; })}
-    </div>
-    {!enablePreparationModes || activePreparationMode === "custom" || activePreparationMode === "worked_hours" ? <button type="button" disabled={disabled} onClick={() => onChange([...events, { event_type: "break_start", occurred_at: "" }, { event_type: "break_end", occurred_at: "" }])} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 disabled:opacity-50"><Plus size={16} />Agregar descanso</button> : null}
+    {activePreparationMode === "worked_hours" || !enablePreparationModes ? <div className="rounded-xl border border-blue-100 bg-blue-50/40 p-3 sm:p-4">
+      <h3 className="text-sm font-bold text-slate-900">Calcular por tiempo trabajado</h3><p className="mt-1 text-xs text-slate-600">Indica cuánto tiempo trabajaste. La salida se actualiza automáticamente y suma los descansos no laborados.</p>
+      <div className="mt-3 grid gap-3 sm:grid-cols-3"><label className="text-xs font-semibold text-slate-700">Horas trabajadas<input disabled={disabled} aria-label="Horas trabajadas propuestas" type="number" min="0" value={workedHours} onChange={(event) => { setWorkedHours(event.target.value); updateEvents(events, event.target.value, workedMinutes); }} className={field} placeholder="10" /></label><label className="text-xs font-semibold text-slate-700">Minutos trabajados<input disabled={disabled} aria-label="Minutos trabajados propuestos" type="number" min="0" max="59" value={workedMinutes} onChange={(event) => { setWorkedMinutes(event.target.value); updateEvents(events, workedHours, event.target.value); }} className={field} /></label><p className="self-end rounded-xl border border-slate-200 bg-white px-3 py-3 text-xs text-slate-700">Descansos no laborados · <strong>{durationLabel(breakMinutesTotal)}</strong></p></div>
+      {workedHours === "" ? <p role="status" className="mt-2 text-xs text-slate-600">{clockIn?.occurred_at ? "Indica las horas trabajadas para calcular la salida." : "Completa la entrada y el tiempo trabajado para calcular la salida."}</p> : null}{outDate && outTime ? <p className="mt-2 text-sm font-semibold text-slate-800">Salida calculada: {new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${outDate}T12:00:00Z`))} · {outTime}</p> : null}{calculatedCandidates.length > 1 ? <label className="mt-2 block text-xs font-semibold text-amber-950">Elige la ocurrencia de la hora<select aria-label="Elegir ocurrencia de la salida calculada" value="" onChange={(change) => { const candidate = calculatedCandidates.find((item) => item.iso === change.target.value); if (!candidate) return; onChange(clockOutIndex >= 0 ? events.map((item, index) => index === clockOutIndex ? { ...item, occurred_at: candidate.iso } : item) : orderCorrectionEvents([...events, { event_type: "clock_out", occurred_at: candidate.iso }])); setCalculatedCandidates([]); setTimeEditorRevision((revision) => revision + 1); }} className={field}><option value="">Selecciona zona de ocurrencia</option>{calculatedCandidates.map((candidate) => <option key={candidate.iso} value={candidate.iso}>{laborOffsetLabel(candidate.offsetMinutes)}</option>)}</select></label> : null}{previewError ? <p role="alert" className="mt-2 text-xs text-rose-700">{previewError}</p> : null}
+    </div> : null}
+    {activePreparationMode === "custom" || !enablePreparationModes ? <div className="grid gap-3 sm:grid-cols-2">
+      {visibleEvents.map((event) => { const index = events.indexOf(event); return <CorrectionEventTimeFields key={`${idPrefix}-${resetKey}-${timeEditorRevision}-${index}-${event.event_type}`} event={event} index={index} timeZone={timeZone} workDate={workDate} disabled={disabled} onChange={(changedIndex, occurred_at) => updateEvents(events.map((item, itemIndex) => itemIndex === changedIndex ? { ...item, occurred_at } : item))} onCountsAsWork={(changedIndex, countsAsWork) => updateEvents(events.map((item, itemIndex) => itemIndex === changedIndex || (item.event_type === "break_end" && itemIndex > changedIndex && events.slice(changedIndex + 1, itemIndex).every((between) => between.event_type !== "break_start")) ? { ...item, counts_as_work: countsAsWork } : item))} onRemove={(removedIndex) => updateEvents(events.filter((_, itemIndex) => itemIndex !== removedIndex))} />; })}
+    </div> : null}
+    {!enablePreparationModes || activePreparationMode === "custom" || activePreparationMode === "worked_hours" ? <button type="button" disabled={disabled} onClick={() => updateEvents([...events, { event_type: "break_start", occurred_at: "", counts_as_work: false }, { event_type: "break_end", occurred_at: "", counts_as_work: false }])} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 disabled:opacity-50"><Plus size={16} />Agregar descanso</button> : null}
     <section aria-label="Vista previa de la propuesta" className="rounded-xl border border-slate-200 bg-slate-50 p-3 sm:p-4">
       <h3 className="text-sm font-bold text-slate-900">Vista previa</h3>
       <dl className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-3">

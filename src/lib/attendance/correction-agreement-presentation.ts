@@ -13,6 +13,22 @@ export type AgreementPresentationInput = {
 
 export type AgreementState = "superseded" | "applied_superseded" | "disputed" | "applied" | "rejected" | "pending_employee" | "pending_owner" | "pending_application" | "awaiting_response" | "ineligible";
 
+export function agreementOutcomeMessage(decision: AgreementDecision, result: { applied?: boolean; resolutionId?: string | null; pendingReason?: string | null }) {
+  if (result.applied) return `Acuerdo bilateral aplicado como resolución laboral versionada ${result.resolutionId ?? ""}. Los movimientos originales permanecen intactos.`;
+  if (decision === "rejected") return "Rechazo motivado registrado. La propuesta no se aplicó; cualquier cambio requiere una nueva versión y aceptación de ambas partes.";
+  const pendingMessages: Record<string, string> = {
+    waiting_for_other_party: "Tu aceptación quedó registrada. Falta la respuesta expresa de la otra parte.",
+    application_disabled: "El acuerdo quedó registrado, pero la aplicación automática está deshabilitada en el servidor. No se modificó la jornada efectiva.",
+    evidence_insufficient: "Ambas partes respondieron, pero la evidencia o secuencia no permite aplicar esta propuesta. La jornada efectiva sigue igual.",
+    disputed: "Hay una disputa abierta para esta jornada. El acuerdo no se aplicó y requiere resolución independiente.",
+    superseded: "Esta versión fue sustituida por una propuesta posterior y no se aplicó.",
+    stale_base: "La propuesta se basa en una versión anterior. La jornada efectiva no cambió; revisa la versión vigente.",
+    application_blocked: "Ambas partes respondieron, pero existe un impedimento de integridad para crear la resolución. La jornada efectiva no cambió; requiere revisión del soporte.",
+    feature_disabled_or_waiting_for_other_party: "La aceptación quedó registrada, pero falta la respuesta de la otra parte o la aplicación automática está deshabilitada.",
+  };
+  return pendingMessages[result.pendingReason ?? ""] ?? "Aceptación expresa registrada. La jornada efectiva no cambió porque la propuesta aún no cumple las condiciones de aplicación.";
+}
+
 export function getAgreementState(input: AgreementPresentationInput): AgreementState {
   if (input.disputed) return "disputed";
   if (input.applied && input.superseded) return "applied_superseded";

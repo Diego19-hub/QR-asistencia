@@ -1,8 +1,8 @@
 -- QR-065.4/.5 bilateral agreement, versioning and projections. Synthetic/local only.
 begin;
-select plan(107);
+select plan(109);
 
-select ok((select application_enabled=false from private.attendance_correction_feature_config where singleton), 'application remains disabled by default');
+select ok((select application_enabled=true from private.attendance_correction_feature_config where singleton), 'bilateral application is enabled by the QR-067.2 migration');
 select ok(not has_table_privilege('authenticated','private.attendance_correction_feature_config','INSERT,UPDATE,DELETE')
   and not has_table_privilege('anon','private.attendance_correction_feature_config','INSERT,UPDATE,DELETE')
   and not has_table_privilege('service_role','private.attendance_correction_feature_config','INSERT,UPDATE,DELETE')
@@ -10,6 +10,10 @@ select ok(not has_table_privilege('authenticated','private.attendance_correction
     where c.oid='private.attendance_correction_feature_config'::regclass and acl.grantee=0
       and acl.privilege_type in ('INSERT','UPDATE','DELETE')),
   'authenticated, anon, service_role, and PUBLIC have no direct write access to the server-only application flag');
+select ok(not has_function_privilege('authenticated','private.attendance_correction_application_pending_reason(uuid)','EXECUTE')
+  and not has_function_privilege('anon','private.attendance_correction_application_pending_reason(uuid)','EXECUTE')
+  and not has_function_privilege('service_role','private.attendance_correction_application_pending_reason(uuid)','EXECUTE'),
+  'application-blocker details are available only through the authorized response RPC');
 select ok((select relrowsecurity from pg_class where oid='public.attendance_correction_responses'::regclass), 'response ledger has RLS');
 select ok((select relrowsecurity from pg_class where oid='public.attendance_correction_resolutions'::regclass), 'resolution ledger has RLS');
 select ok(not has_table_privilege('authenticated','public.attendance_correction_responses','INSERT,UPDATE,DELETE')
@@ -126,12 +130,15 @@ select set_config('test.adjustment_one',value->>'id',true),
 reset role;
 
 select is((select count(*)::integer from public.attendance_correction_resolutions),0,'a finalized session stays unchanged while application is disabled');
-select ok((select application_enabled=false from private.attendance_correction_feature_config where singleton),'local suite begins with default-off application flag');
+select ok((select application_enabled=true from private.attendance_correction_feature_config where singleton),'local suite begins with bilateral application enabled');
+update private.attendance_correction_feature_config set application_enabled=false where singleton;
 set local role authenticated;
 select set_config('request.jwt.claim.role','authenticated',true);
 select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000001',true);
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000001"}',true);
-select is(public.respond_to_attendance_correction(current_setting('test.adjustment_one')::uuid,current_setting('test.proposal_one_version')::integer,current_setting('test.proposal_one_hash'),'accepted',null,current_setting('test.adjustment_one')::uuid)->>'applied','false','Owner acceptance is recorded but does not apply while the feature flag is off, even when its idempotency key matches the adjustment id');
+select set_config('test.disabled_response',public.respond_to_attendance_correction(current_setting('test.adjustment_one')::uuid,current_setting('test.proposal_one_version')::integer,current_setting('test.proposal_one_hash'),'accepted',null,current_setting('test.adjustment_one')::uuid)::text,true);
+select is((current_setting('test.disabled_response')::jsonb->>'applied'),'false','Owner acceptance is recorded but does not apply while the feature flag is off, even when its idempotency key matches the adjustment id');
+select is((current_setting('test.disabled_response')::jsonb->>'pendingReason'),'application_disabled','response identifies the actual server-side application block');
 reset role;
 select is((select count(*)::integer from public.attendance_correction_resolutions),0,'off-state owner consent creates no labor projection');
 update private.attendance_correction_feature_config set application_enabled=true where singleton;

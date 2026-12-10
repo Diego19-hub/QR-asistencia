@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { LoaderCircle, MessageSquareWarning, RefreshCw, Send } from "lucide-react";
 import { AttendanceCorrectionAgreementView } from "@/components/attendance/attendance-correction-agreement-view";
+import { agreementOutcomeMessage } from "@/lib/attendance/correction-agreement-presentation";
 import { isCurrentAgreementSnapshot } from "@/lib/attendance/notification-presentation";
 
 type Props = { companyId: string; targetAdjustmentId?: string | null };
@@ -126,7 +127,7 @@ export function EmployeeAdjustments({ companyId, targetAdjustmentId }: Props) {
     const rejectionReason = decision === "rejected" ? window.prompt("Explica el motivo del rechazo (mínimo 5 caracteres):")?.trim() : null;
     if (decision === "rejected" && (!rejectionReason || rejectionReason.length < 5)) return;
     const confirmation = decision === "accepted"
-      ? `¿Aceptar expresamente la propuesta del Owner, versión ${agreement.proposalVersion}? La aceptación se vincula a esta versión exacta.`
+      ? `¿Aceptar expresamente la propuesta del Owner, versión ${agreement.proposalVersion}? Si el Owner también la aceptó y no hay impedimentos de evidencia, se aplicará automáticamente.`
       : `¿Rechazar con motivo la propuesta, versión ${agreement.proposalVersion}? Se conservará el registro y no se aplicará.`;
     if (!window.confirm(confirmation)) return;
     setBusy(true); setActionError(""); setNotice("");
@@ -136,7 +137,7 @@ export function EmployeeAdjustments({ companyId, targetAdjustmentId }: Props) {
         body: JSON.stringify({ proposalVersion: agreement.proposalVersion, proposalHash: agreement.proposalHash,
           decision, reason: rejectionReason, idempotencyKey: crypto.randomUUID() }),
       });
-      const result = await response.json() as { applied?: boolean; resolutionId?: string | null; error?: { code?: string; message?: string } };
+      const result = await response.json() as { applied?: boolean; resolutionId?: string | null; pendingReason?: string | null; error?: { code?: string; message?: string } };
       if (!response.ok) {
         if (result.error?.code === "agreement_stale") {
           setStaleIds((current) => new Set(current).add(adjustment.adjustmentId));
@@ -146,8 +147,7 @@ export function EmployeeAdjustments({ companyId, targetAdjustmentId }: Props) {
         }
         throw new Error(result.error?.message ?? "No fue posible registrar tu respuesta.");
       }
-      setNotice(result.applied ? `Acuerdo aplicado como resolución laboral versionada ${result.resolutionId ?? ""}. Los eventos originales no cambiaron.`
-        : decision === "accepted" ? "Aceptación registrada para esta versión. Si falta la respuesta del Owner o la activación técnica, no se aplica todavía." : "Rechazo motivado registrado. La propuesta no fue aplicada.");
+      setNotice(agreementOutcomeMessage(decision, result));
       setRefresh((value) => value + 1);
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : "No fue posible registrar tu respuesta.");
@@ -155,7 +155,7 @@ export function EmployeeAdjustments({ companyId, targetAdjustmentId }: Props) {
   }
 
   return <section aria-labelledby="employee-adjustments-title" className="space-y-4">
-    <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-800">Tus datos · solo lectura</p><h2 id="employee-adjustments-title" className="mt-1 text-xl font-bold tracking-tight text-slate-950">Solicitudes y disputas</h2><p className="mt-1 text-sm text-slate-700">Consulta la evidencia original, la propuesta y su impacto. Una aprobación administrativa no significa que se aplicó.</p></div><button type="button" aria-label="Actualizar solicitudes" onClick={() => setRefresh((value) => value + 1)} disabled={loading} className="inline-flex min-h-11 items-center justify-center gap-2 self-start rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800"><RefreshCw size={15} className={loading ? "animate-spin" : ""} aria-hidden="true" />Actualizar</button></header>
+    <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-800">Tus datos · solo lectura</p><h2 id="employee-adjustments-title" className="mt-1 text-xl font-bold tracking-tight text-slate-950">Solicitudes y disputas</h2><p className="mt-1 text-sm text-slate-700">Consulta la evidencia original y la propuesta. Solo el acuerdo expreso de Employee y Owner permite aplicarla.</p></div><button type="button" aria-label="Actualizar solicitudes" onClick={() => setRefresh((value) => value + 1)} disabled={loading} className="inline-flex min-h-11 items-center justify-center gap-2 self-start rounded-xl border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800"><RefreshCw size={15} className={loading ? "animate-spin" : ""} aria-hidden="true" />Actualizar</button></header>
     {notice ? <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p> : null}
     {error ? <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"><p>{error}</p><button type="button" onClick={() => setRefresh((value) => value + 1)} className="mt-2 inline-flex min-h-9 items-center gap-1 rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold"><RefreshCw size={13} />Reintentar</button></div> : null}
     {loading ? <p role="status" aria-busy="true" className="rounded-2xl bg-white p-8 text-center text-sm text-slate-500"><LoaderCircle className="mr-2 inline animate-spin" size={16} />Cargando tus solicitudes…</p> : null}
@@ -169,7 +169,7 @@ export function EmployeeAdjustments({ companyId, targetAdjustmentId }: Props) {
       const noOriginalSession = item.evidence.original_values?.source_kind === "no_original_session";
       const proposedEvents = item.proposedEvents ?? [];
       return <article key={item.adjustmentId} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-bold text-slate-950">Solicitud del {timestamp(item.requestedAt)}</h3><p className="mt-1 text-xs text-slate-600">Estado vigente: {item.reviewStatus === "approved" ? "Revisión administrativa favorable · no aplicada" : item.reviewStatus === "rejected" ? "Revisión administrativa desfavorable · no aplicada" : item.reviewStatus === "pending" ? "Pendiente de revisión" : item.reviewStatus}</p></div><span className="rounded-full border border-slate-300 px-3 py-1.5 text-xs font-semibold">Impacto: {impactNames[item.impactClassification] ?? "Indeterminada"}</span></div>
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-bold text-slate-950">Solicitud del {timestamp(item.requestedAt)}</h3><p className="mt-1 text-xs text-slate-600">Estado de registro: {item.agreement?.resolution ? "Acuerdo bilateral aplicado" : item.reviewStatus === "approved" ? "Revisión administrativa histórica favorable · no aplicada" : item.reviewStatus === "rejected" ? "Revisión administrativa histórica desfavorable · no aplicada" : item.reviewStatus === "pending" ? "En espera del acuerdo bilateral" : item.reviewStatus}</p></div><span className="rounded-full border border-slate-300 px-3 py-1.5 text-xs font-semibold">Impacto: {impactNames[item.impactClassification] ?? "Indeterminada"}</span></div>
         <p className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-700"><strong>Motivo:</strong> {item.reason}{item.reasonTruncated ? "…" : ""}</p>
         {item.agreement ? <AttendanceCorrectionAgreementView viewer="employee" proposer={item.agreement.proposerParty} version={item.agreement.proposalVersion} responses={item.agreement.responses} applied={Boolean(item.agreement.resolution)} superseded={Boolean(item.agreement.superseded) || staleIds.has(item.adjustmentId)} disputed={Boolean(item.dispute)} originalEvents={sourceEvents.map(toEvent)} originalBreaks={sourceBreaks.map(toBreak)} currentEvents={currentEvents?.map(toEvent) ?? null} currentBreaks={currentBreaks?.map(toBreak) ?? null} proposedEvents={(proposedEvents ?? []).map(toEvent)} proposalAvailable={item.proposalDetailsAvailable} employee="Tu jornada" workDate={String(item.evidence.original_values?.session?.local_work_date ?? new Date(item.requestedAt).toLocaleDateString("en-CA"))} branch={item.branchName ?? "Sucursal de la jornada"} author={item.agreement.proposerParty === "owner" ? "Owner" : item.agreement.proposerParty === "employee" ? "Empleado" : "Supervisor"} reason={item.reason} onAccept={() => void respondToProposal(item, "accepted")} onReject={() => void respondToProposal(item, "rejected")} onProposeAnother={item.evidence.original_values?.session?.id ? () => { const sessionId = String(item.evidence.original_values?.session?.id); router.push(`/mi-qr?tab=historial#attendance-session-${encodeURIComponent(sessionId)}`); } : undefined} busy={busy} /> : null}
         {item.review?.reviewedAt ? <p className="mt-2 text-xs text-slate-600">Revisada {timestamp(item.review.reviewedAt)}{item.review.reviewNote ? ` · Nota: ${item.review.reviewNote}` : ""}. Esta revisión no cambia el resultado laboral.</p> : null}
@@ -183,7 +183,7 @@ export function EmployeeAdjustments({ companyId, targetAdjustmentId }: Props) {
       </article>;
     })}</div>
     {payload && payload.pages > 1 ? <nav aria-label="Paginación de solicitudes propias" className="flex items-center justify-between rounded-xl border border-slate-200 bg-white p-3"><button type="button" disabled={page <= 1 || loading} onClick={() => setPage((value) => value - 1)} className="min-h-10 rounded-lg border border-slate-200 px-3 text-xs disabled:opacity-40">Anterior</button><span aria-live="polite" className="text-xs text-slate-500">Página {page} de {payload.pages}</span><button type="button" disabled={page >= payload.pages || loading} onClick={() => setPage((value) => value + 1)} className="min-h-10 rounded-lg border border-slate-200 px-3 text-xs disabled:opacity-40">Siguiente</button></nav> : null}
-    <p className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs leading-5 text-blue-950">No responder no significa aceptar. No hay consentimiento implícito por silencio o por el estado de una revisión administrativa.</p>
+    <p className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs leading-5 text-blue-950">No responder no significa aceptar. La corrección requiere la aceptación expresa de Employee y Owner.</p>
   </section>;
 }
 

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { durationLabel, effectiveMinutes, getAgreementActions, getAgreementState } from "../src/lib/attendance/correction-agreement-presentation.ts";
+import { agreementOutcomeMessage, durationLabel, effectiveMinutes, getAgreementActions, getAgreementState } from "../src/lib/attendance/correction-agreement-presentation.ts";
 
 const employeeProposal = { viewer: "employee", proposer: "employee", responses: [{ party: "employee", decision: "accepted" }], disputed: false, applied: false, superseded: false };
 
@@ -17,6 +17,13 @@ test("accepted one-sided agreement stays pending application and blocks duplicat
   const input = { ...employeeProposal, viewer: "employee", responses: [...employeeProposal.responses, { party: "owner", decision: "accepted" }] };
   assert.equal(getAgreementState(input), "pending_application");
   assert.equal(getAgreementActions(input).canAccept, false);
+});
+
+test("application feedback distinguishes the missing assent from a real application blocker", () => {
+  assert.match(agreementOutcomeMessage("accepted", { applied: false, pendingReason: "waiting_for_other_party" }), /Falta la respuesta expresa/);
+  assert.match(agreementOutcomeMessage("accepted", { applied: false, pendingReason: "evidence_insufficient" }), /evidencia o secuencia/);
+  assert.match(agreementOutcomeMessage("accepted", { applied: false, pendingReason: "disputed" }), /disputa abierta/);
+  assert.match(agreementOutcomeMessage("accepted", { applied: true, resolutionId: "resolution-1" }), /Acuerdo bilateral aplicado/);
 });
 
 test("rejecting creates a rejected state and permits a new version for either labor party", () => {
