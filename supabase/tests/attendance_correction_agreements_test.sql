@@ -140,9 +140,6 @@ select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000001'
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000001"}',true);
 select is(public.respond_to_attendance_correction(current_setting('test.adjustment_one')::uuid,current_setting('test.proposal_one_version')::integer,current_setting('test.proposal_one_hash'),'accepted',null,current_setting('test.adjustment_one')::uuid)->>'applied','true','idempotent retry applies the same exact proposal after local enablement');
 reset role;
-set local role service_role;
-select set_config('request.jwt.claim.role','service_role',true);
-select set_config('request.jwt.claims','{"role":"service_role"}',true);
 select is((select count(*)::integer from public.attendance_notifications where adjustment_id=current_setting('test.adjustment_one')::uuid and event_type='agreement_accepted'),1,
   'counterparty response notification is delivered when its caller-selected idempotency key equals the adjustment id and retry is deduplicated');
 select is((select count(*)::integer from public.attendance_notifications where adjustment_id=current_setting('test.adjustment_one')::uuid and event_type='correction_applied'),1,
@@ -244,12 +241,12 @@ select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-
 select throws_ok(format('select public.respond_to_attendance_correction(%L,%s,%L,%L,%L,%L)',current_setting('test.adjustment_two'),current_setting('test.proposal_two_version')::integer+1,current_setting('test.proposal_two_hash'),'accepted',null,'c9100000-0000-4000-8000-000000000008'),'40001',null,'an acceptance cannot target a superseded or fabricated proposal version');
 select is(public.respond_to_attendance_correction(current_setting('test.adjustment_two')::uuid,current_setting('test.proposal_two_version')::integer,current_setting('test.proposal_two_hash'),'accepted',null,'c9100000-0000-4000-8000-000000000002')->>'applied','true','employee acceptance of a new Owner proposal applies the exact version');
 reset role;
-set local role service_role;
-select set_config('request.jwt.claim.role','service_role',true);
-select set_config('request.jwt.claims','{"role":"service_role"}',true);
 select is((select count(*)::integer from public.attendance_notifications where recipient_user_id='c5100000-0000-4000-8000-000000000001'
   and adjustment_id=current_setting('test.adjustment_two')::uuid and event_type in ('agreement_accepted','correction_applied')),0,
   'agreement lifecycle notifications are not delivered to an Owner whose attendance.read permission is denied');
+set local role service_role;
+select set_config('request.jwt.claim.role','service_role',true);
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
 delete from public.membership_permission_overrides where company_id='c2100000-0000-4000-8000-000000000001'
   and membership_id='c6100000-0000-4000-8000-000000000001' and permission_code='attendance.read';
 reset role;
@@ -663,9 +660,7 @@ select ok(exists(select 1 from jsonb_array_elements(public.list_supervisor_atten
     'c2100000-0000-4000-8000-000000000001',array['c3100000-0000-4000-8000-000000000001']::uuid[],'c4100000-0000-4000-8000-000000000001',20,0)->'items') item
     where item->>'id'=current_setting('test.supervisor_adjustment_v3') and not (item->>'superseded')::boolean),
   'minimal status query identifies superseded proposals and leaves only the latest version current');
-set local role service_role;
-select set_config('request.jwt.claim.role','service_role',true);
-select set_config('request.jwt.claims','{"role":"service_role"}',true);
+reset role;
 select is((select count(*)::integer from public.attendance_notifications where recipient_user_id='c5100000-0000-4000-8000-000000000001'
   and event_type='proposal_superseded' and adjustment_id in (current_setting('test.supervisor_adjustment')::uuid,current_setting('test.supervisor_adjustment_v2')::uuid)
   and source_id in (current_setting('test.supervisor_adjustment_v2')::uuid,current_setting('test.supervisor_adjustment_v3')::uuid)),2,

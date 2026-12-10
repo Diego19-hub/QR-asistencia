@@ -33,7 +33,7 @@ const summaryPayload = (employeeStatus: string, groupBy: string, limitedSeries =
   };
 };
 
-test("Centro de historial conecta filtros, gráficos, paginación y estados accesibles", async ({ page, qr }, testInfo) => {
+test("Asistencias conecta filtros, gráficos, paginación y estados accesibles", async ({ page, qr }, testInfo) => {
   await qr.signIn(page, qr.fixture("ADMIN_EMAIL"), qr.fixture("ADMIN_PASSWORD"));
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
   const summaryCalls: URL[] = [];
@@ -74,8 +74,8 @@ test("Centro de historial conecta filtros, gráficos, paginación y estados acce
   await page.goto("/admin/asistencias");
   const globalSummary = page.locator('section[aria-label="Resumen de todo el periodo filtrado"]');
   const metric = (label: string) => globalSummary.getByText(label, { exact: true }).locator("xpath=..");
-  await expect(page.getByRole("heading", { name: "Centro de historial laboral" })).toBeVisible();
-  await expect(page.getByText("Registros originales protegidos · solo lectura")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Asistencias" })).toBeVisible();
+  await expect(page.getByText("Registros protegidos", { exact: true })).toBeVisible();
   await expect.poll(async () => (await page.locator('[aria-labelledby="attendance-calendar-title"] button').evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label") ?? ""))).join(" | "))
     .toMatch(/2 posibles faltas no confirmadas.*1 ausencias justificadas.*1 excepciones autorizadas.*1 excepciones parciales.*1 incapacidades registradas.*1 días no laborables.*1 con información insuficiente y 1 contradictorios/);
   await expect(page.getByLabel("Periodo histórico")).toHaveValue("historical");
