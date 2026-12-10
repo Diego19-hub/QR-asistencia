@@ -55,10 +55,32 @@ test("sesión elegida persiste de forma segura, retoma empresa y rol, y cerrar s
   // Simulate reopening the app with only cookies that survive closing the browser.
   const reopenedContext = await browser.newContext({ storageState: { cookies, origins: [] } });
   const reopenedPage = await reopenedContext.newPage();
+  const postLogoutCookieEvents: Array<{ method: string; path: string; status: number; setCookie: Array<{ name: string; maxAge?: number; expires?: string; path?: string }> }> = [];
+  let observeLogoutResponses = false;
+  reopenedPage.on("response", async (response) => {
+    if (!observeLogoutResponses) return;
+    const request = response.request();
+    const url = new URL(response.url());
+    if (url.origin !== new URL(qr.baseUrl).origin) return;
+    const headers = await response.headersArray();
+    const setCookie = headers.filter((header) => header.name.toLowerCase() === "set-cookie").map(({ value }) => {
+      const [pair, ...attributes] = value.split(";").map((part) => part.trim());
+      const name = pair?.split("=", 1)[0] ?? "";
+      if (name !== "qr_remember_session" && !name.startsWith("sb-") && name !== "qr_active_membership_id") return null;
+      return {
+        name,
+        maxAge: attributes.find((attribute) => /^max-age=/i.test(attribute))?.split("=", 2)[1] ? Number(attributes.find((attribute) => /^max-age=/i.test(attribute))!.split("=", 2)[1]) : undefined,
+        expires: attributes.find((attribute) => /^expires=/i.test(attribute))?.slice("expires=".length),
+        path: attributes.find((attribute) => /^path=/i.test(attribute))?.slice("path=".length),
+      };
+    }).filter((cookie): cookie is NonNullable<typeof cookie> => cookie !== null);
+    if (setCookie.length) postLogoutCookieEvents.push({ method: request.method(), path: url.pathname, status: response.status(), setCookie });
+  });
   await reopenedPage.goto(new URL("/login", qr.baseUrl).href);
   await expect(reopenedPage).toHaveURL(/\/admin(?:\?|$)/);
   await expect(reopenedPage.getByRole("main").getByText(qr.fixture("COMPANY_B_NAME"), { exact: true })).toBeVisible();
 
+  observeLogoutResponses = true;
   await reopenedPage.getByRole("button", { name: "Cerrar sesión" }).evaluate((button) => (button as HTMLButtonElement).form?.requestSubmit(button as HTMLButtonElement));
   await expect(reopenedPage).toHaveURL(/\/login(?:\?|$)/);
   const afterSignOut = await reopenedContext.cookies(qr.baseUrl.href);
@@ -68,6 +90,7 @@ test("sesión elegida persiste de forma segura, retoma empresa y rol, y cerrar s
   await reopenedPage.goto(new URL("/admin/asistencias", qr.baseUrl).href);
   await expect(reopenedPage).toHaveURL(/\/login(?:\?|$)/);
   const afterProtectedRoute = await reopenedContext.cookies(qr.baseUrl.href);
+  console.info("SANITIZED_LOGOUT_COOKIE_EVENTS", JSON.stringify(postLogoutCookieEvents));
   expect(afterProtectedRoute.some((cookie) => cookie.name === "qr_remember_session")).toBe(false);
   await reopenedContext.close();
 });
