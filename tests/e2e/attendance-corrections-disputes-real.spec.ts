@@ -1,5 +1,6 @@
 import { expect, test } from "./fixtures/qr005-test";
 import ExcelJS from "exceljs";
+import { captureQR066Evidence } from "./qr066-visual-evidence";
 
 test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su origen declarado", async ({ page, qr }, testInfo) => {
   const employeeEmail = qr.fixture("EMPLOYEE_EMAIL");
@@ -79,6 +80,7 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   await ownerForm.getByLabel("Hora de Salida").fill("17:00");
   const ownerReason = "QR-065.5 Owner presenta una propuesta separada sin evidencia original.";
   await ownerForm.getByLabel("Motivo obligatorio").fill(ownerReason);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   const ownerFormReady = {
     employee: (await employeePicker.inputValue()) === qr.fixture("EMPLOYEE_A_ID"),
     branch: (await ownerForm.getByLabel("Sucursal autorizada").inputValue()) === qr.fixture("BRANCH_A_ID"),
@@ -86,6 +88,33 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
     events: await ownerForm.getByLabel("Fecha de Entrada").isEnabled() && (await ownerForm.getByLabel("Hora de Entrada").inputValue()).length > 0 && (await ownerForm.getByLabel("Hora de Salida").inputValue()).length > 0,
   };
   expect(Object.values(ownerFormReady).every(Boolean)).toBe(true);
+  const submitProposal = ownerForm.getByRole("button", { name: "Revisar y enviar propuesta" });
+  await ownerForm.getByLabel("Motivo obligatorio").focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(submitProposal).toBeFocused();
+  const focusStyle = await submitProposal.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { outlineWidth: Number.parseFloat(style.outlineWidth), outlineStyle: style.outlineStyle };
+  });
+  expect(focusStyle).toMatchObject({ outlineWidth: 3, outlineStyle: "solid" });
+  const contrastRatio = await submitProposal.evaluate((element) => {
+    const channels = (value: string) => value.match(/[\d.]+/g)?.slice(0, 3).map(Number) ?? [];
+    const [foregroundRed, foregroundGreen, foregroundBlue] = channels(getComputedStyle(element).color);
+    const [backgroundRed, backgroundGreen, backgroundBlue] = channels(getComputedStyle(element).backgroundColor);
+    const luminance = (red: number, green: number, blue: number) => {
+      const linear = [red, green, blue].map((channel) => {
+        const normalized = channel / 255;
+        return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * linear[0]! + 0.7152 * linear[1]! + 0.0722 * linear[2]!;
+    };
+    const foreground = luminance(foregroundRed!, foregroundGreen!, foregroundBlue!);
+    const background = luminance(backgroundRed!, backgroundGreen!, backgroundBlue!);
+    return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+  });
+  expect(contrastRatio).toBeGreaterThanOrEqual(4.5);
+  await captureQR066Evidence(page, "owner-attendance-correction-review");
   const ownerProposalPromise = page.waitForResponse((response) => response.url().includes("/api/attendance/adjustments?") && response.request().method() === "POST");
   page.once("dialog", (dialog) => void dialog.accept());
   await ownerForm.getByRole("button", { name: "Revisar y enviar propuesta" }).click();
@@ -293,6 +322,7 @@ test("QR-065.7 presenta propuesta en horas laborales locales y calcula una salid
   await form.getByRole("button", { name: "Calcular hora de salida" }).click();
   await expect(form.getByText(/Salida calculada:.*19:55/)).toBeVisible();
   await expect(preview.getByText("10 h 00 min", { exact: true })).toBeVisible();
+  await captureQR066Evidence(page, "shared-calculator-mobile");
   expect(Date.now() - preparationStartedAt).toBeLessThan(30_000);
   const advanced = form.getByText("Ver evidencia original detallada", { exact: true });
   await advanced.click();
@@ -361,6 +391,8 @@ test("QR-065.7 presenta propuesta en horas laborales locales y calcula una salid
   const correctionCard = ownerPanel.locator("article").filter({ hasText: reason });
   await expect(correctionCard).toBeVisible();
   await expect(correctionCard).toContainText(/No se ha aplicado|no se ha aplicado|pendiente/i);
+  await ownerPage.setViewportSize({ width: 1440, height: 1000 });
+  await captureQR066Evidence(ownerPage, "owner-agreement-review");
   ownerPage.once("dialog", (dialog) => void dialog.accept());
   const agreementPromise = ownerPage.waitForResponse((response) => response.url().endsWith(`/api/attendance/adjustments/${created.item.id}/agreement`) && response.request().method() === "POST");
   await correctionCard.getByRole("button", { name: "Aceptar horario" }).click();
@@ -533,6 +565,8 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   const ownerNotificationCenter = page.getByRole("region", { name: "Notificaciones" });
   const targetOwnerNotificationLink = ownerNotificationCenter.locator(`a[href*="notificationAdjustment=${adjustmentId}"]`);
   await expect(targetOwnerNotificationLink).toHaveCount(1);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await captureQR066Evidence(page, "owner-correction-notification");
   const targetOwnerNotification = targetOwnerNotificationLink.locator("xpath=ancestor::li[1]");
   await expect(targetOwnerNotification).toContainText("Nueva propuesta de corrección");
   await targetOwnerNotificationLink.click();
@@ -554,6 +588,8 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   expect(employeeNotificationData.unreadCount).toBeGreaterThanOrEqual(2);
   await page.getByRole("button", { name: "Notificaciones" }).click();
   const employeeNotificationsRegion = page.getByRole("region", { name: "Notificaciones" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await captureQR066Evidence(page, "employee-correction-notification");
   await expect(employeeNotificationsRegion.getByText(`${employeeNotificationData.unreadCount} sin leer`)).toBeVisible();
   await employeeNotificationsRegion.getByRole("button", { name: "Marcar leída" }).first().click();
   await expect(employeeNotificationsRegion.getByText(`${employeeNotificationData.unreadCount - 1} sin leer`)).toBeVisible();
@@ -597,6 +633,8 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await personalSession.getByLabel(/¿Qué debemos saber/).fill("Olvidé registrar la salida de esta jornada.");
   await personalSession.getByRole("button", { name: "Continuar" }).click();
   await personalSession.getByLabel(/Confirmo que revisé esta propuesta/).check();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await captureQR066Evidence(page, "employee-correction-review");
   const employeeRequestPromise = page.waitForResponse((response) => response.url().endsWith("/api/employee/adjustments") && response.request().method() === "POST");
   await personalSession.getByRole("button", { name: "Enviar solicitud" }).click();
   const employeeRequest = await employeeRequestPromise;

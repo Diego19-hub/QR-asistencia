@@ -84,6 +84,17 @@ jobs:
           QR004_CHROME_BIN: ${{ steps.setup-chrome.outputs.chrome-path }}
           QR004_CHROME_NO_SANDBOX: "1"
           CI_ARTIFACTS_DIR: ${{ runner.temp }}/qr-ci-diagnostics/e2e
+          RUNNER_TEMP: ${{ runner.temp }}
+          QR066_EVIDENCE_DIR: ${{ runner.temp }}/qr066-evidence
+          QR058_RESPONSIVE_EVIDENCE_DIR: ${{ runner.temp }}/qr066-evidence/responsive
+      - name: Upload sanitized attendance visual and responsive evidence
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qr066-visual-responsive-${{ github.run_id }}
+          path: ${{ runner.temp }}/qr066-evidence/
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload sanitized failure summary
         if: failure()
         uses: actions/upload-artifact@v4

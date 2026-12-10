@@ -1,10 +1,17 @@
 import { chmod, mkdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import type { Page, TestInfo } from "@playwright/test";
 import { expect, test } from "./fixtures/qr005-test";
 
 const viewports = [320, 375, 390, 430, 768, 1024, 1440];
 const representativeWidths = new Set([320, 375, 390, 768, 1024, 1440]);
+const evidenceScreens = new Set([
+  "owner-attendance-history-320.png", "owner-attendance-history-375.png", "owner-attendance-history-390.png",
+  "owner-attendance-history-768.png", "owner-attendance-history-1024.png", "owner-attendance-history-1440.png",
+  "owner-notifications-390.png", "owner-notifications-1440.png",
+  "employee-section-solicitudes-y-disputas-390.png", "employee-section-solicitudes-y-disputas-1440.png",
+  "employee-labor-history-390.png", "employee-labor-history-1440.png",
+]);
 const evidenceDirectory = process.env.QR058_RESPONSIVE_EVIDENCE_DIR
   ? resolve(process.env.QR058_RESPONSIVE_EVIDENCE_DIR)
   : null;
@@ -13,7 +20,13 @@ const measurements: Array<Record<string, unknown>> = [];
 async function capture(page: Page, testInfo: TestInfo, name: string) {
   const path = evidenceDirectory ? join(evidenceDirectory, `${name}.png`) : testInfo.outputPath(`${name}.png`);
   if (evidenceDirectory) {
-    if (!evidenceDirectory.startsWith("/private/tmp/qr058-responsive-evidence")) throw new Error("Responsive evidence must stay in the QR-058 temporary evidence directory.");
+    const runnerTemp = process.env.RUNNER_TEMP ? resolve(process.env.RUNNER_TEMP) : null;
+    const evidenceRoot = process.env.QR066_EVIDENCE_DIR ? resolve(process.env.QR066_EVIDENCE_DIR) : null;
+    const relativeDirectory = evidenceRoot ? relative(evidenceRoot, evidenceDirectory) : "";
+    if (!runnerTemp || !evidenceRoot || relative(runnerTemp, evidenceRoot) !== "qr066-evidence" || relativeDirectory !== "responsive") {
+      throw new Error("Responsive evidence must stay in RUNNER_TEMP/qr066-evidence/responsive.");
+    }
+    if (!evidenceScreens.has(`${name}.png`)) return;
     await mkdir(evidenceDirectory, { recursive: true, mode: 0o700 });
   }
   await page.screenshot({ path, fullPage: false, animations: "disabled" });
@@ -172,7 +185,14 @@ test("QR-058 responsive audit across authenticated roles and routes", async ({ p
           ? employeePage.locator('nav[aria-label="Navegación móvil"] button[aria-current="page"]')
           : employeePage.locator('nav[aria-label="Secciones del portal"] button[aria-current="page"]');
         await expect(activeTab).toHaveAccessibleName(label);
-        await inspectViewport(employeePage, "employee", `section-${label.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-")}`, width, testInfo);
+        await inspectViewport(
+          employeePage,
+          "employee",
+          `section-${label.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-")}`,
+          width,
+          testInfo,
+          label === "Solicitudes y disputas" && (width === 390 || width === 1440),
+        );
       }
     }
 
@@ -196,7 +216,16 @@ test("QR-058 responsive audit across authenticated roles and routes", async ({ p
 
   if (evidenceDirectory) {
     const output = join(evidenceDirectory, "responsive-measurements.json");
-    await writeFile(output, `${JSON.stringify({ viewports, surfaces: measurements }, null, 2)}\n`, { mode: 0o600 });
+    const sanitizedMeasurements = measurements.map(({ role, surface, requestedWidth, viewportWidth, documentWidth, bodyWidth, controlsOutsideViewport }) => ({
+      role,
+      surface,
+      requestedWidth,
+      viewportWidth,
+      documentWidth,
+      bodyWidth,
+      controlsOutsideViewportCount: Array.isArray(controlsOutsideViewport) ? controlsOutsideViewport.length : 0,
+    }));
+    await writeFile(output, `${JSON.stringify({ viewports, surfaces: sanitizedMeasurements }, null, 2)}\n`, { mode: 0o600 });
     await chmod(output, 0o600);
   }
   expect(measurements.length).toBeGreaterThan(100);

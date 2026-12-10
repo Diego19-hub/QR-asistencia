@@ -1803,6 +1803,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       ...(process.env.QR004_CHROME_BIN ? { QR004_CHROME_BIN: process.env.QR004_CHROME_BIN } : {}),
       ...(process.env.QR004_CHROME_NO_SANDBOX === "1" ? { QR004_CHROME_NO_SANDBOX: "1" } : {}),
       ...(process.env.QR058_RESPONSIVE_EVIDENCE_DIR ? { QR058_RESPONSIVE_EVIDENCE_DIR: process.env.QR058_RESPONSIVE_EVIDENCE_DIR } : {}),
+      ...(process.env.QR066_EVIDENCE_DIR && process.env.RUNNER_TEMP ? { QR066_EVIDENCE_DIR: process.env.QR066_EVIDENCE_DIR, RUNNER_TEMP: process.env.RUNNER_TEMP } : {}),
       ...(process.env.QR0561_EVIDENCE_DIR ? { QR0561_EVIDENCE_DIR: process.env.QR0561_EVIDENCE_DIR } : {}),
       ...(process.env.QR0657_SCREENSHOT_PATH ? { QR0657_SCREENSHOT_PATH: process.env.QR0657_SCREENSHOT_PATH } : {}),
       ...(process.env.QR0657_DESKTOP_SCREENSHOT_PATH ? { QR0657_DESKTOP_SCREENSHOT_PATH: process.env.QR0657_DESKTOP_SCREENSHOT_PATH } : {}),
