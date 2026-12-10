@@ -391,7 +391,7 @@ test("QR-065.7 presenta propuesta en horas laborales locales y calcula una salid
   await expect(correctionCard).toBeVisible();
   await expect(correctionCard).toContainText(/No se ha aplicado|no se ha aplicado|pendiente/i);
   await ownerPage.setViewportSize({ width: 1440, height: 1000 });
-  await captureQR066Evidence(ownerPage, "owner-agreement-review");
+  await captureQR066Evidence(ownerPage, "owner-agreement-review", correctionCard);
   ownerPage.once("dialog", (dialog) => void dialog.accept());
   const agreementPromise = ownerPage.waitForResponse((response) => response.url().endsWith(`/api/attendance/adjustments/${created.item.id}/agreement`) && response.request().method() === "POST");
   await correctionCard.getByRole("button", { name: "Aceptar horario" }).click();

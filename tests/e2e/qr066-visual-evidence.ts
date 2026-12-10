@@ -1,6 +1,6 @@
 import { chmod, mkdir } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 const evidenceNames = new Set([
   "owner-attendance-correction-review.png",
@@ -25,7 +25,7 @@ function evidenceDirectory() {
   return directory;
 }
 
-export async function captureQR066Evidence(page: Page, name: string) {
+export async function captureQR066Evidence(page: Page, name: string, target?: Locator) {
   const directory = evidenceDirectory();
   if (!directory) return;
   const fileName = `${name}.png`;
@@ -35,7 +35,8 @@ export async function captureQR066Evidence(page: Page, name: string) {
   const path = resolve(directory, fileName);
   const relativePath = relative(directory, path);
   if (isAbsolute(relativePath) || relativePath.startsWith(`..${sep}`)) throw new Error("QR-066 evidence path escaped its allowlisted directory.");
-  await page.screenshot({
+  const screenshotTarget = target ?? page;
+  await screenshotTarget.screenshot({
     path,
     fullPage: false,
     animations: "disabled",
