@@ -1,7 +1,7 @@
 -- Authenticated worker disputes: identity, append-only statements, RLS and audit.
 -- Run only in the repository's disposable local Supabase runner.
 BEGIN;
-SELECT plan(62);
+SELECT plan(65);
 
 SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid='public.attendance_disputes'::regclass),'disputes have RLS enabled');
 SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid='public.attendance_dispute_statements'::regclass),'dispute statements have RLS enabled');
@@ -27,6 +27,10 @@ SELECT ok(has_table_privilege('authenticated','public.attendance_notifications',
   AND NOT has_table_privilege('authenticated','public.attendance_notifications','INSERT,DELETE'),'authenticated can read and update but cannot insert or delete notifications');
 SELECT ok(EXISTS(SELECT 1 FROM pg_indexes WHERE schemaname='public' AND tablename='attendance_notifications'
   AND indexdef LIKE '%UNIQUE%' AND indexdef LIKE '%recipient_user_id%' AND indexdef LIKE '%source_id%'),'notification source uniqueness prevents duplicate delivery');
+SELECT ok((SELECT pg_get_constraintdef(oid) LIKE '%agreement_accepted%' AND pg_get_constraintdef(oid) LIKE '%agreement_rejected%'
+  AND pg_get_constraintdef(oid) LIKE '%correction_applied%' AND pg_get_constraintdef(oid) LIKE '%proposal_superseded%'
+  FROM pg_constraint WHERE conrelid='public.attendance_notifications'::regclass AND conname='attendance_notifications_event_type_check'),
+  'existing notification event contract includes agreement lifecycle states');
 SELECT ok(NOT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='attendance_notifications'
   AND column_name IN ('statement','reason','proposed_events','secret')),'notification rows do not duplicate statements, reasons, proposals or secrets');
 SET LOCAL ROLE anon;
@@ -141,6 +145,10 @@ SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"b5100000-
 SELECT ok(public.get_attendance_dispute(current_setting('test.dispute_adjustment_id')::uuid)->'dispute' = 'null'::jsonb
   AND public.get_attendance_dispute(current_setting('test.dispute_adjustment_id')::uuid)->'evidence'->'original_values'->'events'->0->>'event_type'='clock_in',
   'worker can consult their own correction and original evidence before deciding to dispute');
+SELECT ok(public.get_attendance_dispute(current_setting('test.dispute_adjustment_id')::uuid)->'agreement'->>'proposalVersion' IS NOT NULL
+  AND public.get_attendance_dispute(current_setting('test.dispute_adjustment_id')::uuid)->'agreement'->>'proposalHash' IS NOT NULL
+  AND public.get_attendance_dispute(current_setting('test.dispute_adjustment_id')::uuid)->'agreement'->>'superseded'='false',
+  'authorized detail includes current agreement version and superseded state before the employee responds');
 SELECT is((SELECT count(*)::integer FROM public.attendance_notifications WHERE event_type='request_created'),1,'worker inbox exposes only their own request notification');
 SELECT lives_ok($$UPDATE public.attendance_notifications SET read_at=clock_timestamp() WHERE event_type='request_created' AND read_at IS NULL$$,'worker can mark their own notification as read');
 SELECT ok((SELECT read_at IS NOT NULL FROM public.attendance_notifications WHERE recipient_user_id=(select auth.uid()) AND event_type='request_created'),'worker read status is stored');
@@ -149,6 +157,8 @@ SELECT is((SELECT count(*)::integer FROM attempted),0,'worker cannot update anot
 SELECT ok((public.list_my_attendance_adjustments('b2100000-0000-4000-8000-000000000001',20,0)->>'total')::integer=1
   AND public.list_my_attendance_adjustments('b2100000-0000-4000-8000-000000000001',20,0)->'items'->0->>'adjustmentId'=current_setting('test.dispute_adjustment_id'),
   'worker lists the own linked adjustment without supplying an employee identifier');
+SELECT is(public.list_my_attendance_adjustments('b2100000-0000-4000-8000-000000000001',20,0)->'items'->0->'agreement'->>'superseded','false',
+  'employee agreement list returns the current-version marker');
 SELECT ok((public.list_my_attendance_adjustments('b2100000-0000-4000-8000-000000000002',20,0)->>'total')::integer=0
   AND jsonb_array_length(public.list_my_attendance_adjustments('b2100000-0000-4000-8000-000000000002',20,0)->'items')=0,
   'requesting another company returns no adjustments even when company id is supplied');

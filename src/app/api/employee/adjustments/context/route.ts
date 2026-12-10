@@ -1,5 +1,6 @@
 import { resolveOwnHistoryScope } from "@/lib/employee/own-history-scope";
 import { isCalendarDate } from "@/lib/attendance/history-period";
+import { loadAssignedCorrectionSchedule } from "@/lib/attendance/assigned-correction-schedule";
 
 function failure(code: string, message: string, status: number) {
   return Response.json({ error: { code, message } }, { status, headers: { "Cache-Control": "no-store, private", "Referrer-Policy": "no-referrer" } });
@@ -14,17 +15,14 @@ export async function GET(request: Request) {
     return failure("invalid_correction_context", "Selecciona una fecha laboral válida.", 400);
   }
 
-  const { data: assignments, error: assignmentError } = await scope.supabase.from("schedule_assignments")
-    .select("branch_id,timezone,starts_on,ends_on")
-    .eq("company_id", scope.companyId).eq("employee_id", scope.employeeId)
-    .lte("starts_on", workDate).or(`ends_on.is.null,ends_on.gte.${workDate}`).limit(2);
-  if (assignmentError) return failure("correction_context_unavailable", "No fue posible determinar la zona horaria de esa jornada.", 503);
-  if ((assignments ?? []).length > 1) return failure("correction_context_ambiguous", "Hay asignaciones laborales superpuestas para esa fecha; solicita revisión antes de proponer movimientos.", 409);
+  const schedule = await loadAssignedCorrectionSchedule(scope.supabase, scope.companyId, scope.employeeId, workDate);
+  if (schedule.status === "unavailable") return failure("correction_context_unavailable", "No fue posible consultar el horario histórico de esa jornada.", 503);
+  if (schedule.status === "ambiguous") return failure("correction_context_ambiguous", "Hay asignaciones laborales superpuestas para esa fecha; solicita revisión antes de proponer movimientos.", 409);
 
-  let branchId = assignments?.[0]?.branch_id ?? null;
-  let timezone = assignments?.[0]?.timezone ?? null;
-  const timezoneSource: "historical_assignment" | "current_branch_unverified" = assignments?.length ? "historical_assignment" : "current_branch_unverified";
-  if (assignments?.length && !timezone) return failure("correction_context_missing", "La asignación histórica no conserva una zona horaria y no se puede preparar esta propuesta con seguridad.", 409);
+  let branchId = schedule.assignment?.branchId ?? null;
+  let timezone = schedule.assignment?.timezone ?? null;
+  const timezoneSource: "historical_assignment" | "current_branch_unverified" = schedule.assignment ? "historical_assignment" : "current_branch_unverified";
+  if (schedule.assignment && !timezone) return failure("correction_context_missing", "La asignación histórica no conserva una zona horaria y no se puede preparar esta propuesta con seguridad.", 409);
   if (!branchId) {
     const { data: employee, error: employeeError } = await scope.supabase.from("employees").select("branch_id")
       .eq("company_id", scope.companyId).eq("id", scope.employeeId).maybeSingle();
@@ -41,5 +39,5 @@ export async function GET(request: Request) {
   try { new Intl.DateTimeFormat("es-MX", { timeZone: timezone }); }
   catch { return failure("correction_context_invalid", "La zona horaria laboral no es válida.", 503); }
 
-  return Response.json({ workDate, timezone, timezoneSource }, { headers: { "Cache-Control": "no-store, private", "Referrer-Policy": "no-referrer" } });
+  return Response.json({ workDate, timezone, timezoneSource, scheduleReference: schedule.reference }, { headers: { "Cache-Control": "no-store, private", "Referrer-Policy": "no-referrer" } });
 }

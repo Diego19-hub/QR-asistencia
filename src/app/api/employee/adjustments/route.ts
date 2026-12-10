@@ -30,7 +30,23 @@ export async function GET(request: Request) {
   if (error?.code === "42501") return failure("employee_required", "El portal requiere una membresía de empleado activa vinculada a tu identidad.", 403);
   if (error?.code === "22023") return failure("invalid_adjustment_query", "La consulta no es válida.", 400);
   if (error) return failure("adjustment_list_failed", "No fue posible consultar tus solicitudes.", 503);
-  return Response.json({ ...(data as Record<string, unknown>), page, pages: Math.ceil(Number((data as { total?: number } | null)?.total ?? 0) / 20) }, { headers: { "Cache-Control": "no-store, private", "Referrer-Policy": "no-referrer" } });
+  const result = data as { items?: Array<Record<string, unknown>>; total?: number } | null;
+  const items = result?.items ?? [];
+  const branchIds = [...new Set(items.map((item) => {
+    const evidence = item.evidence as { original_values?: { session?: { branch_id?: unknown } } } | undefined;
+    return evidence?.original_values?.session?.branch_id;
+  }).filter((value): value is string => typeof value === "string"))];
+  const branchNames = new Map<string, string>();
+  if (branchIds.length) {
+    const { data: branches } = await supabase.from("branches").select("id,name").in("id", branchIds);
+    for (const branch of branches ?? []) branchNames.set(branch.id, branch.name);
+  }
+  const enrichedItems = items.map((item) => {
+    const evidence = item.evidence as { original_values?: { session?: { branch_id?: unknown } } } | undefined;
+    const branchId = evidence?.original_values?.session?.branch_id;
+    return { ...item, branchName: typeof branchId === "string" ? branchNames.get(branchId) ?? null : null };
+  });
+  return Response.json({ ...result, items: enrichedItems, page, pages: Math.ceil(Number(result?.total ?? 0) / 20) }, { headers: { "Cache-Control": "no-store, private", "Referrer-Policy": "no-referrer" } });
 }
 
 const sessionRequestSchema = z.object({

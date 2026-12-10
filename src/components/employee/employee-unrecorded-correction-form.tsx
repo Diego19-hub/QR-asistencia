@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { AttendanceCorrectionEventsEditor, type CorrectionEvent, type CorrectionScenario } from "@/components/attendance/attendance-correction-events-editor";
+import type { CorrectionScheduleReference } from "@/lib/attendance/correction-preparation";
 
 export function EmployeeUnrecordedCorrectionForm({ today, timezone }: { today: string; timezone: string }) {
   const [open, setOpen] = useState(false);
@@ -15,6 +16,7 @@ export function EmployeeUnrecordedCorrectionForm({ today, timezone }: { today: s
   ]);
   const [scenario, setScenario] = useState<CorrectionScenario>("no_recorded_day");
   const [laborTimezone, setLaborTimezone] = useState(timezone);
+  const [scheduleReference, setScheduleReference] = useState<CorrectionScheduleReference | null>(null);
   const [timezoneSource, setTimezoneSource] = useState<"historical_assignment" | "current_branch_unverified">("current_branch_unverified");
   const [contextLoading, setContextLoading] = useState(false);
   const [contextError, setContextError] = useState("");
@@ -29,13 +31,13 @@ export function EmployeeUnrecordedCorrectionForm({ today, timezone }: { today: s
 
   async function loadLaborContext(date: string) {
     const request = ++contextRequest.current;
-    if (!date) { setContextError(""); setContextLoading(false); setTimezoneSource("current_branch_unverified"); return; }
-    setContextLoading(true); setContextError("");
+    if (!date) { setContextError(""); setContextLoading(false); setTimezoneSource("current_branch_unverified"); setScheduleReference(null); return; }
+    setContextLoading(true); setContextError(""); setScheduleReference(null);
     try {
       const response = await fetch(`/api/employee/adjustments/context?workDate=${encodeURIComponent(date)}`, { cache: "no-store" });
-      const body = await response.json() as { timezone?: string; timezoneSource?: "historical_assignment" | "current_branch_unverified"; error?: { message?: string } };
+      const body = await response.json() as { timezone?: string; timezoneSource?: "historical_assignment" | "current_branch_unverified"; scheduleReference?: CorrectionScheduleReference | null; error?: { message?: string } };
       if (!response.ok || !body.timezone) throw new Error(body.error?.message ?? "No fue posible cargar la zona horaria laboral.");
-      if (request === contextRequest.current) { setLaborTimezone(body.timezone); setTimezoneSource(body.timezoneSource ?? "current_branch_unverified"); }
+      if (request === contextRequest.current) { setLaborTimezone(body.timezone); setTimezoneSource(body.timezoneSource ?? "current_branch_unverified"); setScheduleReference(body.scheduleReference ?? null); }
     } catch (cause) {
       if (request === contextRequest.current) setContextError(cause instanceof Error ? cause.message : "No fue posible cargar la zona horaria laboral.");
     } finally {
@@ -69,7 +71,7 @@ export function EmployeeUnrecordedCorrectionForm({ today, timezone }: { today: s
     finally { setBusy(false); }
   }
 
-  return <details className="rounded-xl border border-amber-200 bg-amber-50/60 p-4" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+  return <details id="employee-unrecorded-correction" className="rounded-xl border border-amber-200 bg-amber-50/60 p-4" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary className="cursor-pointer text-sm font-semibold text-amber-950">Solicitar una jornada de un día sin registro original</summary>
     {message ? <p role="status" className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950">{message}</p> : null}
     {error ? <p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900">{error}</p> : null}
@@ -79,7 +81,7 @@ export function EmployeeUnrecordedCorrectionForm({ today, timezone }: { today: s
       {contextLoading ? <p role="status" className="text-xs text-slate-600">Consultando zona horaria laboral…</p> : null}
       {contextError ? <p role="alert" className="text-xs text-rose-700">{contextError}</p> : null}
       {!contextLoading && !contextError && workDate && timezoneSource !== "historical_assignment" ? <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">No se conservó una asignación histórica para esta fecha. La hora se interpretará con la zona actual de la sucursal ({activeTimezone}), sin afirmar que esté verificada para ese día.</p> : null}
-      <AttendanceCorrectionEventsEditor events={events} onChange={updateEvents} idPrefix="employee-no-source" resetKey={`${workDate}:${activeTimezone}`} timeZone={activeTimezone} workDate={workDate || today} scenario={scenario} onScenarioChange={setScenario} originalEvents={[]} allowNoRecord showScenario={false} disabled={contextLoading || Boolean(contextError)} />
+      <AttendanceCorrectionEventsEditor events={events} onChange={updateEvents} idPrefix="employee-no-source" resetKey={`${workDate}:${activeTimezone}`} timeZone={activeTimezone} workDate={workDate || today} scenario={scenario} onScenarioChange={setScenario} originalEvents={[]} allowNoRecord showScenario={false} disabled={contextLoading || Boolean(contextError)} scheduleReferenceData={scheduleReference} enablePreparationModes />
       <label className="block text-xs font-semibold text-slate-700">Motivo obligatorio<textarea minLength={5} maxLength={2000} value={reason} onChange={(event) => { setReason(event.target.value); setRequestId(""); }} className="mt-1 min-h-20 w-full rounded-lg border border-slate-300 bg-white p-3 text-sm" /></label>
       <label className="block text-xs font-semibold text-slate-700">Evidencia disponible (opcional)<textarea maxLength={2000} value={evidenceSummary} onChange={(event) => { setEvidenceSummary(event.target.value); setRequestId(""); }} className="mt-1 min-h-16 w-full rounded-lg border border-slate-300 bg-white p-3 text-sm" placeholder="Describe únicamente referencias disponibles." /></label>
       <button type="button" disabled={busy || contextLoading || Boolean(contextError) || !workDate || reason.trim().length < 5 || !events.every((event) => /(?:Z|[+-]\d{2}:\d{2})$/.test(event.occurred_at) && !Number.isNaN(Date.parse(event.occurred_at)))} onClick={() => void submit()} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[#14264a] px-4 text-xs font-semibold text-white disabled:opacity-50">{busy ? "Enviando…" : <><Send size={14} />Enviar para acuerdo</>}</button>

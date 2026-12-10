@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { createClient } from "@/lib/supabase/server";
+import { dedupeAttendanceNotifications, getAttendanceNotificationHref, presentAttendanceNotification } from "@/lib/attendance/notification-presentation";
 
 export const runtime = "nodejs";
 const pageSchema = z.coerce.number().int().min(1).max(10000).default(1);
@@ -23,16 +24,70 @@ export async function GET(request: Request) {
     .order("created_at", { ascending: false }).order("id", { ascending: false })
     .range(start, start + pageSize.data - 1);
   if (filter === "unread") query = query.is("read_at", null);
-  const [result, unreadResult] = await Promise.all([
+  const [result, unreadResult, memberships] = await Promise.all([
     query,
     supabase.from("attendance_notifications").select("id", { count: "exact", head: true }).is("read_at", null),
+    supabase.from("company_memberships").select("company_id,role").eq("user_id", auth.user.id).eq("active", true),
   ]);
-  if (result.error || unreadResult.error) return error("notifications_unavailable", "No fue posible cargar notificaciones autorizadas.", 503);
-  const items = (result.data ?? []).map(({ required_permission, ...item }) => ({ ...item,
-    href: required_permission === "employee.self"
-      ? `/mi-qr?tab=correcciones&adjustmentId=${encodeURIComponent(item.adjustment_id)}#employee-adjustments-title`
-      : `/admin/asistencias?companyId=${encodeURIComponent(item.company_id)}&notificationAdjustment=${encodeURIComponent(item.adjustment_id)}#attendance-corrections-title`,
-  }));
+  if (result.error || unreadResult.error || memberships.error) return error("notifications_unavailable", "No fue posible cargar notificaciones autorizadas.", 503);
+  const rows = dedupeAttendanceNotifications(result.data ?? []);
+  const adjustmentIds = [...new Set(rows.map((item) => item.adjustment_id))];
+  const [responses, resolutions, supersededEvents] = adjustmentIds.length ? await Promise.all([
+    supabase.from("attendance_correction_responses").select("adjustment_id,party,decision,proposal_version")
+      .in("adjustment_id", adjustmentIds),
+    supabase.from("attendance_correction_resolutions").select("adjustment_id").in("adjustment_id", adjustmentIds),
+    supabase.from("attendance_notifications").select("adjustment_id").in("adjustment_id", adjustmentIds).eq("event_type", "proposal_superseded"),
+  ]) : [
+    { data: [], error: null }, { data: [], error: null }, { data: [], error: null },
+  ];
+  if (responses.error || resolutions.error || supersededEvents.error) return error("notifications_unavailable", "No fue posible cargar el estado autorizado de las propuestas.", 503);
+  const supersededIds = new Set((supersededEvents.data ?? []).map((event) => event.adjustment_id));
+  const roleByCompany = new Map((memberships.data ?? []).map((membership) => [membership.company_id, membership.role]));
+  const managementCompanyIds = [...new Set(rows.filter((item) => {
+    const role = roleByCompany.get(item.company_id);
+    return role === "owner" || role === "admin" || role === "supervisor";
+  }).map((item) => item.company_id))];
+  if (managementCompanyIds.length && adjustmentIds.length) {
+    const adjustments = await supabase.from("attendance_adjustments").select("id,company_id,session_id,proposal_version")
+      .in("id", adjustmentIds).in("company_id", managementCompanyIds);
+    if (adjustments.error) return error("notifications_unavailable", "No fue posible actualizar el estado de las propuestas autorizadas.", 503);
+    const sessions = [...new Set((adjustments.data ?? []).map((item) => item.session_id))];
+    const companies = [...new Set((adjustments.data ?? []).map((item) => item.company_id))];
+    if (sessions.length) {
+      const versions = await supabase.from("attendance_adjustments").select("company_id,session_id,proposal_version")
+        .in("company_id", companies).in("session_id", sessions);
+      if (versions.error) return error("notifications_unavailable", "No fue posible actualizar el estado de las propuestas autorizadas.", 503);
+      const latestVersion = new Map<string, number>();
+      for (const version of versions.data ?? []) {
+        const key = `${version.company_id}:${version.session_id}`;
+        latestVersion.set(key, Math.max(latestVersion.get(key) ?? 0, version.proposal_version));
+      }
+      for (const item of adjustments.data ?? []) {
+        if ((latestVersion.get(`${item.company_id}:${item.session_id}`) ?? item.proposal_version) > item.proposal_version) supersededIds.add(item.id);
+      }
+    }
+  }
+  const responseByAdjustment = new Map<string, Array<{ party: "owner" | "employee"; decision: "accepted" | "rejected" }>>();
+  for (const response of responses.data ?? []) {
+    if (response.party !== "owner" && response.party !== "employee") continue;
+    if (response.decision !== "accepted" && response.decision !== "rejected") continue;
+    const current = responseByAdjustment.get(response.adjustment_id) ?? [];
+    current.push({ party: response.party, decision: response.decision });
+    responseByAdjustment.set(response.adjustment_id, current);
+  }
+  const appliedIds = new Set((resolutions.data ?? []).map((resolution) => resolution.adjustment_id));
+  const items = rows.map(({ required_permission, ...item }) => {
+    const role = roleByCompany.get(item.company_id);
+    const event = item.event_type as Parameters<typeof presentAttendanceNotification>[0]["event"];
+    const presentation = presentAttendanceNotification({ event,
+      role: role === "owner" || role === "admin" || role === "supervisor" || role === "employee" ? role : "unknown",
+      responses: responseByAdjustment.get(item.adjustment_id) ?? [],
+      applied: appliedIds.has(item.adjustment_id),
+      superseded: item.event_type === "proposal_superseded" || supersededIds.has(item.adjustment_id),
+    });
+    return { ...item, ...presentation,
+    href: getAttendanceNotificationHref({ employee: required_permission === "employee.self", companyId: item.company_id, adjustmentId: item.adjustment_id }),
+  }; });
   return Response.json({ items, page: page.data, pageSize: pageSize.data, total: result.count ?? 0,
     unreadCount: unreadResult.count ?? 0, pages: Math.ceil((result.count ?? 0) / pageSize.data) },
   { headers: { "Cache-Control": "no-store, private", "Referrer-Policy": "no-referrer" } });

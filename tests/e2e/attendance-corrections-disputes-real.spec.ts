@@ -234,6 +234,11 @@ test("QR-065.4 acuerdo bilateral aplica una versión exacta y conserva evidencia
   expect(after?.correctionApplied).toBe(true);
   expect(after?.events).toEqual(rawEvents);
   expect(after?.effectiveEvents.find((event) => event.event_type === "clock_out")?.occurred_at).toBe(proposalEvents.find((event) => event.event_type === "clock_out")?.occurred_at);
+  const lifecycleNotifications = await employeePage.request.get(new URL("/api/attendance/notifications?filter=all&pageSize=50", qr.baseUrl).toString());
+  expect(lifecycleNotifications.status()).toBe(200);
+  const lifecycleNotificationData = await lifecycleNotifications.json() as { items: Array<{ adjustment_id: string; event_type: string }> };
+  expect(lifecycleNotificationData.items.filter((item) => item.adjustment_id === submitted.item.id).map((item) => item.event_type).sort())
+    .toEqual(["agreement_accepted", "correction_applied"]);
   await employeePage.getByRole("button", { name: "Historial laboral" }).click();
   const sessionDateLabel = new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${before!.local_work_date}T12:00:00Z`));
   const correctedCard = employeePage.locator("article:visible").filter({ hasText: sessionDateLabel }).filter({ hasText: "Corrección aplicada · proyección vigente" });

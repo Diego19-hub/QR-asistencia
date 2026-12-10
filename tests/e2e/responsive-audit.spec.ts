@@ -3,8 +3,8 @@ import { join, resolve } from "node:path";
 import type { Page, TestInfo } from "@playwright/test";
 import { expect, test } from "./fixtures/qr005-test";
 
-const viewports = [320, 375, 390, 430, 768, 1440];
-const representativeWidths = new Set([320, 390, 768, 1440]);
+const viewports = [320, 375, 390, 430, 768, 1024, 1440];
+const representativeWidths = new Set([320, 375, 390, 768, 1024, 1440]);
 const evidenceDirectory = process.env.QR058_RESPONSIVE_EVIDENCE_DIR
   ? resolve(process.env.QR058_RESPONSIVE_EVIDENCE_DIR)
   : null;
@@ -95,7 +95,8 @@ test("QR-058 responsive audit across authenticated roles and routes", async ({ p
   for (const [surface, route] of ownerRoutes) {
     await page.goto(route);
     await expect(page.locator("main").last(), `Owner route ${route} must render its authenticated main surface`).toBeVisible({ timeout: 20_000 });
-    for (const width of viewports) await inspectViewport(page, "owner", surface, width, testInfo, surface === "dashboard");
+    for (const width of viewports) await inspectViewport(page, "owner", surface, width, testInfo,
+      surface === "dashboard" || surface === "attendance-history" || surface === "notifications");
   }
 
   await page.goto("/admin/empleados");

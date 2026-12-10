@@ -1,6 +1,6 @@
 -- QR-065.4/.5 bilateral agreement, versioning and projections. Synthetic/local only.
 begin;
-select plan(103);
+select plan(107);
 
 select ok((select application_enabled=false from private.attendance_correction_feature_config where singleton), 'application remains disabled by default');
 select ok(not has_table_privilege('authenticated','private.attendance_correction_feature_config','INSERT,UPDATE,DELETE')
@@ -131,14 +131,22 @@ set local role authenticated;
 select set_config('request.jwt.claim.role','authenticated',true);
 select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000001',true);
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000001"}',true);
-select is(public.respond_to_attendance_correction(current_setting('test.adjustment_one')::uuid,current_setting('test.proposal_one_version')::integer,current_setting('test.proposal_one_hash'),'accepted',null,'c9100000-0000-4000-8000-000000000001')->>'applied','false','Owner acceptance is recorded but does not apply while the feature flag is off');
+select is(public.respond_to_attendance_correction(current_setting('test.adjustment_one')::uuid,current_setting('test.proposal_one_version')::integer,current_setting('test.proposal_one_hash'),'accepted',null,current_setting('test.adjustment_one')::uuid)->>'applied','false','Owner acceptance is recorded but does not apply while the feature flag is off, even when its idempotency key matches the adjustment id');
 reset role;
 select is((select count(*)::integer from public.attendance_correction_resolutions),0,'off-state owner consent creates no labor projection');
 update private.attendance_correction_feature_config set application_enabled=true where singleton;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000001',true);
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000001"}',true);
-select is(public.respond_to_attendance_correction(current_setting('test.adjustment_one')::uuid,current_setting('test.proposal_one_version')::integer,current_setting('test.proposal_one_hash'),'accepted',null,'c9100000-0000-4000-8000-000000000001')->>'applied','true','idempotent retry applies the same exact proposal after local enablement');
+select is(public.respond_to_attendance_correction(current_setting('test.adjustment_one')::uuid,current_setting('test.proposal_one_version')::integer,current_setting('test.proposal_one_hash'),'accepted',null,current_setting('test.adjustment_one')::uuid)->>'applied','true','idempotent retry applies the same exact proposal after local enablement');
+reset role;
+set local role service_role;
+select set_config('request.jwt.claim.role','service_role',true);
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+select is((select count(*)::integer from public.attendance_notifications where adjustment_id=current_setting('test.adjustment_one')::uuid and event_type='agreement_accepted'),1,
+  'counterparty response notification is delivered when its caller-selected idempotency key equals the adjustment id and retry is deduplicated');
+select is((select count(*)::integer from public.attendance_notifications where adjustment_id=current_setting('test.adjustment_one')::uuid and event_type='correction_applied'),1,
+  'application creates one distinct notification when the resolution is inserted');
 reset role;
 select is((select resolution_version from public.attendance_correction_resolutions where adjustment_id=current_setting('test.adjustment_one')::uuid),1,'first accepted agreement creates resolution version one');
 select is((select to_jsonb(s)::text from public.attendance_sessions s where s.id='c8200000-0000-4000-8000-000000000001'),current_setting('test.raw_session'),'application did not rewrite original session row');
@@ -224,11 +232,26 @@ select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000001'
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000001"}',true);
 select is(public.respond_to_attendance_correction(current_setting('test.adjustment_two')::uuid,current_setting('test.proposal_two_version')::integer,current_setting('test.proposal_two_hash'),'accepted',null,'c9100000-0000-4000-8000-000000000007')->>'applied','false','Owner proposer cannot apply their own proposal without the employee response');
 reset role;
+set local role service_role;
+select set_config('request.jwt.claim.role','service_role',true);
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+insert into public.membership_permission_overrides(company_id,membership_id,permission_code,allowed)
+values('c2100000-0000-4000-8000-000000000001','c6100000-0000-4000-8000-000000000001','attendance.read',false);
+reset role;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000002',true);
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000002"}',true);
 select throws_ok(format('select public.respond_to_attendance_correction(%L,%s,%L,%L,%L,%L)',current_setting('test.adjustment_two'),current_setting('test.proposal_two_version')::integer+1,current_setting('test.proposal_two_hash'),'accepted',null,'c9100000-0000-4000-8000-000000000008'),'40001',null,'an acceptance cannot target a superseded or fabricated proposal version');
 select is(public.respond_to_attendance_correction(current_setting('test.adjustment_two')::uuid,current_setting('test.proposal_two_version')::integer,current_setting('test.proposal_two_hash'),'accepted',null,'c9100000-0000-4000-8000-000000000002')->>'applied','true','employee acceptance of a new Owner proposal applies the exact version');
+reset role;
+set local role service_role;
+select set_config('request.jwt.claim.role','service_role',true);
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+select is((select count(*)::integer from public.attendance_notifications where recipient_user_id='c5100000-0000-4000-8000-000000000001'
+  and adjustment_id=current_setting('test.adjustment_two')::uuid and event_type in ('agreement_accepted','correction_applied')),0,
+  'agreement lifecycle notifications are not delivered to an Owner whose attendance.read permission is denied');
+delete from public.membership_permission_overrides where company_id='c2100000-0000-4000-8000-000000000001'
+  and membership_id='c6100000-0000-4000-8000-000000000001' and permission_code='attendance.read';
 reset role;
 select is((select resolution_version from public.attendance_correction_resolutions where adjustment_id=current_setting('test.adjustment_two')::uuid),2,'reversal is a second append-only resolution version');
 select ok((select t.ended_at=e.occurred_at and t.resolution_version=2 from public.attendance_session_totals t join public.attendance_events e on e.session_id=t.session_id and e.event_type='clock_out' where t.session_id='c8200000-0000-4000-8000-000000000001'),'new version can restore the original value without overwriting version one');
@@ -640,6 +663,13 @@ select ok(exists(select 1 from jsonb_array_elements(public.list_supervisor_atten
     'c2100000-0000-4000-8000-000000000001',array['c3100000-0000-4000-8000-000000000001']::uuid[],'c4100000-0000-4000-8000-000000000001',20,0)->'items') item
     where item->>'id'=current_setting('test.supervisor_adjustment_v3') and not (item->>'superseded')::boolean),
   'minimal status query identifies superseded proposals and leaves only the latest version current');
+set local role service_role;
+select set_config('request.jwt.claim.role','service_role',true);
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+select is((select count(*)::integer from public.attendance_notifications where recipient_user_id='c5100000-0000-4000-8000-000000000001'
+  and event_type='proposal_superseded' and adjustment_id in (current_setting('test.supervisor_adjustment')::uuid,current_setting('test.supervisor_adjustment_v2')::uuid)
+  and source_id in (current_setting('test.supervisor_adjustment_v2')::uuid,current_setting('test.supervisor_adjustment_v3')::uuid)),2,
+  'each new proposal version delivers one deduplicated notification to the affected Owner for its immediately prior version');
 reset role;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000001',true);

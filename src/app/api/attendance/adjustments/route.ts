@@ -89,7 +89,7 @@ export async function GET(request: Request) {
   const currentRows = rows ?? [];
   const ids = [...new Set(currentRows.map((row) => row.session_id))];
   const employeeIds = [...new Set(currentRows.map((row) => row.employee_id))];
-  const [sessionsResult, employeesResult, details, responsesResult, resolutionsResult] = await Promise.all([
+  const [sessionsResult, employeesResult, details, responsesResult, resolutionsResult, versionsResult] = await Promise.all([
     ids.length ? scope.supabase.from("attendance_sessions").select("id,branch_id,local_work_date,timezone,origin_kind,correction_evidence_summary").eq("company_id", scope.company.companyId).in("id", ids) : Promise.resolve({ data: [], error: null }),
     employeeIds.length ? scope.supabase.from("employees").select("id,employee_number,first_name,last_name").eq("company_id", scope.company.companyId).in("id", employeeIds) : Promise.resolve({ data: [], error: null }),
     Promise.all(currentRows.map(async (row) => {
@@ -98,11 +98,14 @@ export async function GET(request: Request) {
     })),
     ids.length ? scope.supabase.from("attendance_correction_responses").select("id,adjustment_id,proposal_version,proposal_hash,party,decision,reason,created_at").eq("company_id", scope.company.companyId).in("adjustment_id", currentRows.map((row) => row.id)).order("created_at") : Promise.resolve({ data: [], error: null }),
     ids.length ? scope.supabase.from("attendance_correction_resolutions").select("id,adjustment_id,session_id,resolution_version,proposal_version,proposal_hash,base_resolution_id,impact_classification,applied_at").eq("company_id", scope.company.companyId).in("adjustment_id", currentRows.map((row) => row.id)) : Promise.resolve({ data: [], error: null }),
+    ids.length ? scope.supabase.from("attendance_adjustments").select("session_id,proposal_version").eq("company_id", scope.company.companyId).in("session_id", ids) : Promise.resolve({ data: [], error: null }),
   ]);
-  if (sessionsResult.error || employeesResult.error || responsesResult.error || resolutionsResult.error) return fail("adjustment_details_failed", "No fue posible cargar evidencia autorizada.", 503);
+  if (sessionsResult.error || employeesResult.error || responsesResult.error || resolutionsResult.error || versionsResult.error) return fail("adjustment_details_failed", "No fue posible cargar evidencia autorizada.", 503);
   const sessionById = new Map((sessionsResult.data ?? []).map((row) => [row.id, row]));
   const employeeById = new Map((employeesResult.data ?? []).map((row) => [row.id, row]));
   const safeDetails = new Map(details);
+  const latestVersionBySession = new Map<string, number>();
+  for (const version of versionsResult.data ?? []) latestVersionBySession.set(version.session_id, Math.max(latestVersionBySession.get(version.session_id) ?? 0, version.proposal_version));
   const items = currentRows.flatMap((row) => {
     const session = sessionById.get(row.session_id);
     const employee = employeeById.get(row.employee_id);
@@ -122,6 +125,7 @@ export async function GET(request: Request) {
       proposal_hash: row.proposal_hash,
       proposer_party: row.proposer_party,
       based_on_resolution_id: row.based_on_resolution_id,
+      superseded: (latestVersionBySession.get(row.session_id) ?? row.proposal_version) > row.proposal_version,
       responses: (responsesResult.data ?? []).filter((response) => response.adjustment_id === row.id),
       resolution: (resolutionsResult.data ?? []).find((resolution) => resolution.adjustment_id === row.id) ?? null,
       employee: { id: employee.id, number: employee.employee_number, name: `${employee.first_name} ${employee.last_name}` },
