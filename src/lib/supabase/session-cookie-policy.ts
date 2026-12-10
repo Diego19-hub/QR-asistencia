@@ -5,8 +5,8 @@ export function isRememberSessionEnabled(value: string | undefined) {
   return value === "1";
 }
 
-export function shouldRefreshRememberSessionPreference(rememberSession: boolean, authenticated: boolean, isServerActionRequest: boolean) {
-  return rememberSession && authenticated && !isServerActionRequest;
+export function shouldRefreshRememberSessionPreference(rememberSession: boolean, authenticated: boolean, isServerActionRequest: boolean, isApiRequest = false) {
+  return rememberSession && authenticated && !isServerActionRequest && !isApiRequest;
 }
 
 export function rememberSessionPreferenceCookieOptions(secure: boolean) {

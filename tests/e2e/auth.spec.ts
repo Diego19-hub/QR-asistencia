@@ -91,6 +91,7 @@ test("sesión elegida persiste de forma segura, retoma empresa y rol, y cerrar s
   await expect(reopenedPage).toHaveURL(/\/login(?:\?|$)/);
   const afterProtectedRoute = await reopenedContext.cookies(qr.baseUrl.href);
   console.info("SANITIZED_LOGOUT_COOKIE_EVENTS", JSON.stringify(postLogoutCookieEvents));
+  expect(postLogoutCookieEvents.filter((event) => event.method === "GET" && event.path.startsWith("/api/")).flatMap((event) => event.setCookie).some((cookie) => cookie.name === "qr_remember_session")).toBe(false);
   expect(afterProtectedRoute.some((cookie) => cookie.name === "qr_remember_session")).toBe(false);
   await reopenedContext.close();
 });

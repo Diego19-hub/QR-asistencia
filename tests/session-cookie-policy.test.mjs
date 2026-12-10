@@ -36,9 +36,10 @@ test("only the server-set marker enables persistent-cookie policy", () => {
   }
 });
 
-test("authenticated Server Actions do not renew the remember marker being cleared by logout", () => {
+test("Server Actions and API responses cannot resurrect the remember marker during logout", () => {
   assert.equal(shouldRefreshRememberSessionPreference(true, true, true), false);
   assert.equal(shouldRefreshRememberSessionPreference(true, true, false), true);
+  assert.equal(shouldRefreshRememberSessionPreference(true, true, false, true), false);
   assert.equal(shouldRefreshRememberSessionPreference(true, false, false), false);
   assert.equal(shouldRefreshRememberSessionPreference(false, true, false), false);
 });
@@ -74,7 +75,7 @@ test("SSR proxy refreshes Auth and both cookie adapters preserve the selected li
   assert.match(login, /setRememberSessionPreference\(formData\.get\("rememberSession"\) === "on"\)/);
   assert.match(proxy, /await supabase\.auth\.getClaims\(\)/);
   assert.match(proxy, /withSessionCookieLifetime\(options, rememberSession\)/);
-  assert.match(proxy, /shouldRefreshRememberSessionPreference\(rememberSession, Boolean\(auth\?\.claims\?\.sub\), request\.headers\.has\("next-action"\)\)[\s\S]*?response\.cookies\.set\(REMEMBER_SESSION_COOKIE/);
+  assert.match(proxy, /shouldRefreshRememberSessionPreference\([\s\S]*?request\.headers\.has\("next-action"\),[\s\S]*?request\.nextUrl\.pathname\.startsWith\("\/api\/"\)[\s\S]*?\)[\s\S]*?response\.cookies\.set\(REMEMBER_SESSION_COOKIE/);
   assert.match(proxy, /rememberSessionPreferenceCookieOptions\(secureCookies\)/);
   assert.match(server, /withSessionCookieLifetime\(options, rememberSession\)/);
   assert.match(preference, /rememberSessionPreferenceCookieOptions\(/);

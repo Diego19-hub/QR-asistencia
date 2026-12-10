@@ -45,7 +45,12 @@ export async function updateSession(request: NextRequest) {
   // Keep the opt-in policy alive for 30 days on authenticated requests. A Server
   // Action may be clearing cookies (logout); renewing the marker from its
   // pre-action request would race with that deletion.
-  if (shouldRefreshRememberSessionPreference(rememberSession, Boolean(auth?.claims?.sub), request.headers.has("next-action"))) {
+  if (shouldRefreshRememberSessionPreference(
+    rememberSession,
+    Boolean(auth?.claims?.sub),
+    request.headers.has("next-action"),
+    request.nextUrl.pathname.startsWith("/api/"),
+  )) {
     response.cookies.set(REMEMBER_SESSION_COOKIE, "1", rememberSessionPreferenceCookieOptions(secureCookies));
   }
 
