@@ -516,11 +516,12 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
   await page.goto("/admin/asistencias");
   const ownerPanel = page.getByRole("region", { name: "Correcciones y disputas" });
-  await expect(ownerPanel.getByText("Aclarar los movimientos originales", { exact: false }).first()).toBeVisible();
-  await ownerPanel.getByLabel("Nota de revisión").fill("Revisión independiente de la solicitud por otra cuenta.");
-  await ownerPanel.getByRole("button", { name: "Registrar revisión favorable" }).first().click();
+  const reviewCard = ownerPanel.locator("article").filter({ hasText: "Aclarar los movimientos originales de la jornada sintética." });
+  await expect(reviewCard).toHaveCount(1);
+  await reviewCard.getByLabel("Nota de revisión").fill("Revisión independiente de la solicitud por otra cuenta.");
+  await reviewCard.getByRole("button", { name: "Registrar revisión favorable" }).click();
   await expect(ownerPanel.getByText(/No se modificó ni aplicó el resultado laboral/)).toBeVisible();
-  await expect(ownerPanel.locator("span").filter({ hasText: "Revisión favorable · no aplicada" }).last()).toBeVisible();
+  await expect(reviewCard.locator("span").filter({ hasText: "Revisión favorable · no aplicada" })).toBeVisible();
   const ownerNotifications = await page.request.get(new URL("/api/attendance/notifications?filter=unread", qr.baseUrl).toString());
   expect(ownerNotifications.status()).toBe(200);
   const ownerNotificationData = await ownerNotifications.json() as { items: Array<{ adjustment_id: string; event_type: string }> };
@@ -629,8 +630,8 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await expect(finalOwnerPanel.getByText(/no puede cerrarse desde esta interfaz/i)).toBeVisible();
   await page.goto("/admin/notificaciones");
   const finalNotifications = page.getByRole("region", { name: "Notificaciones" });
-  await expect(finalNotifications.getByText("El trabajador presentó una inconformidad sobre una solicitud.")).toBeVisible();
-  await expect(finalNotifications.getByText("Se añadió una actuación al historial de una disputa.")).toHaveCount(2);
+  await expect(finalNotifications.getByText("Se abrió una disputa laboral")).toBeVisible();
+  await expect(finalNotifications.getByText("Se actualizó el historial de disputa")).toHaveCount(2);
   const markEverything = await page.request.post(new URL("/api/attendance/notifications/read-all", qr.baseUrl).toString(), { headers: { Origin: qr.baseUrl.origin } });
   expect(markEverything.status()).toBe(200);
   const cleared = await page.request.get(new URL("/api/attendance/notifications?filter=unread", qr.baseUrl).toString());
