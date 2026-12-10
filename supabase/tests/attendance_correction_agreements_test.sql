@@ -140,9 +140,11 @@ select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000001'
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000001"}',true);
 select is(public.respond_to_attendance_correction(current_setting('test.adjustment_one')::uuid,current_setting('test.proposal_one_version')::integer,current_setting('test.proposal_one_hash'),'accepted',null,current_setting('test.adjustment_one')::uuid)->>'applied','true','idempotent retry applies the same exact proposal after local enablement');
 reset role;
-select is((select count(*)::integer from public.attendance_notifications where adjustment_id=current_setting('test.adjustment_one')::uuid and event_type='agreement_accepted'),1,
+select is((select count(*)::integer from public.attendance_notifications where adjustment_id=current_setting('test.adjustment_one')::uuid
+  and recipient_user_id='c5100000-0000-4000-8000-000000000002' and event_type='agreement_accepted'),1,
   'counterparty response notification is delivered when its caller-selected idempotency key equals the adjustment id and retry is deduplicated');
-select is((select count(*)::integer from public.attendance_notifications where adjustment_id=current_setting('test.adjustment_one')::uuid and event_type='correction_applied'),1,
+select is((select count(*)::integer from public.attendance_notifications where adjustment_id=current_setting('test.adjustment_one')::uuid
+  and recipient_user_id='c5100000-0000-4000-8000-000000000001' and event_type='correction_applied'),1,
   'application creates one distinct notification when the resolution is inserted');
 reset role;
 select is((select resolution_version from public.attendance_correction_resolutions where adjustment_id=current_setting('test.adjustment_one')::uuid),1,'first accepted agreement creates resolution version one');
@@ -236,6 +238,7 @@ insert into public.membership_permission_overrides(company_id,membership_id,perm
 values('c2100000-0000-4000-8000-000000000001','c6100000-0000-4000-8000-000000000001','attendance.read',false);
 reset role;
 set local role authenticated;
+select set_config('request.jwt.claim.role','authenticated',true);
 select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000002',true);
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000002"}',true);
 select throws_ok(format('select public.respond_to_attendance_correction(%L,%s,%L,%L,%L,%L)',current_setting('test.adjustment_two'),current_setting('test.proposal_two_version')::integer+1,current_setting('test.proposal_two_hash'),'accepted',null,'c9100000-0000-4000-8000-000000000008'),'40001',null,'an acceptance cannot target a superseded or fabricated proposal version');
@@ -256,6 +259,7 @@ select is((select count(*)::integer from public.attendance_correction_resolution
 
 -- Employee-initiated proposal on a different finalized session is expressly rejected by Owner.
 set local role authenticated;
+select set_config('request.jwt.claim.role','authenticated',true);
 select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000002',true);
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000002"}',true);
 with proposal as (select public.submit_my_attendance_adjustment(

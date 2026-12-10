@@ -135,7 +135,7 @@ test("Asistencias conecta filtros, gráficos, paginación y estados accesibles",
   await page.waitForTimeout(150);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(769);
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole("heading", { name: "Centro de historial laboral" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Asistencias" })).toBeVisible();
   await page.waitForTimeout(350);
   const widths = await page.evaluate(() => ({
     document: document.documentElement.scrollWidth,
