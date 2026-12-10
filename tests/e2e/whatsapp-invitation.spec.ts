@@ -84,19 +84,16 @@ async function createShareInvitation(page: Page, baseUrl: URL, email: string, ro
 
 async function expectInviteLoginGuidance(page: Page) {
   await expect(page.getByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
-  await expect.poll(() => {
-    const current = new URL(page.url());
-    return current.pathname === "/login" && current.searchParams.get("next") === "/invitacion/compartida";
-  }).toBe(true);
-  await page.waitForLoadState("load");
+  await expect(page).toHaveURL((current) => current.pathname === "/login"
+    && current.searchParams.get("next") === "/invitacion/compartida");
   await expect(page.getByText(/No necesitas crear una empresa/)).toBeVisible();
   await expect(page.getByRole("link", { name: "Crear empresa" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Volver a la invitación" })).toBeVisible();
 }
 
 function observeInvitationLoginNavigation(page: Page) {
-  const allowedPaths = new Set(["/login", "/invitacion/compartida"]);
-  const events: { type: "navigation" | "response"; method?: string; path: string; status?: number }[] = [];
+  const allowedPaths = new Set(["/login", "/invitacion/compartida", "/auth/confirm"]);
+  const events: { type: "navigation" | "response" | "requestfailed"; method?: string; path: string; status?: number; resourceType?: string; error?: string }[] = [];
   const origin = new URL(page.url()).origin;
   const safePath = (value: string) => {
     const url = new URL(value);
@@ -112,6 +109,12 @@ function observeInvitationLoginNavigation(page: Page) {
   page.on("response", (response) => {
     const path = safePath(response.url());
     if (path) events.push({ type: "response", method: response.request().method(), path, status: response.status() });
+  });
+  page.on("requestfailed", (request) => {
+    const path = safePath(request.url());
+    if (!path) return;
+    const error = request.failure()?.errorText ?? "request failed";
+    events.push({ type: "requestfailed", method: request.method(), path, resourceType: request.resourceType(), error: /^net::ERR_[A-Z_]+$/.test(error) ? error : "request failed" });
   });
   return events;
 }
@@ -141,6 +144,7 @@ async function clickInvitationLoginAndVerify(page: Page) {
     console.error(`WHATSAPP_INVITATION_LOGIN_DIAGNOSTIC ${JSON.stringify({ navigation, state })}`);
     throw error;
   }
+  return navigation;
 }
 
 async function acceptNewAccountInvitation(page: Page, shareUrl: string, email: string, role: "employee" | "supervisor", companyName: string, qr: { mailpitUrl: URL; baseUrl: URL }) {
@@ -151,12 +155,19 @@ async function acceptNewAccountInvitation(page: Page, shareUrl: string, email: s
   await saveVisualEvidence(page, `${role}-whatsapp-invitation-mobile.png`);
   await expect(page.getByRole("link", { name: "Iniciar sesión para continuar" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => Boolean(sessionStorage.getItem("qr-share-invitation-token")))).toBe(true);
-  await clickInvitationLoginAndVerify(page);
+  const loginNavigation = await clickInvitationLoginAndVerify(page);
 
   // Auth's invite confirmation returns to the pending invitation route. The
   // one-time WhatsApp token stays in this tab and can then be accepted there.
   const confirmation = await confirmationUrl(qr.mailpitUrl, email, qr.baseUrl.origin);
-  const confirmationResponse = await page.goto(confirmation, { waitUntil: "commit" });
+  let confirmationResponse;
+  try {
+    confirmationResponse = await page.goto(confirmation, { waitUntil: "commit" });
+  } catch (error) {
+    const state = await safeInvitationLoginState(page).catch(() => ({ unavailable: true }));
+    console.error(`WHATSAPP_CONFIRM_NAVIGATION_DIAGNOSTIC ${JSON.stringify({ loginNavigation, state })}`);
+    throw error;
+  }
   expect(confirmationResponse?.status()).toBe(200);
   await expect(page).toHaveURL(/\/auth\/confirm\?/);
   await page.getByRole("button", { name: "Confirmar invitación" }).click();

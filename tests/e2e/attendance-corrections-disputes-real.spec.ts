@@ -73,6 +73,21 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   ownerWorkDateValue.setUTCDate(ownerWorkDateValue.getUTCDate() - 2);
   const ownerWorkDate = ownerWorkDateValue.toISOString().slice(0, 10);
   await ownerForm.getByLabel("Fecha laboral").fill(ownerWorkDate);
+  // Switching the selected employee or work date must discard the old draft
+  // and reseed blank movement fields for a declared day with no source events.
+  await ownerForm.getByLabel("Fecha de Entrada").fill(ownerWorkDate);
+  await ownerForm.getByLabel("Hora de Entrada").fill("08:45");
+  await employeePicker.selectOption("");
+  await expect(ownerForm.getByLabel("Hora de Entrada")).toHaveValue("");
+  await employeePicker.selectOption(qr.fixture("EMPLOYEE_A_ID"));
+  await expect(ownerForm.getByLabel("Hora de Entrada")).toHaveValue("");
+  const changedWorkDate = new Date(`${ownerWorkDate}T12:00:00Z`);
+  changedWorkDate.setUTCDate(changedWorkDate.getUTCDate() - 1);
+  const changedWorkDateValue = changedWorkDate.toISOString().slice(0, 10);
+  await ownerForm.getByLabel("Fecha laboral").fill(changedWorkDateValue);
+  await expect(ownerForm.getByLabel("Fecha de Entrada")).toHaveValue(changedWorkDateValue);
+  await expect(ownerForm.getByLabel("Hora de Entrada")).toHaveValue("");
+  await ownerForm.getByLabel("Fecha laboral").fill(ownerWorkDate);
   await ownerForm.getByRole("button", { name: "Por horas trabajadas" }).click();
   await expect(ownerForm.getByLabel("Hora de Entrada")).toBeVisible();
   await ownerForm.getByLabel("Fecha de Entrada").fill(ownerWorkDate);
@@ -524,6 +539,14 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await adminPanel.getByLabel("Jornada autorizada").selectOption(sessionId);
   await expect(adminPanel.getByLabel("Fecha de Entrada")).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
   await expect(adminPanel.getByLabel("Hora de Entrada")).toHaveValue(/^\d{2}:\d{2}$/);
+  // A second context load for the same authorized session must replace the
+  // editor's previous local input state with the real original movements.
+  await adminPanel.getByLabel("Jornada autorizada").selectOption("");
+  await expect(adminPanel.getByLabel("Hora de Entrada")).toHaveValue("");
+  await adminPanel.getByLabel("Jornada autorizada").selectOption(sessionId);
+  await expect(adminPanel.getByLabel("Fecha de Entrada")).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+  await expect(adminPanel.getByLabel("Hora de Entrada")).toHaveValue(/^\d{2}:\d{2}$/);
+  await expect(adminPanel.getByLabel("Hora de Salida")).toHaveValue(/^\d{2}:\d{2}$/);
   await expect(adminPanel.getByText("Ver evidencia original detallada")).toBeVisible();
   await adminPanel.getByLabel("Motivo obligatorio").fill("Aclarar los movimientos originales de la jornada sintética.");
   page.once("dialog", (dialog) => void dialog.accept());

@@ -1,12 +1,12 @@
 BEGIN;
-SELECT plan(26);
+SELECT plan(27);
 
 -- Static audit of the effective application SECURITY DEFINER catalog in the
 -- current isolated schema, including the reviewed scanner auto-authorization RPC.
 -- Attendance and PIN RPCs are inspected here only.
 SELECT is((SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-  WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')),115,
-  'effective application catalog contains 115 SECURITY DEFINER functions including scoped Supervisor correction context/status, Owner scanner, terminal context, invitation preview, offline capability, correction agreement, agreement notifications and unrecorded correction RPCs');
+  WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')),116,
+  'effective application catalog contains 116 SECURITY DEFINER functions including the private bilateral-application pending-reason helper');
 SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')
     AND pg_get_userbyid(p.proowner)<>'postgres'),
@@ -29,6 +29,14 @@ SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pro
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')
     AND a.grantee=0 AND a.privilege_type='EXECUTE'),
   'PUBLIC has no direct EXECUTE grant on application SECURITY DEFINER functions');
+SELECT ok(NOT has_function_privilege('authenticated','private.attendance_correction_application_pending_reason(uuid)','EXECUTE')
+  AND NOT has_function_privilege('anon','private.attendance_correction_application_pending_reason(uuid)','EXECUTE')
+  AND NOT has_function_privilege('service_role','private.attendance_correction_application_pending_reason(uuid)','EXECUTE')
+  AND NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    CROSS JOIN LATERAL aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl
+    WHERE n.nspname='private' AND p.proname='attendance_correction_application_pending_reason'
+      AND p.prosecdef AND acl.grantee=0 AND acl.privilege_type='EXECUTE'),
+  'bilateral-application detail helper cannot be executed directly by authenticated, anon, service_role or PUBLIC');
 SELECT is((SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname='public'
     AND has_function_privilege('authenticated',p.oid,'EXECUTE')),64,
