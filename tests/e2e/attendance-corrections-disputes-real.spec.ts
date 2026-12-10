@@ -87,7 +87,8 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   };
   expect(Object.values(ownerFormReady).every(Boolean)).toBe(true);
   const ownerProposalPromise = page.waitForResponse((response) => response.url().includes("/api/attendance/adjustments?") && response.request().method() === "POST");
-  await ownerForm.getByRole("button", { name: "Registrar solicitud" }).click();
+  page.once("dialog", (dialog) => void dialog.accept());
+  await ownerForm.getByRole("button", { name: "Revisar y enviar propuesta" }).click();
   const ownerProposalResponse = await ownerProposalPromise;
   expect(ownerProposalResponse.status()).toBe(201);
   const ownerProposal = await ownerProposalResponse.json() as { item: { originalEvidence: string; timezoneSource: string }; correctionApplied: boolean };
