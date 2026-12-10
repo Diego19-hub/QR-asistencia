@@ -484,6 +484,7 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await expect(adminPanel.getByLabel("Hora de Entrada")).toHaveValue(/^\d{2}:\d{2}$/);
   await expect(adminPanel.getByText("Ver evidencia original detallada")).toBeVisible();
   await adminPanel.getByLabel("Motivo obligatorio").fill("Aclarar los movimientos originales de la jornada sintética.");
+  page.once("dialog", (dialog) => void dialog.accept());
   const createResponsePromise = page.waitForResponse((response) => response.url().includes("/api/attendance/adjustments") && response.request().method() === "POST");
   await adminPanel.getByRole("button", { name: "Revisar y enviar propuesta" }).click();
   const createResponse = await createResponsePromise;
