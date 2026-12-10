@@ -144,7 +144,7 @@ select is((select count(*)::integer from public.attendance_notifications where a
   and recipient_user_id='c5100000-0000-4000-8000-000000000002' and event_type='agreement_accepted'),1,
   'counterparty response notification is delivered when its caller-selected idempotency key equals the adjustment id and retry is deduplicated');
 select is((select count(*)::integer from public.attendance_notifications where adjustment_id=current_setting('test.adjustment_one')::uuid
-  and recipient_user_id='c5100000-0000-4000-8000-000000000001' and event_type='correction_applied'),1,
+  and recipient_user_id='c5100000-0000-4000-8000-000000000002' and event_type='correction_applied'),1,
   'application creates one distinct notification when the resolution is inserted');
 reset role;
 select is((select resolution_version from public.attendance_correction_resolutions where adjustment_id=current_setting('test.adjustment_one')::uuid),1,'first accepted agreement creates resolution version one');

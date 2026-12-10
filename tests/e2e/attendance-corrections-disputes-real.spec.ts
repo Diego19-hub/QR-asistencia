@@ -478,7 +478,7 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await adminPanel.getByLabel("Buscar empleado para filtrar solicitudes").fill(employee.employeeNumber);
   await expect(adminPanel.getByLabel("Filtrar solicitudes por empleado").locator(`option[value="${employee.id}"]`)).toBeAttached();
   await adminPanel.getByLabel("Filtrar solicitudes por empleado").selectOption(employee.id);
-  await adminPanel.getByText("Crear solicitud de corrección").click();
+  await adminPanel.getByText("Preparar propuesta desde una jornada").click();
   await adminPanel.getByLabel("Jornada autorizada").selectOption(sessionId);
   await expect(adminPanel.getByLabel("Fecha de Entrada")).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
   await expect(adminPanel.getByLabel("Hora de Entrada")).toHaveValue(/^\d{2}:\d{2}$/);
