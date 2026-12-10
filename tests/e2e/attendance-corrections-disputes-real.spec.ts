@@ -51,7 +51,7 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   const ownerAdjustments = await ownerAdjustmentsResponse.json() as { items: Array<{ id: string }> };
   expect(ownerAdjustments.items.some((item) => item.id === created.item.id)).toBe(true);
   const ownerPanel = page.getByRole("region", { name: "Correcciones y disputas" });
-  const card = ownerPanel.locator("article").filter({ hasText: "Jornada declarada mediante corrección · no existen movimientos originales de QR" });
+  const card = ownerPanel.locator("article").filter({ hasText: "Jornada declarada mediante corrección · no existen movimientos originales de QR" }).filter({ hasText: `Jornada ${workDate} ·` });
   await expect(card).toBeVisible();
   await expect(card.getByRole("region", { name: "Evidencia original" }).getByText("Sin movimientos disponibles.")).toBeVisible();
   await expect(card.getByRole("region", { name: "Horario propuesto" })).toBeVisible();
@@ -61,8 +61,8 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   expect(pendingDossierResponse.status()).toBe(200);
   const pendingDossier = await pendingDossierResponse.json() as { item: { coverage: { firstWorkDate: string | null } } };
   expect(pendingDossier.item.coverage.firstWorkDate).not.toBe(workDate);
-  const ownerForm = ownerPanel.locator("details").filter({ hasText: "Crear solicitud de corrección" });
-  await ownerForm.getByText("Crear solicitud de corrección", { exact: true }).click();
+  const ownerForm = ownerPanel.locator("details").filter({ hasText: "Preparar propuesta desde una jornada" });
+  await ownerForm.getByText("Preparar propuesta desde una jornada", { exact: true }).click();
   await ownerForm.getByLabel("Tipo de corrección").selectOption("no_recorded_day");
   await ownerForm.getByLabel("Sucursal autorizada").selectOption(qr.fixture("BRANCH_A_ID"));
   const employeePicker = ownerForm.getByLabel("Filtrar solicitudes por empleado");
@@ -97,7 +97,7 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   await expect(ownerPanel.locator("article").filter({ hasText: ownerReason })).toBeVisible();
   page.once("dialog", (dialog) => void dialog.accept());
   const acceptance = page.waitForResponse((response) => response.url().endsWith(`/api/attendance/adjustments/${created.item.id}/agreement`) && response.request().method() === "POST");
-  await card.getByRole("button", { name: "Aceptar propuesta del empleado" }).click();
+  await card.getByRole("button", { name: "Aceptar horario" }).click();
   const accepted = await acceptance;
   expect(accepted.status()).toBe(200);
   expect((await accepted.json() as { applied: boolean }).applied).toBe(true);
@@ -143,7 +143,7 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   await expect(ownerRevision).toBeVisible();
   page.once("dialog", (dialog) => void dialog.accept());
   const revisionAcceptance = page.waitForResponse((response) => response.url().endsWith(`/api/attendance/adjustments/${revised.item.id}/agreement`) && response.request().method() === "POST");
-  await ownerRevision.getByRole("button", { name: "Aceptar propuesta del empleado" }).click();
+  await ownerRevision.getByRole("button", { name: "Aceptar horario" }).click();
   expect((await revisionAcceptance).status()).toBe(200);
   const revisedHistory = await page.request.get(new URL(`/api/attendance?companyId=${companyId}&period=historical&from=${workDate}&to=${workDate}&pageSize=50`, qr.baseUrl).toString());
   expect(revisedHistory.status()).toBe(200);
@@ -201,7 +201,7 @@ test("QR-065.4 acuerdo bilateral aplica una versión exacta y conserva evidencia
   page.once("dialog", (dialog) => void dialog.accept());
   const acceptanceRequest = page.waitForRequest((request) => request.url().endsWith(`/api/attendance/adjustments/${submitted.item.id}/agreement`) && request.method() === "POST");
   const acceptanceResponse = page.waitForResponse((response) => response.url().endsWith(`/api/attendance/adjustments/${submitted.item.id}/agreement`) && response.request().method() === "POST");
-  await requestCard.getByRole("button", { name: "Aceptar propuesta del empleado" }).click();
+  await requestCard.getByRole("button", { name: "Aceptar horario" }).click();
   const acceptedRequest = await acceptanceRequest;
   const appliedResponse = await acceptanceResponse;
   expect(appliedResponse.status()).toBe(200);
@@ -296,7 +296,7 @@ test("QR-065.7 presenta propuesta en horas laborales locales y calcula una salid
   const advanced = form.getByText("Ver evidencia original detallada", { exact: true });
   await advanced.click();
   const originalTime = new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeStyle: "short", timeZone: session!.timezone }).format(new Date(entry!.occurred_at));
-  await expect(form.locator("li").filter({ hasText: "Entrada" }).filter({ hasText: originalTime })).toBeVisible();
+  await expect(form.locator("li").filter({ hasText: "Entrada" }).filter({ hasText: originalTime }).first()).toBeVisible();
   const afterPreview = await page.request.get(new URL("/api/employee/history?period=historical&pageSize=100", qr.baseUrl).toString());
   expect(afterPreview.status()).toBe(200);
   const afterHistory = await afterPreview.json() as typeof history;
@@ -362,7 +362,7 @@ test("QR-065.7 presenta propuesta en horas laborales locales y calcula una salid
   await expect(correctionCard).toContainText(/No se ha aplicado|no se ha aplicado|pendiente/i);
   ownerPage.once("dialog", (dialog) => void dialog.accept());
   const agreementPromise = ownerPage.waitForResponse((response) => response.url().endsWith(`/api/attendance/adjustments/${created.item.id}/agreement`) && response.request().method() === "POST");
-  await correctionCard.getByRole("button", { name: "Aceptar propuesta del empleado" }).click();
+  await correctionCard.getByRole("button", { name: "Aceptar horario" }).click();
   const agreementResponse = await agreementPromise;
   expect(agreementResponse.status()).toBe(200);
   const agreementResult = await agreementResponse.json() as { applied: boolean; applicationEnabled?: boolean; impactClassification?: string; pendingReason?: string };
