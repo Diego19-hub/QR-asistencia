@@ -89,8 +89,7 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   };
   expect(Object.values(ownerFormReady).every(Boolean)).toBe(true);
   const submitProposal = ownerForm.getByRole("button", { name: "Revisar y enviar propuesta" });
-  await ownerForm.getByLabel("Motivo obligatorio").focus();
-  await page.keyboard.press("Tab");
+  await ownerForm.getByRole("button", { name: "Cerrar panel" }).focus();
   await page.keyboard.press("Tab");
   await expect(submitProposal).toBeFocused();
   const focusStyle = await submitProposal.evaluate((element) => {
