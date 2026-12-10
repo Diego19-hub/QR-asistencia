@@ -5,6 +5,7 @@ import {
   REMEMBER_SESSION_MAX_AGE_SECONDS,
   isRememberSessionEnabled,
   rememberSessionPreferenceCookieOptions,
+  shouldRefreshRememberSessionPreference,
   withSessionCookieLifetime,
 } from "../src/lib/supabase/session-cookie-policy.ts";
 import { readFile } from "node:fs/promises";
@@ -33,6 +34,13 @@ test("only the server-set marker enables persistent-cookie policy", () => {
   for (const value of [undefined, "", "true", "0", "1; Secure"]) {
     assert.equal(isRememberSessionEnabled(value), false);
   }
+});
+
+test("authenticated Server Actions do not renew the remember marker being cleared by logout", () => {
+  assert.equal(shouldRefreshRememberSessionPreference(true, true, true), false);
+  assert.equal(shouldRefreshRememberSessionPreference(true, true, false), true);
+  assert.equal(shouldRefreshRememberSessionPreference(true, false, false), false);
+  assert.equal(shouldRefreshRememberSessionPreference(false, true, false), false);
 });
 
 test("the checked preference rolls refreshed SSR cookies for 30 days without lengthening access JWTs", (context) => {
@@ -66,7 +74,7 @@ test("SSR proxy refreshes Auth and both cookie adapters preserve the selected li
   assert.match(login, /setRememberSessionPreference\(formData\.get\("rememberSession"\) === "on"\)/);
   assert.match(proxy, /await supabase\.auth\.getClaims\(\)/);
   assert.match(proxy, /withSessionCookieLifetime\(options, rememberSession\)/);
-  assert.match(proxy, /if \(rememberSession && auth\?\.claims\?\.sub\)[\s\S]*?response\.cookies\.set\(REMEMBER_SESSION_COOKIE/);
+  assert.match(proxy, /shouldRefreshRememberSessionPreference\(rememberSession, Boolean\(auth\?\.claims\?\.sub\), request\.headers\.has\("next-action"\)\)[\s\S]*?response\.cookies\.set\(REMEMBER_SESSION_COOKIE/);
   assert.match(proxy, /rememberSessionPreferenceCookieOptions\(secureCookies\)/);
   assert.match(server, /withSessionCookieLifetime\(options, rememberSession\)/);
   assert.match(preference, /rememberSessionPreferenceCookieOptions\(/);

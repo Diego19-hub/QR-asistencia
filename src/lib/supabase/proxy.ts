@@ -6,6 +6,7 @@ import {
   isRememberSessionEnabled,
   REMEMBER_SESSION_COOKIE,
   rememberSessionPreferenceCookieOptions,
+  shouldRefreshRememberSessionPreference,
   withSessionCookieLifetime,
 } from "./session-cookie-policy";
 
@@ -41,9 +42,10 @@ export async function updateSession(request: NextRequest) {
 
   // Refreshes expired tokens and verifies the signed claims.
   const { data: auth } = await supabase.auth.getClaims();
-  // Keep the opt-in policy alive for 30 days after the user's latest
-  // authenticated activity. Do not renew it for anonymous or invalid sessions.
-  if (rememberSession && auth?.claims?.sub) {
+  // Keep the opt-in policy alive for 30 days on authenticated requests. A Server
+  // Action may be clearing cookies (logout); renewing the marker from its
+  // pre-action request would race with that deletion.
+  if (shouldRefreshRememberSessionPreference(rememberSession, Boolean(auth?.claims?.sub), request.headers.has("next-action"))) {
     response.cookies.set(REMEMBER_SESSION_COOKIE, "1", rememberSessionPreferenceCookieOptions(secureCookies));
   }
 

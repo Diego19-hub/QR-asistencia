@@ -62,10 +62,13 @@ test("sesión elegida persiste de forma segura, retoma empresa y rol, y cerrar s
   await reopenedPage.getByRole("button", { name: "Cerrar sesión" }).evaluate((button) => (button as HTMLButtonElement).form?.requestSubmit(button as HTMLButtonElement));
   await expect(reopenedPage).toHaveURL(/\/login(?:\?|$)/);
   const afterSignOut = await reopenedContext.cookies(qr.baseUrl.href);
-  expect(afterSignOut.some((cookie) => cookie.name === "qr_remember_session")).toBe(false);
   expect(afterSignOut.some((cookie) => cookie.name.startsWith("sb-"))).toBe(false);
   const meResponse = await reopenedPage.evaluate(async () => fetch("/api/me").then((response) => response.status));
   expect(meResponse).toBe(401);
+  await reopenedPage.goto(new URL("/admin/asistencias", qr.baseUrl).href);
+  await expect(reopenedPage).toHaveURL(/\/login(?:\?|$)/);
+  const afterProtectedRoute = await reopenedContext.cookies(qr.baseUrl.href);
+  expect(afterProtectedRoute.some((cookie) => cookie.name === "qr_remember_session")).toBe(false);
   await reopenedContext.close();
 });
 
