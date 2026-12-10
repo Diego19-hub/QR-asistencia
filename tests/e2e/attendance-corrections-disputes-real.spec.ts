@@ -485,7 +485,7 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await expect(adminPanel.getByText("Ver evidencia original detallada")).toBeVisible();
   await adminPanel.getByLabel("Motivo obligatorio").fill("Aclarar los movimientos originales de la jornada sintética.");
   const createResponsePromise = page.waitForResponse((response) => response.url().includes("/api/attendance/adjustments") && response.request().method() === "POST");
-  await adminPanel.getByRole("button", { name: "Registrar solicitud" }).click();
+  await adminPanel.getByRole("button", { name: "Revisar y enviar propuesta" }).click();
   const createResponse = await createResponsePromise;
   const createBody = await createResponse.json() as { item?: { id: string; impact_classification: string }; correctionApplied?: boolean; error?: { code?: string } };
   expect(createResponse.status(), `correction request returned HTTP ${createResponse.status()} (code=${createBody.error?.code ?? "unavailable"})`).toBe(201);

@@ -5,8 +5,8 @@ SELECT plan(26);
 -- current isolated schema, including the reviewed scanner auto-authorization RPC.
 -- Attendance and PIN RPCs are inspected here only.
 SELECT is((SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-  WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')),113,
-  'effective application catalog contains 113 SECURITY DEFINER functions including scoped Supervisor correction context/status, Owner scanner, terminal context, invitation preview, offline capability, correction agreement and unrecorded correction RPCs');
+  WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')),115,
+  'effective application catalog contains 115 SECURITY DEFINER functions including scoped Supervisor correction context/status, Owner scanner, terminal context, invitation preview, offline capability, correction agreement, agreement notifications and unrecorded correction RPCs');
 SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')
     AND pg_get_userbyid(p.proowner)<>'postgres'),
