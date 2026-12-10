@@ -530,7 +530,7 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   const targetOwnerNotificationLink = ownerNotificationCenter.locator(`a[href*="notificationAdjustment=${adjustmentId}"]`);
   await expect(targetOwnerNotificationLink).toHaveCount(1);
   const targetOwnerNotification = targetOwnerNotificationLink.locator("xpath=ancestor::li[1]");
-  await expect(targetOwnerNotification).toContainText("Nueva solicitud de corrección vinculada a tu alcance.");
+  await expect(targetOwnerNotification).toContainText("Nueva propuesta de corrección");
   await targetOwnerNotificationLink.click();
   await expect(page.getByRole("region", { name: "Correcciones y disputas" }).getByText("Aclarar los movimientos originales", { exact: false }).first()).toBeVisible();
 
