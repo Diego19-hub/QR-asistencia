@@ -1,7 +1,7 @@
 import { expect, test } from "./fixtures/qr005-test";
 import ExcelJS from "exceljs";
 
-test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su origen declarado", async ({ page, qr }) => {
+test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su origen declarado", async ({ page, qr }, testInfo) => {
   const employeeEmail = qr.fixture("EMPLOYEE_EMAIL");
   const employeePassword = qr.fixture("EMPLOYEE_PASSWORD");
   const companyId = qr.fixture("COMPANY_A_ID");
@@ -11,7 +11,7 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
 
   const localToday = await page.evaluate(() => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date()));
   const workDateValue = new Date(`${localToday}T12:00:00Z`);
-  workDateValue.setUTCDate(workDateValue.getUTCDate() - 40);
+  workDateValue.setUTCDate(workDateValue.getUTCDate() - 40 - testInfo.retry);
   const workDate = workDateValue.toISOString().slice(0, 10);
   const caseForm = page.locator("details").filter({ hasText: "Solicitar una jornada de un día sin registro original" });
   await caseForm.getByText("Solicitar una jornada de un día sin registro original", { exact: true }).click();
@@ -53,8 +53,8 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   const ownerPanel = page.getByRole("region", { name: "Correcciones y disputas" });
   const card = ownerPanel.locator("article").filter({ hasText: "Jornada declarada mediante corrección · no existen movimientos originales de QR" });
   await expect(card).toBeVisible();
-  await expect(card.getByText("Evidencia original · no disponible")).toBeVisible();
-  await expect(card.getByText("Movimientos propuestos (declaración)")).toBeVisible();
+  await expect(card.getByRole("region", { name: "Evidencia original" }).getByText("Sin movimientos disponibles.")).toBeVisible();
+  await expect(card.getByRole("region", { name: "Horario propuesto" })).toBeVisible();
   const employeeDossierUrl = new URL(`/api/attendance/employees/${qr.fixture("EMPLOYEE_A_ID")}`, qr.baseUrl);
   employeeDossierUrl.searchParams.set("branchId", qr.fixture("BRANCH_A_ID"));
   const pendingDossierResponse = await page.request.get(employeeDossierUrl.toString());
@@ -196,7 +196,7 @@ test("QR-065.4 acuerdo bilateral aplica una versión exacta y conserva evidencia
   const panel = page.getByRole("region", { name: "Correcciones y disputas" });
   const requestCard = panel.locator("article").filter({ hasText: "QR-065.4 E2E propone corregir la salida olvidada." });
   await expect(requestCard).toBeVisible();
-  await expect(requestCard.getByText(/versión \(v1\)/i)).toBeVisible();
+  await expect(requestCard.getByRole("region", { name: "Acuerdo de corrección versión 1" }).getByRole("heading", { name: "Propuesta v1" })).toBeVisible();
 
   page.once("dialog", (dialog) => void dialog.accept());
   const acceptanceRequest = page.waitForRequest((request) => request.url().endsWith(`/api/attendance/adjustments/${submitted.item.id}/agreement`) && request.method() === "POST");
@@ -266,11 +266,11 @@ test("QR-065.7 presenta propuesta en horas laborales locales y calcula una salid
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Historial laboral" }).click();
   const card = page.locator(`article[data-session-id="${sessionId}"]`);
-  await card.getByRole("button", { name: /Solicitar revisión de esta jornada|Proponer una nueva versión de corrección/ }).click();
-  const form = card.locator("div.mt-3.space-y-3.rounded-xl.bg-slate-50").last();
-  await expect(form).toBeVisible();
+  await card.getByRole("button", { name: "Solicitar corrección" }).click();
+  const form = card;
+  await form.getByRole("button", { name: "Falta la salida" }).click();
+  await form.getByRole("button", { name: "Continuar" }).click();
   const preparationStartedAt = Date.now();
-  await form.locator('select[aria-label="Tipo de corrección"]').selectOption("forgot_clock_out");
   const entry = session!.effectiveEvents.find((event) => event.event_type === "clock_in") ?? session!.events.find((event) => event.event_type === "clock_in");
   expect(entry).toBeTruthy();
   const nextDate = new Date(`${session!.local_work_date}T12:00:00Z`);
@@ -286,10 +286,11 @@ test("QR-065.7 presenta propuesta en horas laborales locales y calcula una salid
   expect(session!.effectiveBreaks).toHaveLength(1);
   await expect(preview.getByText("Descansos originales").locator(".." )).toContainText("30 min");
   await expect(preview.getByText("Descansos propuestos").locator(".." )).toContainText("30 min");
+  await form.getByRole("button", { name: "Por horas trabajadas" }).click();
   await form.getByLabel("Horas trabajadas propuestas").fill("10");
   await form.getByLabel("Minutos trabajados propuestos").fill("0");
   await form.getByRole("button", { name: "Calcular hora de salida" }).click();
-  await expect(form.getByText(/Salida propuesta:.*19:55/)).toBeVisible();
+  await expect(form.getByText(/Salida calculada:.*19:55/)).toBeVisible();
   await expect(preview.getByText("10 h 00 min", { exact: true })).toBeVisible();
   expect(Date.now() - preparationStartedAt).toBeLessThan(30_000);
   const advanced = form.getByText("Ver evidencia original detallada", { exact: true });
@@ -311,8 +312,9 @@ test("QR-065.7 presenta propuesta en horas laborales locales y calcula una salid
   }
 
   const reason = "QR-065.7.1 E2E acuerda 10 horas y conserva el descanso original de 30 minutos.";
-  await form.getByLabel("Motivo obligatorio").fill(reason);
-  page.once("dialog", (dialog) => void dialog.accept());
+  await form.getByLabel(/¿Qué debemos saber/).fill(reason);
+  await form.getByRole("button", { name: "Continuar" }).click();
+  await form.getByLabel(/Confirmo que revisé esta propuesta/).check();
   const createPromise = page.waitForResponse((response) => response.url().endsWith("/api/employee/adjustments") && response.request().method() === "POST");
   await form.getByRole("button", { name: "Enviar solicitud" }).click();
   const createdResponse = await createPromise;
