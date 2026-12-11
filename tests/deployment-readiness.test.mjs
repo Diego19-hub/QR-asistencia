@@ -48,14 +48,30 @@ test("GHCR workflow publishes only an AMD64 image after enforcing the Testing pr
 });
 
 test("CI jobs run the shared preflight groups and never make mandatory checks optional", async () => {
-  const [workflow, preflight] = await Promise.all([
+  const [workflow, preflight, packageJson, testingDocs, pdfVerifier] = await Promise.all([
     readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"),
     readFile(new URL("../scripts/ci-preflight.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../package.json", import.meta.url), "utf8").then(JSON.parse),
+    readFile(new URL("../docs/TESTING.md", import.meta.url), "utf8"),
+    readFile(new URL("../scripts/verify-pdftotext.mjs", import.meta.url), "utf8"),
   ]);
   for (const job of ["quality", "integrations", "e2e"]) {
     assert.match(workflow, new RegExp(`^  ${job}:`, "m"));
     assert.match(workflow, new RegExp(`npm run ci:preflight -- --group ${job === "quality" ? "quality" : job === "e2e" ? "e2e" : "integrations"}`));
   }
+  for (const job of ["quality", "integrations"]) {
+    const body = workflow.match(new RegExp(`  ${job}:\\n([\\s\\S]*?)(?=\\n  [a-z-]+:\\n|$)`))?.[1];
+    assert.ok(body, `${job} job exists`);
+    const install = body.indexOf("poppler-utils");
+    const verify = body.indexOf("npm run verify:pdf-tools");
+    const tests = body.indexOf(`npm run ci:preflight -- --group ${job}`);
+    assert.ok(install >= 0 && verify > install && tests > verify, `${job} installs and verifies pdftotext before its tests`);
+  }
+  for (const script of ["test:reports", "test:reports:integration", "test:reports:lease:local"]) {
+    assert.match(packageJson.scripts[script], /^npm run verify:pdf-tools && /, `${script} checks pdftotext before running`);
+  }
+  assert.match(pdfVerifier, /spawnSync\("pdftotext", \["-v"\]/);
+  assert.match(testingDocs, /brew install poppler/);
   assert.doesNotMatch(workflow, /continue-on-error\s*:\s*true/);
   assert.match(workflow, /actions\/upload-artifact@v4/);
   assert.match(workflow, /if:\s*failure\(\)/);
@@ -75,19 +91,21 @@ test("CI jobs run the shared preflight groups and never make mandatory checks op
 test("new E2E cases use their dedicated disposable fixtures in CI", async () => {
   const packageJson = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   const runner = await readFile(new URL("./qr004-auth-matrix.local.integration.mjs", import.meta.url), "utf8");
+  const fixtureContract = await readFile(new URL("./qr005-fixture-contract.mjs", import.meta.url), "utf8");
   const e2eCommand = packageJson.scripts["test:e2e"];
   for (const command of [
     "test:e2e:employee-credential-export:local",
     "test:e2e:responsive:local",
     "test:e2e:auth-session-refresh:local",
   ]) assert.ok(e2eCommand.includes(command), `CI E2E command is missing ${command}`);
-  const baseExclusions = runner.match(/if \(e2eBaseOnly\) playwrightArgs\.push\("--grep-invert", "([^"]+)"\);/)?.[1];
-  assert.ok(baseExclusions);
+  assert.match(runner, /QR005_BASE_ONLY_GREP_INVERT/);
+  assert.match(fixtureContract, /QR005_BASE_ONLY_EXCLUDED_TEST_PATTERNS[\s\S]*?QR-068 lee notificaciones por/);
   for (const title of [
     "sesión recupera tras expiración real del JWT",
     "credencial QR descarga PNG y PDF decodificables",
     "QR-058 responsive audit",
-  ]) assert.ok(baseExclusions.includes(title), `specialized E2E ${title} must not run without its fixtures`);
+    "QR-068 lee notificaciones por",
+  ]) assert.ok(fixtureContract.includes(title), `specialized E2E ${title} must not run without its fixtures`);
   assert.match(runner, /if \(e2eAuthRealExpiryOnly\)[\s\S]*?jwt_expiry = 120/);
   assert.match(runner, /employeeCredentialExportE2eOnly \|\| responsiveAuditE2eOnly/);
 });

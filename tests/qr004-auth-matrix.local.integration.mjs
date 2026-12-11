@@ -13,12 +13,13 @@ import { createServerClient } from "@supabase/ssr";
 import pg from "pg";
 import { launchServerActionBrowser } from "./qr004-server-actions.browser.mjs";
 import { collectDockerPublishedPorts, startWithSupabasePortRetries } from "./supabase-port-retry.mjs";
-import { assertQr005FixtureContract } from "./qr005-fixture-contract.mjs";
+import { assertQr005FixtureContract, QR005_BASE_ONLY_GREP_INVERT } from "./qr005-fixture-contract.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const cli = join(root, "node_modules/.bin/supabase");
 const e2eOnly = process.argv.includes("--e2e-only");
 const e2eBaseOnly = process.argv.includes("--e2e-base-only");
+const e2eListOnly = process.argv.includes("--e2e-list-only");
 const e2eConfirmationsDisabled = process.argv.includes("--e2e-confirmations-disabled");
 const e2eGrepIndex = process.argv.indexOf("--e2e-grep");
 const e2eGrep = e2eGrepIndex >= 0 ? process.argv[e2eGrepIndex + 1] : undefined;
@@ -747,7 +748,7 @@ async function runPlaywrightLocal(env, secrets) {
   if (autonomousTerminalE2eOnly) playwrightArgs.push("tests/e2e/autonomous-terminal.spec.ts");
   if (autonomousTerminalOfflineE2eOnly) playwrightArgs.push("tests/e2e/autonomous-terminal-offline.spec.ts");
   if (responsiveAuditE2eOnly) playwrightArgs.push("tests/e2e/responsive-audit.spec.ts");
-  if (e2eBaseOnly) playwrightArgs.push("--grep-invert", "calendario laboral recorre filtros|corrección y disputa recorren|QR-065|historial personal del trabajador|terminal autónoma registra asistencias tras vinculación QR segura|sesión recupera tras expiración real del JWT|credencial QR descarga PNG y PDF decodificables|QR-058 responsive audit");
+  if (e2eBaseOnly) playwrightArgs.push("--grep-invert", QR005_BASE_ONLY_GREP_INVERT);
   if (e2eConfirmationsDisabled) playwrightArgs.push("tests/e2e/company-registration.spec.ts", "--grep", "registro|reintentar un correo existente");
   if (e2eGrep) playwrightArgs.push("--grep", e2eGrep);
   if (process.argv.includes("--ui")) playwrightArgs.push("--ui");
@@ -946,6 +947,21 @@ async function startLocalResendMock() {
   const address = resendServer.address();
   resendUrl = `http://127.0.0.1:${address.port}/emails`;
   localUrl(resendUrl, "synthetic Resend endpoint");
+}
+
+if (e2eListOnly) {
+  const playwrightArgs = [join(root, "node_modules/@playwright/test/cli.js"), "test", "--config", join(root, "playwright.config.ts"), "--list"];
+  if (e2eBaseOnly) playwrightArgs.push("--grep-invert", QR005_BASE_ONLY_GREP_INVERT);
+  if (e2eGrep) playwrightArgs.push("--grep", e2eGrep);
+  const listEnv = {
+    ...process.env,
+    QR005_BASE_URL: "http://127.0.0.1:49151",
+    QR005_SUPABASE_URL: "http://127.0.0.1:49152",
+    QR005_MAILPIT_URL: "http://127.0.0.1:49153",
+    QR005_RESULTS_DIR: join(tmpdir(), "qr005-playwright-list-only"),
+  };
+  execFileSync(process.execPath, playwrightArgs, { cwd: root, env: listEnv, stdio: "inherit" });
+  process.exit(0);
 }
 
 const before = Object.fromEntries(["containers", "volumes", "networks"].map((kind) => [kind, dockerResources(kind)]));

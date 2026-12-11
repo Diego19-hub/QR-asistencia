@@ -22,6 +22,11 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - name: Install and verify PDF text extractor for report unit tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends poppler-utils
+          npm run verify:pdf-tools
       - name: Lint, typecheck, unit tests, and build
         run: npm run ci:preflight -- --group quality
         env:
@@ -53,6 +58,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends poppler-utils
+          npm run verify:pdf-tools
       - name: Disposable database, security, and authorization regressions
         run: npm run ci:preflight -- --group integrations
         env:

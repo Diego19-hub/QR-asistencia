@@ -9,6 +9,13 @@
 
 Consulta los scripts actuales en `package.json`; esta lista puede cambiar. No ejecutes pruebas que necesiten base de datos hasta confirmar que la instancia es local, aislada y desechable.
 
+## Dependencia de extracción PDF
+
+Las pruebas de exportación usan `pdftotext` de Poppler para verificar el texto de los PDF generados. Instálalo antes de `npm test`, `npm run test:reports`, `npm run test:reports:integration` o `npm run test:reports:lease:local`; valida la herramienta con `npm run verify:pdf-tools`.
+
+- Ubuntu/Debian: `sudo apt-get install poppler-utils`.
+- macOS con Homebrew: `brew install poppler`.
+
 ## Base de datos
 
 Las pruebas pgTAP están en `supabase/tests/`. El README de Supabase documenta `npx supabase start` y `npx supabase test db --local`; el script `test:pin-lockout:db` además exige un workdir marcado como desechable y una URL local configurada. No apuntes pruebas a Testing ni Producción. Las migraciones no deben aplicarse durante una tarea de documentación.
@@ -38,6 +45,8 @@ QR-003 documenta la reproducción legacy y los resultados de pgTAP/integración 
 ## QR-005 — Playwright E2E
 
 La configuración está en `playwright.config.ts`. Ejecuta `npm run test:e2e` (alias: `npm run test:e2e:local`) o `npm run test:e2e:ui`; cada comando lanza el runner local con `--e2e-only`, que crea un proyecto Supabase con ID aleatorio, aplica las migraciones únicamente en PostgreSQL desechable, prepara identidades sintéticas y arranca Next.js en loopback. Antes de iniciar, el runner inventaría IDs y etiquetas de contenedores, volúmenes y redes. El cleanup elimina únicamente IDs ausentes del inventario inicial con las dos etiquetas de proyecto coincidentes; para contenedores también exige el workdir temporal exacto. Si no puede demostrar propiedad, no elimina el recurso y falla la comprobación. No utiliza `supabase stop`, `--all` ni limpieza global. Al terminar compara las identidades Docker previas con las actuales y elimina el directorio temporal.
+
+Antes de Docker, las variantes `npm run test:e2e:list:base:local` y `npm run test:e2e:list:notification-mechanisms:local` usan Playwright `--list` para mostrar la selección efectiva y salen antes del inventario Docker; no inician navegador ni conectan con los URLs placeholder loopback.
 
 Playwright bloquea toda solicitud del navegador fuera del origen Next local y la API Supabase loopback. Las pruebas usan los formularios reales y Server Actions de Next.js; no fabrican el protocolo de Server Actions. Capturas, video y trazas están desactivados; resultados temporales quedan dentro del directorio que el runner elimina. CI usa el Chrome aislado del job, un worker y un reintento; localmente no hay reintentos. QR-005 conserva explícitamente fuera de cobertura los flujos de PIN y registro de asistencia mientras QR-003 permanezca pospuesta.
 
