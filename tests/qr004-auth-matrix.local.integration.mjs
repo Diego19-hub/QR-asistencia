@@ -69,8 +69,8 @@ const browserOnly = e2eOnly || performanceOnly;
 const performanceResultsFile = process.env.QR009_RESULTS_FILE ?? join(tmpdir(), `qr009-runtime-${Date.now()}.json`);
 const projectId = `qr004_disposable_${randomBytes(6).toString("hex")}`;
 const attendanceCorrectionRetryFixtures = [
-  { ownerRequest: "c8200000-0000-4000-8000-000000000001", employeeRequest: "c8200000-0000-4000-8000-000000000003", supervisorSession: "c8200000-0000-4000-8000-000000000006" },
-  { ownerRequest: "c8200000-0000-4000-8000-000000000004", employeeRequest: "c8200000-0000-4000-8000-000000000005", supervisorSession: "c8200000-0000-4000-8000-000000000007" },
+  { ownerRequest: "c8200000-0000-4000-8000-000000000001", employeeRequest: "c8200000-0000-4000-8000-000000000003", supervisorSession: "c8200000-0000-4000-8000-000000000006", notificationA: "c8200000-0000-4000-8000-000000000008", notificationB: "c8200000-0000-4000-8000-000000000009" },
+  { ownerRequest: "c8200000-0000-4000-8000-000000000004", employeeRequest: "c8200000-0000-4000-8000-000000000005", supervisorSession: "c8200000-0000-4000-8000-000000000007", notificationA: "c8200000-0000-4000-8000-000000000010", notificationB: "c8200000-0000-4000-8000-000000000011" },
 ];
 // The local fixture key uses the same 64-hex format as production configuration.
 // It is generated per run, passed only to the disposable Next process, and redacted.
@@ -1752,6 +1752,10 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: attendanceCorrectionRetryFixtures[0].employeeRequest, deviceId: device.data.id, day: 1, withBreak: attendanceCorrectionAgreementE2eOnly },
         ...(attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly ? [{ tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: attendanceCorrectionRetryFixtures[1].ownerRequest, deviceId: device.data.id, day: 2, withBreak: false }] : []),
         ...(attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly ? [{ tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: attendanceCorrectionRetryFixtures[1].employeeRequest, deviceId: device.data.id, day: 3, withBreak: attendanceCorrectionAgreementE2eOnly }] : []),
+        ...(attendanceCorrectionsE2eOnly ? attendanceCorrectionRetryFixtures.flatMap((fixture, retry) => [
+          { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: fixture.notificationA, deviceId: device.data.id, day: 4 + retry * 2, withBreak: false },
+          { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: fixture.notificationB, deviceId: device.data.id, day: 5 + retry * 2, withBreak: false },
+        ]) : []),
         ...(attendanceCorrectionAgreementE2eOnly ? attendanceCorrectionRetryFixtures.map((fixture, retry) => ({ tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: fixture.supervisorSession, deviceId: device.data.id, day: 4 + retry, withBreak: false })) : []),
         { tenantId: companyB, employeeId: employeeB.employeeId, branchId: branchB, id: "c8200000-0000-4000-8000-000000000002", deviceId: foreignDevice.data.id, day: 0, withBreak: false },
       ];
@@ -1840,6 +1844,12 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].employeeRequest,
         QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].employeeRequest,
       } : {}),
+      ...(attendanceCorrectionsE2eOnly ? {
+        QR005_CORRECTION_NOTIFICATION_SESSION_A_RETRY_0: attendanceCorrectionRetryFixtures[0].notificationA,
+        QR005_CORRECTION_NOTIFICATION_SESSION_B_RETRY_0: attendanceCorrectionRetryFixtures[0].notificationB,
+        QR005_CORRECTION_NOTIFICATION_SESSION_A_RETRY_1: attendanceCorrectionRetryFixtures[1].notificationA,
+        QR005_CORRECTION_NOTIFICATION_SESSION_B_RETRY_1: attendanceCorrectionRetryFixtures[1].notificationB,
+      } : {}),
       ...(attendanceCorrectionAgreementE2eOnly ? {
         QR005_CORRECTION_SUPERVISOR_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].supervisorSession,
         QR005_CORRECTION_SUPERVISOR_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].supervisorSession,
@@ -1901,6 +1911,12 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         childEnv.QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_0,
         childEnv.QR005_CORRECTION_OWNER_SESSION_RETRY_1,
         childEnv.QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_1,
+        ...(attendanceCorrectionsE2eOnly ? [
+          childEnv.QR005_CORRECTION_NOTIFICATION_SESSION_A_RETRY_0,
+          childEnv.QR005_CORRECTION_NOTIFICATION_SESSION_B_RETRY_0,
+          childEnv.QR005_CORRECTION_NOTIFICATION_SESSION_A_RETRY_1,
+          childEnv.QR005_CORRECTION_NOTIFICATION_SESSION_B_RETRY_1,
+        ] : []),
         ...(attendanceCorrectionAgreementE2eOnly ? [childEnv.QR005_CORRECTION_SUPERVISOR_SESSION_RETRY_0, childEnv.QR005_CORRECTION_SUPERVISOR_SESSION_RETRY_1] : []),
       ];
       assert.ok(retrySessionValues.every(Boolean), "correction E2E retries receive isolated Owner and Employee fixtures, plus Supervisor fixtures for the agreement suite");

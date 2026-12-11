@@ -1,6 +1,18 @@
 import { expect, test } from "./fixtures/qr005-test";
+import type { Page } from "@playwright/test";
 import ExcelJS from "exceljs";
 import { captureQR066Evidence } from "./qr066-visual-evidence";
+
+async function clearSyntheticUnreadNotifications(page: Page, baseUrl: URL) {
+  const clear = await page.request.post(new URL("/api/attendance/notifications/read-all", baseUrl).toString(), {
+    headers: { Origin: baseUrl.origin },
+  });
+  expect(clear.status()).toBe(200);
+  const remaining = await page.request.get(new URL("/api/attendance/notifications?filter=unread&pageSize=50", baseUrl).toString());
+  expect(remaining.status()).toBe(200);
+  const data = await remaining.json() as { items: unknown[]; total: number; unreadCount: number };
+  expect(data).toMatchObject({ items: [], total: 0, unreadCount: 0 });
+}
 
 test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su origen declarado", async ({ page, qr }, testInfo) => {
   const employeeEmail = qr.fixture("EMPLOYEE_EMAIL");
@@ -32,7 +44,7 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   expect(created.correctionApplied).toBe(false);
   expect(created.item.originalEvidence).toBe("none");
   expect(["historical_assignment", "current_employee_branch_unverified_historically"]).toContain(created.item.timezoneSource);
-  await expect(caseForm.getByRole("status")).toContainText(/no se incorporará al historial laboral/i);
+  await expect(caseForm.getByRole("status").filter({ hasText: /no se incorporará al historial laboral/i })).toBeVisible();
 
   const pendingHistory = await page.request.get(new URL(`/api/employee/history?period=historical&from=${workDate}&to=${workDate}`, qr.baseUrl).toString());
   expect(pendingHistory.status()).toBe(200);
@@ -267,7 +279,7 @@ test("QR-065.4 acuerdo bilateral aplica una versión exacta y conserva evidencia
   expect(replayResponses.map((response) => response.status())).toEqual([200, 200]);
   const replayBodies = await Promise.all(replayResponses.map((response) => response.json() as Promise<{ applied: boolean; duplicate?: boolean; resolutionId: string }>));
   expect(replayBodies.every((body) => body.applied && body.resolutionId === applied.resolutionId)).toBe(true);
-  await expect(panel.getByText(new RegExp(`Acuerdo bilateral aplicado como resolución versionada ${applied.resolutionId}`))).toBeVisible();
+  await expect(panel.getByText(new RegExp(`Acuerdo bilateral aplicado como resolución laboral versionada ${applied.resolutionId}`))).toBeVisible();
 
   const detailResponse = await page.request.get(new URL(`/api/attendance/${sessionId}?companyId=${companyId}`, qr.baseUrl).toString());
   expect(detailResponse.status()).toBe(200);
@@ -500,6 +512,10 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   // at the 45s test-wide deadline, so grant this one integration test 15s more;
   // navigation and assertion timeouts remain unchanged.
   test.setTimeout(60_000);
+  await qr.signIn(page, qr.fixture("EMPLOYEE_EMAIL"), qr.fixture("EMPLOYEE_PASSWORD"));
+  await expect(page).toHaveURL(/\/mi-qr(?:\?|$)/);
+  await clearSyntheticUnreadNotifications(page, qr.baseUrl);
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
   await qr.signIn(page, qr.fixture("ADMIN_EMAIL"), qr.fixture("ADMIN_PASSWORD"));
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
 
@@ -617,20 +633,49 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await expect(employeeCorrectionCard.getByText("Entrada", { exact: true }).first()).toBeVisible();
   const employeeNotifications = await page.request.get(new URL("/api/attendance/notifications?filter=unread&pageSize=50", qr.baseUrl).toString());
   expect(employeeNotifications.status()).toBe(200);
-  const employeeNotificationData = await employeeNotifications.json() as { items: Array<{ adjustment_id: string; event_type: string; company_id: string }>; total: number; unreadCount: number };
+  const employeeNotificationData = await employeeNotifications.json() as { items: Array<{ id: string; adjustment_id: string; event_type: string; company_id: string; read_at: string | null }>; total: number; unreadCount: number };
+  expect(employeeNotificationData.unreadCount).toBe(1);
+  expect(employeeNotificationData.total).toBe(1);
   expect(employeeNotificationData.unreadCount).toBe(employeeNotificationData.total);
   expect(employeeNotificationData.items.filter((item) => item.adjustment_id === adjustmentId).map((item) => item.event_type)).toEqual(["request_created"]);
   expect(employeeNotificationData.items.filter((item) => item.adjustment_id === adjustmentId)).toHaveLength(1);
   expect(employeeNotificationData.items.every((item) => item.company_id === companyA)).toBe(true);
+  const primaryNotificationId = employeeNotificationData.items[0]!.id;
   await page.getByRole("button", { name: "Notificaciones" }).click();
   const employeeNotificationsRegion = page.getByRole("region", { name: "Notificaciones" });
   await page.setViewportSize({ width: 390, height: 844 });
   await captureQR066Evidence(page, "employee-correction-notification");
   await expect(employeeNotificationsRegion.getByText(`${employeeNotificationData.unreadCount} sin leer`)).toBeVisible();
-  await employeeNotificationsRegion.getByRole("button", { name: "Marcar leída" }).first().click();
-  await expect(employeeNotificationsRegion.getByText(`${employeeNotificationData.unreadCount - 1} sin leer`)).toBeVisible();
-  await employeeNotificationsRegion.getByRole("button", { name: "Marcar todas como leídas" }).click();
+  const primaryNotificationRow = employeeNotificationsRegion.locator("li")
+    .filter({ has: employeeNotificationsRegion.locator(`a[href*="adjustmentId=${adjustmentId}"]`) });
+  await expect(primaryNotificationRow).toHaveCount(1);
+  const markPrimaryRead = page.waitForResponse((response) => response.url().endsWith(`/api/attendance/notifications/${primaryNotificationId}`) && response.request().method() === "PATCH");
+  await primaryNotificationRow.getByRole("button", { name: "Marcar leída" }).click();
+  const markedPrimaryRead = await markPrimaryRead;
+  expect(markedPrimaryRead.status()).toBe(200);
+  const markedPrimaryBody = await markedPrimaryRead.json() as { item: { id: string; read_at: string | null } };
+  expect(markedPrimaryBody.item.id).toBe(primaryNotificationId);
+  expect(markedPrimaryBody.item.read_at).toBeTruthy();
   await expect(employeeNotificationsRegion.getByText("0 sin leer")).toBeVisible();
+  await expect(primaryNotificationRow.getByText("Leída", { exact: true })).toBeVisible();
+  const markAllWhenEmpty = employeeNotificationsRegion.getByRole("button", { name: "Marcar todas como leídas" });
+  await expect(markAllWhenEmpty).toBeDisabled();
+  const primaryReadState = await page.request.get(new URL("/api/attendance/notifications?filter=all&pageSize=50", qr.baseUrl).toString());
+  expect(primaryReadState.status()).toBe(200);
+  const primaryReadData = await primaryReadState.json() as { items: Array<{ id: string; adjustment_id: string; read_at: string | null }>; unreadCount: number };
+  expect(primaryReadData.unreadCount).toBe(0);
+  expect(primaryReadData.items.filter((item) => item.id === primaryNotificationId && item.adjustment_id === adjustmentId && item.read_at)).toHaveLength(1);
+  await page.reload();
+  await page.getByRole("button", { name: "Notificaciones" }).click();
+  const persistedPrimaryRow = page.getByRole("region", { name: "Notificaciones" }).locator("li")
+    .filter({ has: page.getByRole("region", { name: "Notificaciones" }).locator(`a[href*="adjustmentId=${adjustmentId}"]`) });
+  await expect(persistedPrimaryRow.getByText("Leída", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Notificaciones" }).getByRole("button", { name: "Marcar todas como leídas" })).toBeDisabled();
+  const persistedPrimaryResponse = await page.request.get(new URL("/api/attendance/notifications?filter=all&pageSize=50", qr.baseUrl).toString());
+  const persistedPrimaryData = await persistedPrimaryResponse.json() as { items: Array<{ id: string; read_at: string | null }>; unreadCount: number };
+  expect(persistedPrimaryResponse.status()).toBe(200);
+  expect(persistedPrimaryData.unreadCount).toBe(0);
+  expect(persistedPrimaryData.items.find((item) => item.id === primaryNotificationId)?.read_at).toBeTruthy();
   await employeeNotificationsRegion.locator(`a[href*="adjustmentId=${adjustmentId}"]`).first().click();
   await expect(page).toHaveURL(/tab=correcciones&adjustmentId=/);
   const statement = employeeCorrectionCard.getByLabel("Presentar inconformidad");
@@ -719,6 +764,112 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
 }
 );
 
+test("corrección y disputa recorren la lectura colectiva de dos notificaciones legítimas", async ({ page, qr }, testInfo) => {
+  test.setTimeout(60_000);
+  const companyId = qr.fixture("COMPANY_A_ID");
+  const selected = testInfo.retry === 0
+    ? [qr.fixture("CORRECTION_NOTIFICATION_SESSION_A_RETRY_0"), qr.fixture("CORRECTION_NOTIFICATION_SESSION_B_RETRY_0")]
+    : [qr.fixture("CORRECTION_NOTIFICATION_SESSION_A_RETRY_1"), qr.fixture("CORRECTION_NOTIFICATION_SESSION_B_RETRY_1")];
+
+  await qr.signIn(page, qr.fixture("EMPLOYEE_EMAIL"), qr.fixture("EMPLOYEE_PASSWORD"));
+  await expect(page).toHaveURL(/\/mi-qr(?:\?|$)/);
+  await clearSyntheticUnreadNotifications(page, qr.baseUrl);
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
+  await qr.signIn(page, qr.fixture("OWNER_EMAIL"), qr.fixture("OWNER_PASSWORD"));
+  await expect(page).toHaveURL(/\/admin(?:\?|$)/);
+  const before = await page.request.get(new URL("/api/attendance/notifications?filter=unread&pageSize=50", qr.baseUrl).toString());
+  expect(before.status()).toBe(200);
+  expect((await before.json() as { unreadCount: number }).unreadCount).toBe(0);
+
+  const adjustmentIds: string[] = [];
+  for (const [index, sessionId] of selected.entries()) {
+    const originalResponse = await page.request.get(new URL(`/api/attendance/${sessionId}?companyId=${companyId}`, qr.baseUrl).toString());
+    expect(originalResponse.status()).toBe(200);
+    const original = await originalResponse.json() as { events: Array<{ event_type: string; occurred_at: string }> };
+    expect(original.events.map((event) => event.event_type)).toEqual(["clock_in", "clock_out"]);
+    const proposedEvents = original.events.map((event) => ({
+      event_type: event.event_type,
+      occurred_at: event.event_type === "clock_out"
+        ? new Date(Date.parse(event.occurred_at) + 60_000).toISOString()
+        : event.occurred_at,
+    }));
+    const proposalResponse = await page.request.post(new URL("/api/attendance/adjustments", qr.baseUrl).toString(), {
+      headers: { Origin: qr.baseUrl.origin, "Content-Type": "application/json" },
+      data: {
+        requestId: crypto.randomUUID(),
+        sessionId,
+        reason: `QR-067.6 propuesta legítima de notificación colectiva ${index + 1} ${sessionId}.`,
+        proposedEvents,
+      },
+    });
+    expect(proposalResponse.status()).toBe(201);
+    const proposal = await proposalResponse.json() as { item: { id: string }; correctionApplied: boolean };
+    expect(proposal.correctionApplied).toBe(false);
+    adjustmentIds.push(proposal.item.id);
+  }
+
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
+  await qr.signIn(page, qr.fixture("EMPLOYEE_EMAIL"), qr.fixture("EMPLOYEE_PASSWORD"));
+  await expect(page).toHaveURL(/\/mi-qr(?:\?|$)/);
+  const unread = await page.request.get(new URL("/api/attendance/notifications?filter=unread&pageSize=50", qr.baseUrl).toString());
+  expect(unread.status()).toBe(200);
+  const unreadData = await unread.json() as { items: Array<{ id: string; adjustment_id: string; event_type: string; company_id: string; read_at: string | null }>; total: number; unreadCount: number };
+  expect(unreadData.unreadCount).toBe(2);
+  expect(unreadData.total).toBe(2);
+  const expectedNotifications = unreadData.items.filter((item) => adjustmentIds.includes(item.adjustment_id));
+  expect(expectedNotifications).toHaveLength(2);
+  expect(new Set(expectedNotifications.map((item) => item.adjustment_id))).toEqual(new Set(adjustmentIds));
+  expect(new Set(expectedNotifications.map((item) => item.id)).size).toBe(2);
+  expect(expectedNotifications.every((item) => item.event_type === "request_created" && item.company_id === companyId && item.read_at === null)).toBe(true);
+
+  await page.getByRole("button", { name: "Notificaciones" }).click();
+  const region = page.getByRole("region", { name: "Notificaciones" });
+  await expect(region.getByText("2 sin leer")).toBeVisible();
+  for (const adjustmentId of adjustmentIds) {
+    const row = region.locator("li").filter({ has: region.locator(`a[href*="adjustmentId=${adjustmentId}"]`) });
+    await expect(row).toHaveCount(1);
+    await expect(row.getByText("Nueva propuesta de corrección")).toBeVisible();
+    await expect(row.getByText("Notificación sin leer")).toBeAttached();
+  }
+
+  const collectiveResponsePromise = page.waitForResponse((response) => response.url().endsWith("/api/attendance/notifications/read-all") && response.request().method() === "POST");
+  await region.getByRole("button", { name: "Marcar todas como leídas" }).click();
+  const collectiveResponse = await collectiveResponsePromise;
+  expect(collectiveResponse.status()).toBe(200);
+  expect((await collectiveResponse.json() as { marked: number }).marked).toBe(2);
+  await expect(region.getByText("0 sin leer")).toBeVisible();
+  await expect(region.getByRole("button", { name: "Marcar todas como leídas" })).toBeDisabled();
+  const after = await page.request.get(new URL("/api/attendance/notifications?filter=all&pageSize=50", qr.baseUrl).toString());
+  expect(after.status()).toBe(200);
+  const afterData = await after.json() as { items: Array<{ id: string; adjustment_id: string; read_at: string | null }>; unreadCount: number };
+  expect(afterData.unreadCount).toBe(0);
+  for (const item of expectedNotifications) {
+    const persisted = afterData.items.filter((candidate) => candidate.id === item.id && candidate.adjustment_id === item.adjustment_id);
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0]!.read_at).toBeTruthy();
+    const row = region.locator("li").filter({ has: region.locator(`a[href*="adjustmentId=${item.adjustment_id}"]`) });
+    await expect(row.getByText("Leída", { exact: true })).toBeVisible();
+  }
+
+  await page.reload();
+  await page.getByRole("button", { name: "Notificaciones" }).click();
+  const reloadedRegion = page.getByRole("region", { name: "Notificaciones" });
+  await expect(reloadedRegion.getByText("0 sin leer")).toBeVisible();
+  await expect(reloadedRegion.getByRole("button", { name: "Marcar todas como leídas" })).toBeDisabled();
+  const afterReload = await page.request.get(new URL("/api/attendance/notifications?filter=all&pageSize=50", qr.baseUrl).toString());
+  expect(afterReload.status()).toBe(200);
+  const afterReloadData = await afterReload.json() as { items: Array<{ id: string; adjustment_id: string; read_at: string | null }>; unreadCount: number };
+  expect(afterReloadData.unreadCount).toBe(0);
+  for (const adjustmentId of adjustmentIds) {
+    const row = reloadedRegion.locator("li").filter({ has: reloadedRegion.locator(`a[href*="adjustmentId=${adjustmentId}"]`) });
+    await expect(row).toHaveCount(1);
+    await expect(row.getByText("Leída", { exact: true })).toBeVisible();
+  }
+  for (const item of expectedNotifications) {
+    expect(afterReloadData.items.filter((candidate) => candidate.id === item.id && candidate.adjustment_id === item.adjustment_id && candidate.read_at)).toHaveLength(1);
+  }
+});
+
 test("QR-065.8 Supervisor propone correcciones en su alcance sin aceptar ni aplicar acuerdos", async ({ page, browser, qr }, testInfo) => {
   const companyId = qr.fixture("COMPANY_A_ID");
   const branchId = qr.fixture("BRANCH_A_ID");
@@ -804,15 +955,18 @@ test("QR-065.8 Supervisor propone correcciones en su alcance sin aceptar ni apli
     return date.toISOString().slice(0, 10);
   }, testInfo.retry);
   await panel.getByLabel("Fecha laboral propuesta").fill(noSourceDate);
-  await expect(panel.getByLabel("Fecha de Entrada")).toBeEnabled();
-  await panel.getByLabel("Fecha de Entrada").fill(noSourceDate);
-  await panel.getByLabel("Hora de Entrada").fill("09:00");
-  await panel.getByLabel("Fecha de Salida").fill(noSourceDate);
-  await panel.getByLabel("Hora de Salida").fill("17:00");
-  await panel.getByLabel("Motivo de propuesta del Supervisor").fill(`QR-065.8 Supervisor declara jornada sin registros originales, pendiente de acuerdo bilateral ${noSourceDate}.`);
+  const noSourceProposalHeading = panel.getByRole("heading", { name: /^Propuesta para / });
+  await expect(noSourceProposalHeading).toHaveCount(1);
+  const noSourceProposalEditor = noSourceProposalHeading.locator("xpath=..");
+  await expect(noSourceProposalEditor.getByLabel("Fecha de Entrada")).toBeEnabled();
+  await noSourceProposalEditor.getByLabel("Fecha de Entrada").fill(noSourceDate);
+  await noSourceProposalEditor.getByLabel("Hora de Entrada").fill("09:00");
+  await noSourceProposalEditor.getByLabel("Fecha de Salida").fill(noSourceDate);
+  await noSourceProposalEditor.getByLabel("Hora de Salida").fill("17:00");
+  await noSourceProposalEditor.getByLabel("Motivo de propuesta del Supervisor").fill(`QR-065.8 Supervisor declara jornada sin registros originales, pendiente de acuerdo bilateral ${noSourceDate}.`);
   page.once("dialog", (dialog) => void dialog.accept());
   const noSourcePromise = page.waitForResponse((response) => response.url().endsWith("/api/supervisor/attendance-adjustments") && response.request().method() === "POST");
-  await panel.getByRole("button", { name: "Proponer corrección" }).click();
+  await noSourceProposalEditor.getByRole("button", { name: "Proponer corrección" }).click();
   const noSourceResponse = await noSourcePromise;
   expect(noSourceResponse.status()).toBe(201);
   const noSource = await noSourceResponse.json() as { item: { id: string; proposerParty: string; originalEvidence: string }; correctionApplied: boolean };

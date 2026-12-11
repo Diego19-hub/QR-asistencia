@@ -201,36 +201,41 @@ async function acceptNewAccountInvitation(page: Page, shareUrl: string, email: s
   await expect.poll(() => page.evaluate(() => Boolean(sessionStorage.getItem("qr-share-invitation-token")))).toBe(true);
   const loginNavigation = await clickInvitationLoginAndVerify(page);
 
-  // Auth's invite confirmation returns to the pending invitation route. The
-  // one-time WhatsApp token stays in this tab and can then be accepted there.
+  // Open the email link in a separate tab, as an email client does. The
+  // browser context shares Auth cookies while sessionStorage stays in the
+  // original invitation tab, preserving its one-time WhatsApp token.
   const confirmation = await confirmationUrl(qr.mailpitUrl, email, qr.baseUrl.origin);
   const beforeConfirmationNavigation = await safeInvitationLoginState(page).catch(() => ({ unavailable: true }));
+  const confirmationPage = await page.context().newPage();
+  const confirmationNavigation = observeInvitationLoginNavigation(confirmationPage);
   let confirmationResponse;
   try {
-    confirmationResponse = await page.goto(confirmation, { waitUntil: "commit" });
+    confirmationResponse = await confirmationPage.goto(confirmation, { waitUntil: "domcontentloaded" });
   } catch (error) {
     const state = await safeInvitationLoginState(page).catch(() => ({ unavailable: true }));
-    console.error(`WHATSAPP_CONFIRM_NAVIGATION_DIAGNOSTIC ${JSON.stringify({ loginNavigation, beforeConfirmationNavigation, state })}`);
+    const confirmationState = await safeInvitationLoginState(confirmationPage).catch(() => ({ unavailable: true }));
+    console.error(`WHATSAPP_CONFIRM_NAVIGATION_DIAGNOSTIC ${JSON.stringify({ loginNavigation, confirmationNavigation, beforeConfirmationNavigation, state, confirmationState })}`);
     throw error;
   }
   expect(confirmationResponse?.status()).toBe(200);
-  await expect(page).toHaveURL(/\/auth\/confirm\?/);
-  await page.getByRole("button", { name: "Confirmar invitación" }).click();
-  await expect(page.getByRole("heading", { name: "Completar cuenta y aceptar invitación" })).toBeVisible();
-  await expect(page.getByText("Correo confirmado por Supabase Auth", { exact: true })).toBeVisible();
-  await expect(page.getByText(companyName, { exact: true })).toBeVisible();
-  await expect(page.getByText(`Acceso: ${role === "employee" ? "Empleado" : "Supervisor"}`)).toBeVisible();
-  await page.getByLabel("Nombre completo").fill(`Persona ${role} WhatsApp Sintética`);
-  const emailField = page.getByLabel("Correo electrónico");
+  await expect(confirmationPage).toHaveURL(/\/auth\/confirm\?/);
+  await confirmationPage.getByRole("button", { name: "Confirmar invitación" }).click();
+  await expect(confirmationPage.getByRole("heading", { name: "Completar cuenta y aceptar invitación" })).toBeVisible();
+  await expect(confirmationPage.getByText("Correo confirmado por Supabase Auth", { exact: true })).toBeVisible();
+  await expect(confirmationPage.getByText(companyName, { exact: true })).toBeVisible();
+  await expect(confirmationPage.getByText(`Acceso: ${role === "employee" ? "Empleado" : "Supervisor"}`)).toBeVisible();
+  await confirmationPage.getByLabel("Nombre completo").fill(`Persona ${role} WhatsApp Sintética`);
+  const emailField = confirmationPage.getByLabel("Correo electrónico");
   await expect(emailField).toHaveValue(email);
   await expect(emailField).toHaveAttribute("readonly", "");
-  await saveVisualEvidence(page, `${role}-onboarding-mobile.png`);
+  await saveVisualEvidence(confirmationPage, `${role}-onboarding-mobile.png`);
   const password = `Invite-${role}-${randomUUID()}-A9`;
-  await page.getByLabel("Contraseña", { exact: true }).fill(password);
-  await page.getByLabel("Confirmar contraseña", { exact: true }).fill(password);
-  await page.getByRole("button", { name: "Guardar datos y continuar" }).click();
-  await expect(page.getByRole("status")).toContainText("Cuenta configurada");
+  await confirmationPage.getByLabel("Contraseña", { exact: true }).fill(password);
+  await confirmationPage.getByLabel("Confirmar contraseña", { exact: true }).fill(password);
+  await confirmationPage.getByRole("button", { name: "Guardar datos y continuar" }).click();
+  await expect(confirmationPage.getByRole("status")).toContainText("Cuenta configurada");
 
+  await confirmationPage.close();
   await page.goto(shareUrl);
   await expect(page.getByText(`Acceso asignado: ${role === "employee" ? "Empleado" : "Supervisor"}`)).toBeVisible();
   await expect(page.getByRole("button", { name: "Aceptar invitación" })).toBeVisible();
