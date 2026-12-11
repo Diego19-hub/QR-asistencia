@@ -11,6 +11,7 @@ import { createClient } from "@supabase/supabase-js";
 import { createServerClient } from "@supabase/ssr";
 import ExcelJS from "exceljs";
 import pg from "pg";
+import { extractPdfText } from "./helpers/pdf-text.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const cli = join(root, "node_modules/.bin/supabase");
@@ -107,12 +108,6 @@ async function acquire(user, companyId, token = randomUUID()) {
 async function quotaCount(companyId, userId) {
   const result = await pool.query("select coalesce(sum(request_count),0)::int n from private.report_export_rate_limits where company_id=$1 and user_id=$2 and window_started_at >= to_timestamp(floor(extract(epoch from clock_timestamp())/300)*300)", [companyId, userId]);
   return result.rows[0].n;
-}
-function extractPdfText(bytes) {
-  const extracted = spawnSync("pdftotext", ["-layout", "-", "-"], { input: bytes, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
-  assert.equal(extracted.error, undefined, "pdftotext must be installed to inspect generated PDF text");
-  assert.equal(extracted.status, 0, "pdftotext must decode the generated PDF");
-  return extracted.stdout;
 }
 async function deleteFixtures() {
   if (!service) return;

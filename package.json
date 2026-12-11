@@ -53,6 +53,7 @@
     "test:e2e:password-recovery:local": "node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-grep 'recuperación de contraseña'",
     "test:e2e:auth-session-refresh:local": "node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-grep 'sesión recupera tras expiración real del JWT'",
     "test:e2e:attendance-corrections:local": "node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-grep 'corrección y disputa recorren'",
+    "test:e2e:attendance-notification-mechanisms:local": "node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-grep 'QR-068 lee notificaciones por'",
     "test:e2e:attendance-correction-agreements:local": "node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-grep 'QR-065'",
     "test:e2e:whatsapp-invitation:local": "node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-grep 'invitación WhatsApp'",
     "test:e2e:employee-credential-export:local": "node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-grep 'credencial QR descarga'",

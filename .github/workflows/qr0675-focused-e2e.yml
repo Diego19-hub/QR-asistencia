@@ -17,7 +17,7 @@ on:
         default: all-focused
         options:
           - attendance-corrections
-          - attendance-notification-read
+          - attendance-notification-mechanisms
           - correction-agreements
           - whatsapp-invitation
           - all-focused
@@ -59,12 +59,12 @@ jobs:
         run: |
           case "$FOCUSED_SUITE" in
             attendance-corrections) npm run test:e2e:attendance-corrections:local ;;
-            attendance-notification-read) node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-grep 'corrección y disputa recorren el PATCH de lectura de notificación en un caso mínimo independiente' ;;
+            attendance-notification-mechanisms) npm run test:e2e:attendance-notification-mechanisms:local ;;
             correction-agreements) npm run test:e2e:attendance-correction-agreements:local ;;
             whatsapp-invitation) npm run test:e2e:whatsapp-invitation:local ;;
             all-focused)
               npm run test:e2e:attendance-corrections:local && \
-                node tests/qr004-auth-matrix.local.integration.mjs --e2e-only --e2e-grep 'corrección y disputa recorren el PATCH de lectura de notificación en un caso mínimo independiente' && \
+                npm run test:e2e:attendance-notification-mechanisms:local && \
                 npm run test:e2e:attendance-correction-agreements:local && \
                 npm run test:e2e:whatsapp-invitation:local
               ;;

@@ -29,6 +29,7 @@ const passwordRecoveryE2eOnly = e2eOnly && /recuperación de contraseña/i.test(
 const attendanceCalendarE2eOnly = e2eOnly && /calendario laboral recorre filtros/i.test(e2eGrep ?? "");
 const attendancePersonalHistoryE2eOnly = e2eOnly && /historial personal del trabajador/i.test(e2eGrep ?? "");
 const attendanceCorrectionsE2eOnly = e2eOnly && /corrección y disputa recorren/i.test(e2eGrep ?? "");
+const attendanceNotificationMechanismsE2eOnly = e2eOnly && /QR-068 lee notificaciones por/i.test(e2eGrep ?? "");
 const attendanceCorrectionAgreementE2eOnly = e2eOnly && /QR-065/i.test(e2eGrep ?? "");
 const autonomousTerminalE2eOnly = e2eOnly && /terminal autónoma/i.test(e2eGrep ?? "")
   && /(registra asistencias|suspende captura offline)/i.test(e2eGrep ?? "");
@@ -69,8 +70,8 @@ const browserOnly = e2eOnly || performanceOnly;
 const performanceResultsFile = process.env.QR009_RESULTS_FILE ?? join(tmpdir(), `qr009-runtime-${Date.now()}.json`);
 const projectId = `qr004_disposable_${randomBytes(6).toString("hex")}`;
 const attendanceCorrectionRetryFixtures = [
-  { ownerRequest: "c8200000-0000-4000-8000-000000000001", employeeRequest: "c8200000-0000-4000-8000-000000000003", supervisorSession: "c8200000-0000-4000-8000-000000000006", notificationA: "c8200000-0000-4000-8000-000000000008", notificationB: "c8200000-0000-4000-8000-000000000009", dispute: "c8200000-0000-4000-8000-000000000012", main: "c8200000-0000-4000-8000-000000000014" },
-  { ownerRequest: "c8200000-0000-4000-8000-000000000004", employeeRequest: "c8200000-0000-4000-8000-000000000005", supervisorSession: "c8200000-0000-4000-8000-000000000007", notificationA: "c8200000-0000-4000-8000-000000000010", notificationB: "c8200000-0000-4000-8000-000000000011", dispute: "c8200000-0000-4000-8000-000000000013", main: "c8200000-0000-4000-8000-000000000015" },
+  { ownerRequest: "c8200000-0000-4000-8000-000000000001", employeeRequest: "c8200000-0000-4000-8000-000000000003", supervisorSession: "c8200000-0000-4000-8000-000000000006", notificationA: "c8200000-0000-4000-8000-000000000008", notificationB: "c8200000-0000-4000-8000-000000000009", dispute: "c8200000-0000-4000-8000-000000000012", main: "c8200000-0000-4000-8000-000000000014", notificationApi: "c8200000-0000-4000-8000-000000000016", notificationFetch: "c8200000-0000-4000-8000-000000000017", notificationClick: "c8200000-0000-4000-8000-000000000018" },
+  { ownerRequest: "c8200000-0000-4000-8000-000000000004", employeeRequest: "c8200000-0000-4000-8000-000000000005", supervisorSession: "c8200000-0000-4000-8000-000000000007", notificationA: "c8200000-0000-4000-8000-000000000010", notificationB: "c8200000-0000-4000-8000-000000000011", dispute: "c8200000-0000-4000-8000-000000000013", main: "c8200000-0000-4000-8000-000000000015", notificationApi: "c8200000-0000-4000-8000-000000000019", notificationFetch: "c8200000-0000-4000-8000-00000000001a", notificationClick: "c8200000-0000-4000-8000-00000000001b" },
 ];
 // The local fixture key uses the same 64-hex format as production configuration.
 // It is generated per run, passed only to the disposable Next process, and redacted.
@@ -1287,7 +1288,7 @@ try {
   const supervisorB = await createHttpUser("supervisor-b", "supervisor", companyB);
   const employeeA = await createHttpUser("employee-a", "employee", companyA, { employee: true, branchId: branchA });
   const employeeB = await createHttpUser("employee-b", "employee", companyB, { employee: true, branchId: branchB });
-  const attendanceCorrectionScenarioFixtures = attendanceCorrectionsE2eOnly
+  const attendanceCorrectionScenarioFixtures = attendanceCorrectionsE2eOnly || attendanceNotificationMechanismsE2eOnly
     ? await Promise.all([0, 1].map(async (retry) => {
       const createPair = async (scenario) => ({
         owner: await createHttpUser(`correction-${scenario}-owner-retry-${retry}`, "owner", companyA),
@@ -1297,13 +1298,18 @@ try {
         main: await createPair("main"),
         collective: await createPair("collective"),
         dispute: await createPair("dispute"),
+        notificationRead: {
+          api: await createPair("notification-api"),
+          browserFetch: await createPair("notification-fetch"),
+          click: await createPair("notification-click"),
+        },
       };
     }))
     : null;
   if (attendanceCorrectionScenarioFixtures) {
-    const scenarioUserIds = attendanceCorrectionScenarioFixtures.flatMap((attempt) => [attempt.main, attempt.collective, attempt.dispute]
+    const scenarioUserIds = attendanceCorrectionScenarioFixtures.flatMap((attempt) => [attempt.main, attempt.collective, attempt.dispute, ...Object.values(attempt.notificationRead)]
       .flatMap((scenario) => [scenario.owner.userId, scenario.employee.userId]));
-    assert.equal(new Set(scenarioUserIds).size, 12, "each correction scenario and retry uses independent synthetic Owner and Employee identities");
+    assert.equal(new Set(scenarioUserIds).size, 24, "each correction and notification transport scenario and retry uses independent synthetic Owner and Employee identities");
   }
   const whatsappExistingAccounts = e2eWhatsappInvitationFixtures ? {
     employee: await Promise.all([0, 1].map((retry) => createHttpUser(`whatsapp-existing-employee-retry-${retry}`, "employee", companyA, { employee: true, branchId: branchA }))),
@@ -1751,7 +1757,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       process.stdout.write("PASS seeded one synthetic closed session with original movements for QR-031 in disposable Supabase\n");
     }
     let foreignAdjustmentId = "";
-    if (attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly) {
+    if (attendanceCorrectionsE2eOnly || attendanceNotificationMechanismsE2eOnly || attendanceCorrectionAgreementE2eOnly) {
       const foreignSupervisor = await service.from("supervisors").insert({ company_id: companyB, membership_id: supervisorB.memberships[0].id });
       const foreignSupervisorBranch = await service.from("supervisor_branches").insert({ company_id: companyB, membership_id: supervisorB.memberships[0].id, branch_id: branchB });
       if (foreignSupervisor.error || foreignSupervisorBranch.error) throw new Error("could not seed foreign supervisor scope for QR-022");
@@ -1777,6 +1783,14 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
             { tenantId: companyA, employeeId: scenarioFixtures.collective.employee.employeeId, branchId: branchA, id: fixture.notificationB, deviceId: device.data.id, day: 5 + retry * 2, withBreak: false },
             { tenantId: companyA, employeeId: scenarioFixtures.dispute.employee.employeeId, branchId: branchA, id: fixture.dispute, deviceId: device.data.id, day: 10 + retry, withBreak: false },
             { tenantId: companyA, employeeId: scenarioFixtures.main.employee.employeeId, branchId: branchA, id: fixture.main, deviceId: device.data.id, day: 12 + retry, withBreak: false },
+          ];
+        }) : []),
+        ...(attendanceNotificationMechanismsE2eOnly ? attendanceCorrectionRetryFixtures.flatMap((fixture, retry) => {
+          const methodFixtures = attendanceCorrectionScenarioFixtures[retry].notificationRead;
+          return [
+            { tenantId: companyA, employeeId: methodFixtures.api.employee.employeeId, branchId: branchA, id: fixture.notificationApi, deviceId: device.data.id, day: 16 + retry * 3, withBreak: false },
+            { tenantId: companyA, employeeId: methodFixtures.browserFetch.employee.employeeId, branchId: branchA, id: fixture.notificationFetch, deviceId: device.data.id, day: 17 + retry * 3, withBreak: false },
+            { tenantId: companyA, employeeId: methodFixtures.click.employee.employeeId, branchId: branchA, id: fixture.notificationClick, deviceId: device.data.id, day: 18 + retry * 3, withBreak: false },
           ];
         }) : []),
         ...(attendanceCorrectionAgreementE2eOnly ? attendanceCorrectionRetryFixtures.map((fixture, retry) => ({ tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: fixture.supervisorSession, deviceId: device.data.id, day: 4 + retry, withBreak: false })) : []),
@@ -1861,13 +1875,13 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         QR005_WHATSAPP_EXISTING_SUPERVISOR_PASSWORD_RETRY_1: whatsappExistingAccounts.supervisor[1].password,
       } : {}),
       ...(passwordRecoveryFixture ? { QR005_RECOVERY_EMAIL: passwordRecoveryFixture.email, QR005_RECOVERY_PASSWORD: passwordRecoveryFixture.password } : {}),
-      ...(attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly ? {
+      ...(attendanceCorrectionsE2eOnly || attendanceNotificationMechanismsE2eOnly || attendanceCorrectionAgreementE2eOnly ? {
         QR005_CORRECTION_OWNER_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].ownerRequest,
         QR005_CORRECTION_OWNER_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].ownerRequest,
         QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].employeeRequest,
         QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].employeeRequest,
       } : {}),
-      ...(attendanceCorrectionsE2eOnly ? {
+      ...(attendanceCorrectionsE2eOnly || attendanceNotificationMechanismsE2eOnly ? {
         QR005_CORRECTION_MAIN_OWNER_EMAIL_RETRY_0: attendanceCorrectionScenarioFixtures[0].main.owner.email,
         QR005_CORRECTION_MAIN_OWNER_PASSWORD_RETRY_0: attendanceCorrectionScenarioFixtures[0].main.owner.password,
         QR005_CORRECTION_MAIN_EMPLOYEE_EMAIL_RETRY_0: attendanceCorrectionScenarioFixtures[0].main.employee.email,
@@ -1900,6 +1914,36 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         QR005_CORRECTION_DISPUTE_EMPLOYEE_PASSWORD_RETRY_1: attendanceCorrectionScenarioFixtures[1].dispute.employee.password,
         QR005_CORRECTION_DISPUTE_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].dispute,
         QR005_CORRECTION_DISPUTE_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].dispute,
+        QR005_CORRECTION_NOTIFICATION_API_OWNER_EMAIL_RETRY_0: attendanceCorrectionScenarioFixtures[0].notificationRead.api.owner.email,
+        QR005_CORRECTION_NOTIFICATION_API_OWNER_PASSWORD_RETRY_0: attendanceCorrectionScenarioFixtures[0].notificationRead.api.owner.password,
+        QR005_CORRECTION_NOTIFICATION_API_EMPLOYEE_EMAIL_RETRY_0: attendanceCorrectionScenarioFixtures[0].notificationRead.api.employee.email,
+        QR005_CORRECTION_NOTIFICATION_API_EMPLOYEE_PASSWORD_RETRY_0: attendanceCorrectionScenarioFixtures[0].notificationRead.api.employee.password,
+        QR005_CORRECTION_NOTIFICATION_API_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].notificationApi,
+        QR005_CORRECTION_NOTIFICATION_FETCH_OWNER_EMAIL_RETRY_0: attendanceCorrectionScenarioFixtures[0].notificationRead.browserFetch.owner.email,
+        QR005_CORRECTION_NOTIFICATION_FETCH_OWNER_PASSWORD_RETRY_0: attendanceCorrectionScenarioFixtures[0].notificationRead.browserFetch.owner.password,
+        QR005_CORRECTION_NOTIFICATION_FETCH_EMPLOYEE_EMAIL_RETRY_0: attendanceCorrectionScenarioFixtures[0].notificationRead.browserFetch.employee.email,
+        QR005_CORRECTION_NOTIFICATION_FETCH_EMPLOYEE_PASSWORD_RETRY_0: attendanceCorrectionScenarioFixtures[0].notificationRead.browserFetch.employee.password,
+        QR005_CORRECTION_NOTIFICATION_FETCH_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].notificationFetch,
+        QR005_CORRECTION_NOTIFICATION_CLICK_OWNER_EMAIL_RETRY_0: attendanceCorrectionScenarioFixtures[0].notificationRead.click.owner.email,
+        QR005_CORRECTION_NOTIFICATION_CLICK_OWNER_PASSWORD_RETRY_0: attendanceCorrectionScenarioFixtures[0].notificationRead.click.owner.password,
+        QR005_CORRECTION_NOTIFICATION_CLICK_EMPLOYEE_EMAIL_RETRY_0: attendanceCorrectionScenarioFixtures[0].notificationRead.click.employee.email,
+        QR005_CORRECTION_NOTIFICATION_CLICK_EMPLOYEE_PASSWORD_RETRY_0: attendanceCorrectionScenarioFixtures[0].notificationRead.click.employee.password,
+        QR005_CORRECTION_NOTIFICATION_CLICK_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].notificationClick,
+        QR005_CORRECTION_NOTIFICATION_API_OWNER_EMAIL_RETRY_1: attendanceCorrectionScenarioFixtures[1].notificationRead.api.owner.email,
+        QR005_CORRECTION_NOTIFICATION_API_OWNER_PASSWORD_RETRY_1: attendanceCorrectionScenarioFixtures[1].notificationRead.api.owner.password,
+        QR005_CORRECTION_NOTIFICATION_API_EMPLOYEE_EMAIL_RETRY_1: attendanceCorrectionScenarioFixtures[1].notificationRead.api.employee.email,
+        QR005_CORRECTION_NOTIFICATION_API_EMPLOYEE_PASSWORD_RETRY_1: attendanceCorrectionScenarioFixtures[1].notificationRead.api.employee.password,
+        QR005_CORRECTION_NOTIFICATION_API_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].notificationApi,
+        QR005_CORRECTION_NOTIFICATION_FETCH_OWNER_EMAIL_RETRY_1: attendanceCorrectionScenarioFixtures[1].notificationRead.browserFetch.owner.email,
+        QR005_CORRECTION_NOTIFICATION_FETCH_OWNER_PASSWORD_RETRY_1: attendanceCorrectionScenarioFixtures[1].notificationRead.browserFetch.owner.password,
+        QR005_CORRECTION_NOTIFICATION_FETCH_EMPLOYEE_EMAIL_RETRY_1: attendanceCorrectionScenarioFixtures[1].notificationRead.browserFetch.employee.email,
+        QR005_CORRECTION_NOTIFICATION_FETCH_EMPLOYEE_PASSWORD_RETRY_1: attendanceCorrectionScenarioFixtures[1].notificationRead.browserFetch.employee.password,
+        QR005_CORRECTION_NOTIFICATION_FETCH_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].notificationFetch,
+        QR005_CORRECTION_NOTIFICATION_CLICK_OWNER_EMAIL_RETRY_1: attendanceCorrectionScenarioFixtures[1].notificationRead.click.owner.email,
+        QR005_CORRECTION_NOTIFICATION_CLICK_OWNER_PASSWORD_RETRY_1: attendanceCorrectionScenarioFixtures[1].notificationRead.click.owner.password,
+        QR005_CORRECTION_NOTIFICATION_CLICK_EMPLOYEE_EMAIL_RETRY_1: attendanceCorrectionScenarioFixtures[1].notificationRead.click.employee.email,
+        QR005_CORRECTION_NOTIFICATION_CLICK_EMPLOYEE_PASSWORD_RETRY_1: attendanceCorrectionScenarioFixtures[1].notificationRead.click.employee.password,
+        QR005_CORRECTION_NOTIFICATION_CLICK_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].notificationClick,
       } : {}),
       ...(attendanceCorrectionAgreementE2eOnly ? {
         QR005_CORRECTION_SUPERVISOR_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].supervisorSession,
@@ -1956,7 +2000,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         QR009_BRANCH_ID: branchA,
       } : {}),
     };
-    if (attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly) {
+    if (attendanceCorrectionsE2eOnly || attendanceNotificationMechanismsE2eOnly || attendanceCorrectionAgreementE2eOnly) {
       const retrySessionValues = [
         childEnv.QR005_CORRECTION_OWNER_SESSION_RETRY_0,
         childEnv.QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_0,
@@ -1972,6 +2016,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
           childEnv.QR005_CORRECTION_DISPUTE_SESSION_RETRY_0,
           childEnv.QR005_CORRECTION_DISPUTE_SESSION_RETRY_1,
         ] : []),
+        ...(attendanceNotificationMechanismsE2eOnly ? attendanceCorrectionRetryFixtures.flatMap((fixture) => [fixture.notificationApi, fixture.notificationFetch, fixture.notificationClick]) : []),
         ...(attendanceCorrectionAgreementE2eOnly ? [childEnv.QR005_CORRECTION_SUPERVISOR_SESSION_RETRY_0, childEnv.QR005_CORRECTION_SUPERVISOR_SESSION_RETRY_1] : []),
       ];
       assert.ok(retrySessionValues.every(Boolean), "correction E2E retries receive isolated Owner and Employee fixtures, plus Supervisor fixtures for the agreement suite");

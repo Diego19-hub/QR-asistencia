@@ -4,6 +4,7 @@ import test from "node:test";
 import ExcelJS from "exceljs";
 import { createReportPdf, createReportWorkbook } from "../src/lib/reports/export-files.ts";
 import { reportFromSnapshot } from "../src/lib/reports/snapshot.ts";
+import { extractPdfText } from "./helpers/pdf-text.mjs";
 
 const sample = {
   sessionId: "11111111-1111-4111-8111-111111111111",
@@ -77,6 +78,9 @@ test("PDF export emits complete base and snapshot documents", async () => {
     assert.match(buffer.toString("latin1"), /%%EOF\s*$/);
     assert.equal((buffer.toString("latin1").match(/\/Type\s*\/Page\b/g) ?? []).length, 1, "single-page reports should not append a blank trailing page");
   }
+  const syntheticMarker = "QR068 PDF Extraction Marker";
+  const syntheticPdf = await createReportPdf("Empresa sintética", new Date("2026-10-11T12:00:00Z"), [syntheticMarker], [sample]);
+  assert.ok(extractPdfText(syntheticPdf).includes(syntheticMarker), "the shared PDF extraction helper reads text from a generated synthetic PDF");
   const snapshotPdf = await createReportPdf("Empresa de prueba", new Date("2026-10-11T12:00:00Z"), ["Periodo histórico"], [sample], {
     status: "complete", coverage: { from: sample.workDate, to: sample.workDate }, events: [{ id: "event", session_id: sample.sessionId, event_type: "clock_in", sequence_no: 1, occurred_at: sample.clockIn }],
     exceptions: [{ exception_type: "authorized_permission", status: "authorized", starts_on: sample.workDate, ends_on: sample.workDate, reference_code: null }],

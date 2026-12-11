@@ -3,7 +3,7 @@ import type { BrowserContext, Page } from "@playwright/test";
 
 import { guardBrowserOrigins, qr005Environment } from "../helpers/qr005-env.mjs";
 
-type QR005Environment = {
+export type QR005Environment = {
   baseUrl: URL;
   supabaseUrl: URL;
   mailpitUrl: URL;

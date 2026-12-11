@@ -1,5 +1,6 @@
 import { expect, test } from "./fixtures/qr005-test";
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, TestInfo } from "@playwright/test";
+import type { QR005Environment } from "./fixtures/qr005-test";
 import ExcelJS from "exceljs";
 import { captureQR066Evidence } from "./qr066-visual-evidence";
 
@@ -51,6 +52,177 @@ async function attendanceNotificationForAdjustment(region: Locator, adjustmentId
   const row = link.locator("xpath=ancestor::li[1]");
   await expect(row).toHaveCount(1);
   return { link, row };
+}
+
+type NotificationReadMechanism = "api" | "browser-fetch" | "click";
+
+async function runNotificationReadMechanism(page: Page, qr: QR005Environment, testInfo: TestInfo, mechanism: NotificationReadMechanism) {
+  const mechanismNames: Record<NotificationReadMechanism, string> = { api: "APIRequestContext", "browser-fetch": "fetch del navegador", click: "clic real de Playwright" };
+  const fixturesByMechanism: Record<NotificationReadMechanism, Array<{ ownerEmail: string; ownerPassword: string; employeeEmail: string; employeePassword: string; sessionId: string }>> = {
+    api: [
+      { ownerEmail: qr.fixture("CORRECTION_NOTIFICATION_API_OWNER_EMAIL_RETRY_0"), ownerPassword: qr.fixture("CORRECTION_NOTIFICATION_API_OWNER_PASSWORD_RETRY_0"), employeeEmail: qr.fixture("CORRECTION_NOTIFICATION_API_EMPLOYEE_EMAIL_RETRY_0"), employeePassword: qr.fixture("CORRECTION_NOTIFICATION_API_EMPLOYEE_PASSWORD_RETRY_0"), sessionId: qr.fixture("CORRECTION_NOTIFICATION_API_SESSION_RETRY_0") },
+      { ownerEmail: qr.fixture("CORRECTION_NOTIFICATION_API_OWNER_EMAIL_RETRY_1"), ownerPassword: qr.fixture("CORRECTION_NOTIFICATION_API_OWNER_PASSWORD_RETRY_1"), employeeEmail: qr.fixture("CORRECTION_NOTIFICATION_API_EMPLOYEE_EMAIL_RETRY_1"), employeePassword: qr.fixture("CORRECTION_NOTIFICATION_API_EMPLOYEE_PASSWORD_RETRY_1"), sessionId: qr.fixture("CORRECTION_NOTIFICATION_API_SESSION_RETRY_1") },
+    ],
+    "browser-fetch": [
+      { ownerEmail: qr.fixture("CORRECTION_NOTIFICATION_FETCH_OWNER_EMAIL_RETRY_0"), ownerPassword: qr.fixture("CORRECTION_NOTIFICATION_FETCH_OWNER_PASSWORD_RETRY_0"), employeeEmail: qr.fixture("CORRECTION_NOTIFICATION_FETCH_EMPLOYEE_EMAIL_RETRY_0"), employeePassword: qr.fixture("CORRECTION_NOTIFICATION_FETCH_EMPLOYEE_PASSWORD_RETRY_0"), sessionId: qr.fixture("CORRECTION_NOTIFICATION_FETCH_SESSION_RETRY_0") },
+      { ownerEmail: qr.fixture("CORRECTION_NOTIFICATION_FETCH_OWNER_EMAIL_RETRY_1"), ownerPassword: qr.fixture("CORRECTION_NOTIFICATION_FETCH_OWNER_PASSWORD_RETRY_1"), employeeEmail: qr.fixture("CORRECTION_NOTIFICATION_FETCH_EMPLOYEE_EMAIL_RETRY_1"), employeePassword: qr.fixture("CORRECTION_NOTIFICATION_FETCH_EMPLOYEE_PASSWORD_RETRY_1"), sessionId: qr.fixture("CORRECTION_NOTIFICATION_FETCH_SESSION_RETRY_1") },
+    ],
+    click: [
+      { ownerEmail: qr.fixture("CORRECTION_NOTIFICATION_CLICK_OWNER_EMAIL_RETRY_0"), ownerPassword: qr.fixture("CORRECTION_NOTIFICATION_CLICK_OWNER_PASSWORD_RETRY_0"), employeeEmail: qr.fixture("CORRECTION_NOTIFICATION_CLICK_EMPLOYEE_EMAIL_RETRY_0"), employeePassword: qr.fixture("CORRECTION_NOTIFICATION_CLICK_EMPLOYEE_PASSWORD_RETRY_0"), sessionId: qr.fixture("CORRECTION_NOTIFICATION_CLICK_SESSION_RETRY_0") },
+      { ownerEmail: qr.fixture("CORRECTION_NOTIFICATION_CLICK_OWNER_EMAIL_RETRY_1"), ownerPassword: qr.fixture("CORRECTION_NOTIFICATION_CLICK_OWNER_PASSWORD_RETRY_1"), employeeEmail: qr.fixture("CORRECTION_NOTIFICATION_CLICK_EMPLOYEE_EMAIL_RETRY_1"), employeePassword: qr.fixture("CORRECTION_NOTIFICATION_CLICK_EMPLOYEE_PASSWORD_RETRY_1"), sessionId: qr.fixture("CORRECTION_NOTIFICATION_CLICK_SESSION_RETRY_1") },
+    ],
+  };
+  const fixtures = fixturesByMechanism[mechanism];
+  expect(testInfo.retry).toBeLessThan(fixtures.length);
+  const fixture = fixtures[testInfo.retry]!;
+  const companyId = qr.fixture("COMPANY_A_ID");
+  const timings = { startedAt: Date.now(), requestStartedAt: 0 };
+  const finishedEvents: Array<{ status: number | null }> = [];
+  const failedEvents: string[] = [];
+  let finishRequest: (event: { status: number | null }) => void = () => {};
+  const browserRequestFinished = new Promise<{ status: number | null }>((resolve) => { finishRequest = resolve; });
+  const isTargetRequest = (url: string, method: string) => method === "PATCH" && /\/api\/attendance\/notifications\/[0-9a-f-]+$/i.test(new URL(url).pathname);
+  page.on("requestfinished", (request) => {
+    if (!isTargetRequest(request.url(), request.method())) return;
+    void request.response().then((response) => {
+      const event = { status: response?.status() ?? null };
+      finishedEvents.push(event);
+      logNotificationRead(mechanism, testInfo.retry, "browser_requestfinished", { ...event, elapsedMs: Date.now() - timings.requestStartedAt });
+      finishRequest(event);
+    });
+  });
+  page.on("response", (response) => {
+    if (!isTargetRequest(response.url(), response.request().method())) return;
+    void response.allHeaders().then((headers) => logNotificationRead(mechanism, testInfo.retry, "browser_response_headers", {
+      status: response.status(),
+      elapsedMs: Date.now() - timings.requestStartedAt,
+      contentType: headers["content-type"] ?? null,
+      contentLength: headers["content-length"] ?? null,
+      transferEncoding: headers["transfer-encoding"] ?? null,
+      cacheControl: headers["cache-control"] ?? null,
+    })).catch(() => logNotificationRead(mechanism, testInfo.retry, "browser_response_headers_unavailable", { elapsedMs: Date.now() - timings.requestStartedAt }));
+  });
+  page.on("requestfailed", (request) => {
+    if (!isTargetRequest(request.url(), request.method())) return;
+    const error = request.failure()?.errorText ?? "unknown";
+    failedEvents.push(error.startsWith("net::ERR_") ? error : "request_failed");
+    logNotificationRead(mechanism, testInfo.retry, "browser_requestfailed", { error: failedEvents.at(-1), elapsedMs: Date.now() - timings.requestStartedAt });
+  });
+
+  await qr.signIn(page, fixture.ownerEmail, fixture.ownerPassword);
+  await expect(page).toHaveURL(/\/admin(?:\?|$)/);
+  await clearSyntheticUnreadNotifications(page, qr.baseUrl);
+  const originalResponse = await page.request.get(new URL(`/api/attendance/${fixture.sessionId}?companyId=${companyId}`, qr.baseUrl).toString());
+  expect(originalResponse.status()).toBe(200);
+  const original = await originalResponse.json() as { events: Array<{ event_type: string; occurred_at: string }> };
+  expect(original.events.map((event) => event.event_type)).toEqual(["clock_in", "clock_out"]);
+  const proposedEvents = original.events.map((event) => ({ event_type: event.event_type, occurred_at: event.event_type === "clock_out" ? new Date(Date.parse(event.occurred_at) + 60_000).toISOString() : event.occurred_at }));
+  const proposalResponse = await page.request.post(new URL(`/api/attendance/adjustments?companyId=${companyId}`, qr.baseUrl).toString(), {
+    headers: { Origin: qr.baseUrl.origin, "Content-Type": "application/json" },
+    data: { requestId: crypto.randomUUID(), sessionId: fixture.sessionId, reason: `QR-068 transport ${mechanism} ${fixture.sessionId}.`, proposedEvents },
+  });
+  expect(proposalResponse.status()).toBe(201);
+  const proposal = await proposalResponse.json() as { item: { id: string }; correctionApplied: boolean };
+  expect(proposal.correctionApplied).toBe(false);
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
+  await qr.signIn(page, fixture.employeeEmail, fixture.employeePassword);
+  await expect(page).toHaveURL(/\/mi-qr(?:\?|$)/);
+  const identityResponse = await page.context().request.get(new URL("/api/me", qr.baseUrl).toString());
+  expect(identityResponse.status()).toBe(200);
+  const identity = await identityResponse.json() as { user: { email: string }; memberships: Array<{ companyId: string; role: string }> };
+  expect(identity.user.email).toBe(fixture.employeeEmail);
+  expect(identity.memberships).toContainEqual(expect.objectContaining({ companyId, role: "employee" }));
+  const unreadResponse = await page.context().request.get(new URL("/api/attendance/notifications?filter=unread&pageSize=50", qr.baseUrl).toString());
+  expect(unreadResponse.status()).toBe(200);
+  const unread = await unreadResponse.json() as { items: Array<{ id: string; adjustment_id: string; read_at: string | null }>; unreadCount: number };
+  const notification = unread.items.find((item) => item.adjustment_id === proposal.item.id);
+  expect(notification).toMatchObject({ adjustment_id: proposal.item.id, read_at: null });
+  expect(unread.unreadCount).toBe(1);
+  if (!notification) throw new Error("the synthetic employee notification is missing from the unread API response");
+
+  await page.getByRole("button", { name: "Notificaciones" }).click();
+  const region = page.getByRole("region", { name: "Notificaciones" });
+  const target = await attendanceNotificationForAdjustment(region, proposal.item.id);
+  const notificationUrl = new URL(`/api/attendance/notifications/${notification.id}`, qr.baseUrl);
+  timings.requestStartedAt = Date.now();
+  logNotificationRead(mechanism, testInfo.retry, "request_started", { transport: mechanismNames[mechanism] });
+
+  let responseStatus: number;
+  let responseItem: { id: string; read_at: string | null } | null = null;
+  let clickResponse: import("@playwright/test").Response | null = null;
+  let clickCompletion: Promise<Error | null> | null = null;
+  if (mechanism === "api") {
+    const response = await page.context().request.patch(notificationUrl.toString(), { headers: { Origin: qr.baseUrl.origin } });
+    responseStatus = response.status();
+    const apiHeaders = response.headers();
+    logNotificationRead(mechanism, testInfo.retry, "response_headers", { status: responseStatus, elapsedMs: Date.now() - timings.requestStartedAt, contentType: apiHeaders["content-type"] ?? null, contentLength: apiHeaders["content-length"] ?? null, cacheControl: apiHeaders["cache-control"] ?? null });
+    const responseBytes = await response.body();
+    logNotificationRead(mechanism, testInfo.retry, "response_body_finished", { elapsedMs: Date.now() - timings.requestStartedAt, byteLength: responseBytes.byteLength });
+    responseItem = (JSON.parse(responseBytes.toString("utf8")) as { item: { id: string; read_at: string | null } }).item;
+    logNotificationRead(mechanism, testInfo.retry, "json_parsed", { elapsedMs: Date.now() - timings.requestStartedAt, itemIdMatches: responseItem.id === notification.id, readAtPresent: Boolean(responseItem.read_at) });
+  } else if (mechanism === "browser-fetch") {
+    const result = await page.evaluate(async (notificationId) => {
+      const response = await fetch(`/api/attendance/notifications/${encodeURIComponent(notificationId)}`, { method: "PATCH", credentials: "same-origin" });
+      return {
+        status: response.status,
+        headers: {
+          contentType: response.headers.get("content-type"),
+          contentLength: response.headers.get("content-length"),
+          cacheControl: response.headers.get("cache-control"),
+        },
+        body: await response.text(),
+      };
+    }, notification.id);
+    responseStatus = result.status;
+    logNotificationRead(mechanism, testInfo.retry, "response_body_finished", { status: responseStatus, elapsedMs: Date.now() - timings.requestStartedAt, contentType: result.headers.contentType, contentLength: result.headers.contentLength, cacheControl: result.headers.cacheControl, byteLength: result.body.length });
+    responseItem = (JSON.parse(result.body) as { item: { id: string; read_at: string | null } }).item;
+    logNotificationRead(mechanism, testInfo.retry, "json_parsed", { elapsedMs: Date.now() - timings.requestStartedAt, itemIdMatches: responseItem.id === notification.id, readAtPresent: Boolean(responseItem.read_at) });
+  } else {
+    const responsePromise = page.waitForResponse((response) => response.url().endsWith(`/api/attendance/notifications/${notification.id}`) && response.request().method() === "PATCH");
+    await target.row.getByRole("button", { name: "Marcar leída" }).click();
+    const response = await responsePromise;
+    clickResponse = response;
+    responseStatus = response.status();
+    logNotificationRead(mechanism, testInfo.retry, "headers_received", { status: responseStatus, elapsedMs: Date.now() - timings.requestStartedAt });
+    clickCompletion = response.finished();
+  }
+  expect(responseStatus).toBe(200);
+  if (responseItem) {
+    expect(responseItem).toMatchObject({ id: notification.id });
+    expect(responseItem.read_at).toBeTruthy();
+  }
+  expect(failedEvents).toEqual([]);
+  if (mechanism !== "api") {
+    await expect.poll(() => finishedEvents.length).toBe(1);
+    await expect(browserRequestFinished).resolves.toEqual({ status: 200 });
+  }
+
+  const persistedResponse = await page.request.get(new URL("/api/attendance/notifications?filter=all&pageSize=50", qr.baseUrl).toString());
+  expect(persistedResponse.status()).toBe(200);
+  const persisted = await persistedResponse.json() as { items: Array<{ id: string; adjustment_id: string; read_at: string | null }>; unreadCount: number };
+  const persistedItem = persisted.items.find((item) => item.id === notification.id && item.adjustment_id === proposal.item.id);
+  expect(persisted.unreadCount).toBe(0);
+  expect(persistedItem?.read_at).toBeTruthy();
+  const verificationPage = mechanism === "click" ? await page.context().newPage() : page;
+  if (mechanism === "click") await verificationPage.goto("/mi-qr");
+  else await verificationPage.reload();
+  await verificationPage.getByRole("button", { name: "Notificaciones" }).click();
+  const reloadedRegion = verificationPage.getByRole("region", { name: "Notificaciones" });
+  const reloadedCard = await attendanceNotificationForAdjustment(reloadedRegion, proposal.item.id);
+  await expect(reloadedCard.row.getByText("Leída", { exact: true })).toBeVisible();
+  if (mechanism === "click") {
+    await verificationPage.close();
+    const bodyError = await clickCompletion;
+    logNotificationRead(mechanism, testInfo.retry, "response_finished", { elapsedMs: Date.now() - timings.requestStartedAt, error: bodyError ? "body_not_complete" : null });
+    expect(bodyError).toBeNull();
+    const body = await clickResponse!.json() as { item: { id: string; read_at: string | null } };
+    expect(body.item).toMatchObject({ id: notification.id });
+    expect(body.item.read_at).toBeTruthy();
+    logNotificationRead(mechanism, testInfo.retry, "json_parsed", { elapsedMs: Date.now() - timings.requestStartedAt, itemIdMatches: body.item.id === notification.id, readAtPresent: Boolean(body.item.read_at) });
+  } else {
+    expect(responseItem).not.toBeNull();
+  }
+  logNotificationRead(mechanism, testInfo.retry, "verified", { totalElapsedMs: Date.now() - timings.startedAt, persistedReadAt: Boolean(persistedItem?.read_at) });
 }
 
 test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su origen declarado", async ({ page, qr }, testInfo) => {
@@ -758,80 +930,11 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   stage("integral Owner–Employee notification journey completed");
 });
 
-test("corrección y disputa recorren el PATCH de lectura de notificación en un caso mínimo independiente", async ({ page, qr }, testInfo) => {
-  const retryFixtures = [
-    { sessionId: qr.fixture("CORRECTION_OWNER_SESSION_RETRY_0") },
-    { sessionId: qr.fixture("CORRECTION_OWNER_SESSION_RETRY_1") },
-  ];
-  expect(testInfo.retry).toBeLessThan(retryFixtures.length);
-  const attempt = retryFixtures[testInfo.retry]!;
-  const companyId = qr.fixture("COMPANY_A_ID");
-  const sessionId = attempt.sessionId;
-  const ownerEmail = qr.fixture("OWNER_EMAIL");
-  const ownerPassword = qr.fixture("OWNER_PASSWORD");
-  const employeeEmail = qr.fixture("EMPLOYEE_EMAIL");
-  const employeePassword = qr.fixture("EMPLOYEE_PASSWORD");
-  await qr.signIn(page, ownerEmail, ownerPassword);
-  await expect(page).toHaveURL(/\/admin(?:\?|$)/);
-  await clearSyntheticUnreadNotifications(page, qr.baseUrl);
-
-  const originalResponse = await page.request.get(new URL(`/api/attendance/${sessionId}?companyId=${companyId}`, qr.baseUrl).toString());
-  expect(originalResponse.status()).toBe(200);
-  const original = await originalResponse.json() as { events: Array<{ event_type: string; occurred_at: string }> };
-  expect(original.events.map((event) => event.event_type)).toEqual(["clock_in", "clock_out"]);
-  const proposedEvents = original.events.map((event) => ({
-    event_type: event.event_type,
-    occurred_at: event.event_type === "clock_out" ? new Date(Date.parse(event.occurred_at) + 60_000).toISOString() : event.occurred_at,
-  }));
-  const proposalResponse = await page.request.post(new URL(`/api/attendance/adjustments?companyId=${companyId}`, qr.baseUrl).toString(), {
-    headers: { Origin: qr.baseUrl.origin, "Content-Type": "application/json" },
-    data: { requestId: crypto.randomUUID(), sessionId, reason: `QR-068 notificación mínima ${sessionId}.`, proposedEvents },
+for (const mechanism of ["api", "browser-fetch", "click"] as const) {
+  test(`QR-068 lee notificaciones por ${mechanism} con fixture y persistencia independientes`, async ({ page, qr }, testInfo) => {
+    await runNotificationReadMechanism(page, qr, testInfo, mechanism);
   });
-  expect(proposalResponse.status()).toBe(201);
-  const proposal = await proposalResponse.json() as { item: { id: string }; correctionApplied: boolean };
-  expect(proposal.correctionApplied).toBe(false);
-
-  await page.getByRole("button", { name: "Cerrar sesión" }).click();
-  await qr.signIn(page, employeeEmail, employeePassword);
-  await expect(page).toHaveURL(/\/mi-qr(?:\?|$)/);
-  const unreadResponse = await page.request.get(new URL("/api/attendance/notifications?filter=unread&pageSize=50", qr.baseUrl).toString());
-  expect(unreadResponse.status()).toBe(200);
-  const unread = await unreadResponse.json() as { items: Array<{ id: string; adjustment_id: string; read_at: string | null }>; unreadCount: number };
-  const notification = unread.items.find((item) => item.adjustment_id === proposal.item.id);
-  expect(notification).toMatchObject({ adjustment_id: proposal.item.id, read_at: null });
-  if (!notification) throw new Error("the synthetic employee proposal notification was not present in the unread API response");
-  expect(unread.unreadCount).toBe(1);
-
-  await page.getByRole("button", { name: "Notificaciones" }).click();
-  const notificationRegion = page.getByRole("region", { name: "Notificaciones" });
-  const target = await attendanceNotificationForAdjustment(notificationRegion, proposal.item.id);
-  const startedAt = Date.now();
-  const responsePromise = page.waitForResponse((response) => response.url().endsWith(`/api/attendance/notifications/${notification.id}`) && response.request().method() === "PATCH");
-  logNotificationRead("minimal-independent", testInfo.retry, "request_started", { method: "PATCH", endpoint: "/api/attendance/notifications/:id" });
-  await target.row.getByRole("button", { name: "Marcar leída" }).click();
-  const response = await responsePromise;
-  const responseHeaders = await response.allHeaders();
-  logNotificationRead("minimal-independent", testInfo.retry, "response_headers", { status: response.status(), elapsedMs: Date.now() - startedAt, contentType: responseHeaders["content-type"] ?? null, contentLength: responseHeaders["content-length"] ?? null, transferEncoding: responseHeaders["transfer-encoding"] ?? null, cacheControl: responseHeaders["cache-control"] ?? null });
-  expect(response.status()).toBe(200);
-  const bodyError = await response.finished();
-  logNotificationRead("minimal-independent", testInfo.retry, "response_body_finished", { elapsedMs: Date.now() - startedAt, error: bodyError ? "body_not_complete" : null });
-  expect(bodyError).toBeNull();
-  const body = await response.json() as { item: { id: string; read_at: string | null } };
-  logNotificationRead("minimal-independent", testInfo.retry, "response_json_parsed", { elapsedMs: Date.now() - startedAt, idMatches: body.item.id === notification.id, readAtPresent: Boolean(body.item.read_at) });
-  expect(body.item).toMatchObject({ id: notification.id });
-  expect(body.item.read_at).toBeTruthy();
-
-  const persistedResponse = await page.request.get(new URL("/api/attendance/notifications?filter=all&pageSize=50", qr.baseUrl).toString());
-  expect(persistedResponse.status()).toBe(200);
-  const persisted = await persistedResponse.json() as { items: Array<{ id: string; adjustment_id: string; read_at: string | null }>; unreadCount: number };
-  expect(persisted.unreadCount).toBe(0);
-  expect(persisted.items.find((item) => item.id === notification.id && item.adjustment_id === proposal.item.id)?.read_at).toBeTruthy();
-  await page.reload();
-  await page.getByRole("button", { name: "Notificaciones" }).click();
-  const afterReload = page.getByRole("region", { name: "Notificaciones" });
-  const persistedCard = await attendanceNotificationForAdjustment(afterReload, proposal.item.id);
-  await expect(persistedCard.row.getByText("Leída", { exact: true })).toBeVisible();
-});
+}
 
 test("corrección y disputa recorren una disputa aislada que conserva evidencia original", async ({ page, qr }, testInfo) => {
   const retryFixtures = [
@@ -889,16 +992,28 @@ test("corrección y disputa recorren una disputa aislada que conserva evidencia 
   page.once("dialog", (dialog) => void dialog.accept());
   const disputeResponsePromise = page.waitForResponse((response) => response.url().endsWith("/api/attendance/disputes") && response.request().method() === "POST");
   await employeeCorrectionCard.getByRole("button", { name: "Enviar inconformidad" }).click();
-  expect((await disputeResponsePromise).status()).toBe(201);
-  await expect(employeeCorrectionCard.getByText(/disputa permanece abierta; no modifica tu asistencia/i)).toBeVisible();
+  const disputeResponse = await disputeResponsePromise;
+  expect(disputeResponse.status()).toBe(201);
+  const disputeCreated = await disputeResponse.json() as { disputeId: string };
+  expect(disputeCreated.disputeId).toMatch(/^[0-9a-f-]{36}$/i);
+  const persistedDisputeResponse = await page.request.get(new URL(`/api/attendance/disputes?adjustmentId=${proposal.item.id}`, qr.baseUrl).toString());
+  expect(persistedDisputeResponse.status()).toBe(200);
+  const persistedDispute = await persistedDisputeResponse.json() as { item: { dispute: { id: string; status: string }; statements: Array<{ kind: string; statement: string }>; agreement?: { proposerParty: string; proposalVersion: number } } };
+  expect(persistedDispute.item).toMatchObject({ dispute: { id: disputeCreated.disputeId, status: "open" }, agreement: { proposerParty: "employee", proposalVersion: 1 } });
+  expect(persistedDispute.item.statements).toContainEqual(expect.objectContaining({ kind: "initial", statement: "No estoy de acuerdo con los cambios propuestos para mi jornada." }));
+  await expect(employeePanel.getByText(/disputa permanece abierta; no modifica tu asistencia/i)).toBeVisible();
+  await expect(employeeCorrectionCard.getByText(/Disputa abierta\. Nadie puede cerrarla/i)).toBeVisible();
 
   await employeeCorrectionCard.getByLabel("Añadir aclaración").fill("Añado una aclaración complementaria.");
   page.once("dialog", (dialog) => void dialog.accept());
   const clarificationPromise = page.waitForResponse((response) => response.url().includes("/statements") && response.request().method() === "POST");
   await employeeCorrectionCard.getByRole("button", { name: "Enviar aclaración" }).click();
-  expect((await clarificationPromise).status()).toBe(201);
+  const clarificationResponse = await clarificationPromise;
+  expect(clarificationResponse.status()).toBe(201);
+  const clarificationBody = await clarificationResponse.json() as { statementId: string };
+  expect(clarificationBody.statementId).toMatch(/^[0-9a-f-]{36}$/i);
   await expect(employeeCorrectionCard.getByText(/Aclaración: Añado una aclaración complementaria/)).toBeVisible();
-  await expect(employeeCorrectionCard.getByText(/No responder no significa aceptar/)).toBeVisible();
+  await expect(employeePanel.getByText(/No responder no significa aceptar/)).toBeVisible();
   const foreignEvidence = await page.request.get(new URL(`/api/attendance/disputes?adjustmentId=${qr.fixture("FOREIGN_ADJUSTMENT_ID")}`, qr.baseUrl).toString());
   expect([403, 404]).toContain(foreignEvidence.status());
   const historyAfterDispute = await page.request.get(new URL("/api/employee/history?period=historical&pageSize=100", qr.baseUrl).toString());
