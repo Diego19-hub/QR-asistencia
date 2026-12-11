@@ -69,8 +69,8 @@ const browserOnly = e2eOnly || performanceOnly;
 const performanceResultsFile = process.env.QR009_RESULTS_FILE ?? join(tmpdir(), `qr009-runtime-${Date.now()}.json`);
 const projectId = `qr004_disposable_${randomBytes(6).toString("hex")}`;
 const attendanceCorrectionRetryFixtures = [
-  { ownerRequest: "c8200000-0000-4000-8000-000000000001", employeeRequest: "c8200000-0000-4000-8000-000000000003", supervisorSession: "c8200000-0000-4000-8000-000000000006", notificationA: "c8200000-0000-4000-8000-000000000008", notificationB: "c8200000-0000-4000-8000-000000000009" },
-  { ownerRequest: "c8200000-0000-4000-8000-000000000004", employeeRequest: "c8200000-0000-4000-8000-000000000005", supervisorSession: "c8200000-0000-4000-8000-000000000007", notificationA: "c8200000-0000-4000-8000-000000000010", notificationB: "c8200000-0000-4000-8000-000000000011" },
+  { ownerRequest: "c8200000-0000-4000-8000-000000000001", employeeRequest: "c8200000-0000-4000-8000-000000000003", supervisorSession: "c8200000-0000-4000-8000-000000000006", notificationA: "c8200000-0000-4000-8000-000000000008", notificationB: "c8200000-0000-4000-8000-000000000009", dispute: "c8200000-0000-4000-8000-000000000012", main: "c8200000-0000-4000-8000-000000000014" },
+  { ownerRequest: "c8200000-0000-4000-8000-000000000004", employeeRequest: "c8200000-0000-4000-8000-000000000005", supervisorSession: "c8200000-0000-4000-8000-000000000007", notificationA: "c8200000-0000-4000-8000-000000000010", notificationB: "c8200000-0000-4000-8000-000000000011", dispute: "c8200000-0000-4000-8000-000000000013", main: "c8200000-0000-4000-8000-000000000015" },
 ];
 // The local fixture key uses the same 64-hex format as production configuration.
 // It is generated per run, passed only to the disposable Next process, and redacted.
@@ -1287,6 +1287,24 @@ try {
   const supervisorB = await createHttpUser("supervisor-b", "supervisor", companyB);
   const employeeA = await createHttpUser("employee-a", "employee", companyA, { employee: true, branchId: branchA });
   const employeeB = await createHttpUser("employee-b", "employee", companyB, { employee: true, branchId: branchB });
+  const attendanceCorrectionScenarioFixtures = attendanceCorrectionsE2eOnly
+    ? await Promise.all([0, 1].map(async (retry) => {
+      const createPair = async (scenario) => ({
+        owner: await createHttpUser(`correction-${scenario}-owner-retry-${retry}`, "owner", companyA),
+        employee: await createHttpUser(`correction-${scenario}-employee-retry-${retry}`, "employee", companyA, { employee: true, branchId: branchA }),
+      });
+      return {
+        main: await createPair("main"),
+        collective: await createPair("collective"),
+        dispute: await createPair("dispute"),
+      };
+    }))
+    : null;
+  if (attendanceCorrectionScenarioFixtures) {
+    const scenarioUserIds = attendanceCorrectionScenarioFixtures.flatMap((attempt) => [attempt.main, attempt.collective, attempt.dispute]
+      .flatMap((scenario) => [scenario.owner.userId, scenario.employee.userId]));
+    assert.equal(new Set(scenarioUserIds).size, 12, "each correction scenario and retry uses independent synthetic Owner and Employee identities");
+  }
   const whatsappExistingAccounts = e2eWhatsappInvitationFixtures ? {
     employee: await Promise.all([0, 1].map((retry) => createHttpUser(`whatsapp-existing-employee-retry-${retry}`, "employee", companyA, { employee: true, branchId: branchA }))),
     supervisor: await Promise.all([0, 1].map((retry) => createHttpUser(`whatsapp-existing-supervisor-retry-${retry}`, "supervisor", companyA))),
@@ -1752,10 +1770,15 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: attendanceCorrectionRetryFixtures[0].employeeRequest, deviceId: device.data.id, day: 1, withBreak: attendanceCorrectionAgreementE2eOnly },
         ...(attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly ? [{ tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: attendanceCorrectionRetryFixtures[1].ownerRequest, deviceId: device.data.id, day: 2, withBreak: false }] : []),
         ...(attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly ? [{ tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: attendanceCorrectionRetryFixtures[1].employeeRequest, deviceId: device.data.id, day: 3, withBreak: attendanceCorrectionAgreementE2eOnly }] : []),
-        ...(attendanceCorrectionsE2eOnly ? attendanceCorrectionRetryFixtures.flatMap((fixture, retry) => [
-          { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: fixture.notificationA, deviceId: device.data.id, day: 4 + retry * 2, withBreak: false },
-          { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: fixture.notificationB, deviceId: device.data.id, day: 5 + retry * 2, withBreak: false },
-        ]) : []),
+        ...(attendanceCorrectionsE2eOnly ? attendanceCorrectionRetryFixtures.flatMap((fixture, retry) => {
+          const scenarioFixtures = attendanceCorrectionScenarioFixtures[retry];
+          return [
+            { tenantId: companyA, employeeId: scenarioFixtures.collective.employee.employeeId, branchId: branchA, id: fixture.notificationA, deviceId: device.data.id, day: 4 + retry * 2, withBreak: false },
+            { tenantId: companyA, employeeId: scenarioFixtures.collective.employee.employeeId, branchId: branchA, id: fixture.notificationB, deviceId: device.data.id, day: 5 + retry * 2, withBreak: false },
+            { tenantId: companyA, employeeId: scenarioFixtures.dispute.employee.employeeId, branchId: branchA, id: fixture.dispute, deviceId: device.data.id, day: 10 + retry, withBreak: false },
+            { tenantId: companyA, employeeId: scenarioFixtures.main.employee.employeeId, branchId: branchA, id: fixture.main, deviceId: device.data.id, day: 12 + retry, withBreak: false },
+          ];
+        }) : []),
         ...(attendanceCorrectionAgreementE2eOnly ? attendanceCorrectionRetryFixtures.map((fixture, retry) => ({ tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: fixture.supervisorSession, deviceId: device.data.id, day: 4 + retry, withBreak: false })) : []),
         { tenantId: companyB, employeeId: employeeB.employeeId, branchId: branchB, id: "c8200000-0000-4000-8000-000000000002", deviceId: foreignDevice.data.id, day: 0, withBreak: false },
       ];
@@ -1845,10 +1868,38 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].employeeRequest,
       } : {}),
       ...(attendanceCorrectionsE2eOnly ? {
-        QR005_CORRECTION_NOTIFICATION_SESSION_A_RETRY_0: attendanceCorrectionRetryFixtures[0].notificationA,
-        QR005_CORRECTION_NOTIFICATION_SESSION_B_RETRY_0: attendanceCorrectionRetryFixtures[0].notificationB,
-        QR005_CORRECTION_NOTIFICATION_SESSION_A_RETRY_1: attendanceCorrectionRetryFixtures[1].notificationA,
-        QR005_CORRECTION_NOTIFICATION_SESSION_B_RETRY_1: attendanceCorrectionRetryFixtures[1].notificationB,
+        QR005_CORRECTION_MAIN_OWNER_EMAIL_RETRY_0: attendanceCorrectionScenarioFixtures[0].main.owner.email,
+        QR005_CORRECTION_MAIN_OWNER_PASSWORD_RETRY_0: attendanceCorrectionScenarioFixtures[0].main.owner.password,
+        QR005_CORRECTION_MAIN_EMPLOYEE_EMAIL_RETRY_0: attendanceCorrectionScenarioFixtures[0].main.employee.email,
+        QR005_CORRECTION_MAIN_EMPLOYEE_PASSWORD_RETRY_0: attendanceCorrectionScenarioFixtures[0].main.employee.password,
+        QR005_CORRECTION_MAIN_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].main,
+        QR005_CORRECTION_MAIN_OWNER_EMAIL_RETRY_1: attendanceCorrectionScenarioFixtures[1].main.owner.email,
+        QR005_CORRECTION_MAIN_OWNER_PASSWORD_RETRY_1: attendanceCorrectionScenarioFixtures[1].main.owner.password,
+        QR005_CORRECTION_MAIN_EMPLOYEE_EMAIL_RETRY_1: attendanceCorrectionScenarioFixtures[1].main.employee.email,
+        QR005_CORRECTION_MAIN_EMPLOYEE_PASSWORD_RETRY_1: attendanceCorrectionScenarioFixtures[1].main.employee.password,
+        QR005_CORRECTION_MAIN_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].main,
+        QR005_CORRECTION_COLLECTIVE_OWNER_EMAIL_RETRY_0: attendanceCorrectionScenarioFixtures[0].collective.owner.email,
+        QR005_CORRECTION_COLLECTIVE_OWNER_PASSWORD_RETRY_0: attendanceCorrectionScenarioFixtures[0].collective.owner.password,
+        QR005_CORRECTION_COLLECTIVE_EMPLOYEE_EMAIL_RETRY_0: attendanceCorrectionScenarioFixtures[0].collective.employee.email,
+        QR005_CORRECTION_COLLECTIVE_EMPLOYEE_PASSWORD_RETRY_0: attendanceCorrectionScenarioFixtures[0].collective.employee.password,
+        QR005_CORRECTION_COLLECTIVE_SESSION_A_RETRY_0: attendanceCorrectionRetryFixtures[0].notificationA,
+        QR005_CORRECTION_COLLECTIVE_SESSION_B_RETRY_0: attendanceCorrectionRetryFixtures[0].notificationB,
+        QR005_CORRECTION_COLLECTIVE_OWNER_EMAIL_RETRY_1: attendanceCorrectionScenarioFixtures[1].collective.owner.email,
+        QR005_CORRECTION_COLLECTIVE_OWNER_PASSWORD_RETRY_1: attendanceCorrectionScenarioFixtures[1].collective.owner.password,
+        QR005_CORRECTION_COLLECTIVE_EMPLOYEE_EMAIL_RETRY_1: attendanceCorrectionScenarioFixtures[1].collective.employee.email,
+        QR005_CORRECTION_COLLECTIVE_EMPLOYEE_PASSWORD_RETRY_1: attendanceCorrectionScenarioFixtures[1].collective.employee.password,
+        QR005_CORRECTION_COLLECTIVE_SESSION_A_RETRY_1: attendanceCorrectionRetryFixtures[1].notificationA,
+        QR005_CORRECTION_COLLECTIVE_SESSION_B_RETRY_1: attendanceCorrectionRetryFixtures[1].notificationB,
+        QR005_CORRECTION_DISPUTE_OWNER_EMAIL_RETRY_0: attendanceCorrectionScenarioFixtures[0].dispute.owner.email,
+        QR005_CORRECTION_DISPUTE_OWNER_PASSWORD_RETRY_0: attendanceCorrectionScenarioFixtures[0].dispute.owner.password,
+        QR005_CORRECTION_DISPUTE_EMPLOYEE_EMAIL_RETRY_0: attendanceCorrectionScenarioFixtures[0].dispute.employee.email,
+        QR005_CORRECTION_DISPUTE_EMPLOYEE_PASSWORD_RETRY_0: attendanceCorrectionScenarioFixtures[0].dispute.employee.password,
+        QR005_CORRECTION_DISPUTE_OWNER_EMAIL_RETRY_1: attendanceCorrectionScenarioFixtures[1].dispute.owner.email,
+        QR005_CORRECTION_DISPUTE_OWNER_PASSWORD_RETRY_1: attendanceCorrectionScenarioFixtures[1].dispute.owner.password,
+        QR005_CORRECTION_DISPUTE_EMPLOYEE_EMAIL_RETRY_1: attendanceCorrectionScenarioFixtures[1].dispute.employee.email,
+        QR005_CORRECTION_DISPUTE_EMPLOYEE_PASSWORD_RETRY_1: attendanceCorrectionScenarioFixtures[1].dispute.employee.password,
+        QR005_CORRECTION_DISPUTE_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].dispute,
+        QR005_CORRECTION_DISPUTE_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].dispute,
       } : {}),
       ...(attendanceCorrectionAgreementE2eOnly ? {
         QR005_CORRECTION_SUPERVISOR_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].supervisorSession,
@@ -1912,10 +1963,14 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         childEnv.QR005_CORRECTION_OWNER_SESSION_RETRY_1,
         childEnv.QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_1,
         ...(attendanceCorrectionsE2eOnly ? [
-          childEnv.QR005_CORRECTION_NOTIFICATION_SESSION_A_RETRY_0,
-          childEnv.QR005_CORRECTION_NOTIFICATION_SESSION_B_RETRY_0,
-          childEnv.QR005_CORRECTION_NOTIFICATION_SESSION_A_RETRY_1,
-          childEnv.QR005_CORRECTION_NOTIFICATION_SESSION_B_RETRY_1,
+        childEnv.QR005_CORRECTION_MAIN_SESSION_RETRY_0,
+        childEnv.QR005_CORRECTION_MAIN_SESSION_RETRY_1,
+        childEnv.QR005_CORRECTION_COLLECTIVE_SESSION_A_RETRY_0,
+        childEnv.QR005_CORRECTION_COLLECTIVE_SESSION_B_RETRY_0,
+        childEnv.QR005_CORRECTION_COLLECTIVE_SESSION_A_RETRY_1,
+        childEnv.QR005_CORRECTION_COLLECTIVE_SESSION_B_RETRY_1,
+          childEnv.QR005_CORRECTION_DISPUTE_SESSION_RETRY_0,
+          childEnv.QR005_CORRECTION_DISPUTE_SESSION_RETRY_1,
         ] : []),
         ...(attendanceCorrectionAgreementE2eOnly ? [childEnv.QR005_CORRECTION_SUPERVISOR_SESSION_RETRY_0, childEnv.QR005_CORRECTION_SUPERVISOR_SESSION_RETRY_1] : []),
       ];

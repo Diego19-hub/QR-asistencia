@@ -9,7 +9,7 @@ export default defineConfig({
   testMatch: process.env.QR009_PERFORMANCE_ONLY === "1" ? "web-performance.spec.ts" : "**/*.spec.ts",
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
-  retries: process.env.CI ? 1 : 0,
+  retries: process.env.QR0679_STRICT_E2E === "1" ? 0 : process.env.CI ? 1 : 0,
   workers: 1,
   timeout: process.env.QR009_PERFORMANCE_ONLY === "1" ? 1_200_000 : 45_000,
   expect: { timeout: 8_000 },
