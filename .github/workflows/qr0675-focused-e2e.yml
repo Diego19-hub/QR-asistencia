@@ -1,0 +1,84 @@
+name: QR-067.5 focused E2E diagnostics
+
+on:
+  push:
+    paths:
+      - .github/workflows/qr0675-focused-e2e.yml
+      - package.json
+      - tests/e2e/attendance-corrections-disputes-real.spec.ts
+      - tests/e2e/whatsapp-invitation.spec.ts
+      - tests/qr004-auth-matrix.local.integration.mjs
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Select one disposable authenticated E2E suite (diagnostic only)
+        type: choice
+        required: true
+        default: attendance-corrections
+        options:
+          - attendance-corrections
+          - correction-agreements
+          - whatsapp-invitation
+          - all-e2e
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qr0675-e2e-${{ github.ref }}-${{ inputs.suite || 'all-focused' }}
+  cancel-in-progress: false
+
+jobs:
+  focused-e2e:
+    name: Diagnostic only — does not satisfy release CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: browser-actions/setup-chrome@v2
+        id: setup-chrome
+        with:
+          install-dependencies: true
+      - run: npm ci
+      - name: Run against the disposable local Supabase stack
+        env:
+          QR004_CHROME_BIN: ${{ steps.setup-chrome.outputs.chrome-path }}
+          QR004_CHROME_NO_SANDBOX: "1"
+          CI_ARTIFACTS_DIR: ${{ runner.temp }}/qr-ci-diagnostics/focused-e2e
+          RUNNER_TEMP: ${{ runner.temp }}
+          QR066_EVIDENCE_DIR: ${{ runner.temp }}/qr066-evidence
+          QR058_RESPONSIVE_EVIDENCE_DIR: ${{ runner.temp }}/qr066-evidence/responsive
+          FOCUSED_SUITE: ${{ inputs.suite || 'all-focused' }}
+        run: |
+          case "$FOCUSED_SUITE" in
+            attendance-corrections) npm run test:e2e:attendance-corrections:local ;;
+            correction-agreements) npm run test:e2e:attendance-correction-agreements:local ;;
+            whatsapp-invitation) npm run test:e2e:whatsapp-invitation:local ;;
+            all-focused)
+              npm run test:e2e:attendance-corrections:local && \
+                npm run test:e2e:attendance-correction-agreements:local && \
+                npm run test:e2e:whatsapp-invitation:local
+              ;;
+            all-e2e) npm run ci:preflight -- --group e2e ;;
+            *) echo "Unsupported focused suite" >&2; exit 2 ;;
+          esac
+      - name: Upload sanitized failure summary
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qr0675-focused-e2e-failure-${{ github.run_id }}
+          path: ${{ runner.temp }}/qr-ci-diagnostics/focused-e2e/ci-failure-summary.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload synthetic attendance visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qr0675-focused-e2e-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/qr066-evidence/
+          if-no-files-found: ignore
+          retention-days: 7

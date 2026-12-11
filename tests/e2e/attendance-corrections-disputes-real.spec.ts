@@ -22,7 +22,7 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   await caseForm.getByLabel("Hora de Entrada").fill("09:00");
   await caseForm.getByLabel("Fecha de Salida").fill(workDate);
   await caseForm.getByLabel("Hora de Salida").fill("17:00");
-  await caseForm.getByLabel("Motivo obligatorio").fill("QR-065.5 jornada declarada sin evidencia de escaneo original.");
+  await caseForm.getByLabel("Motivo obligatorio").fill(`QR-065.5 jornada declarada sin evidencia de escaneo original ${workDate}.`);
   page.once("dialog", (dialog) => void dialog.accept());
   const requestPromise = page.waitForResponse((response) => response.url().endsWith("/api/employee/adjustments") && response.request().method() === "POST");
   await caseForm.getByRole("button", { name: "Enviar para acuerdo" }).click();
@@ -102,7 +102,7 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   await ownerForm.getByLabel("Hora de Entrada").fill("09:30");
   await ownerForm.getByLabel("Fecha de Salida").fill(ownerWorkDate);
   await ownerForm.getByLabel("Hora de Salida").fill("17:00");
-  const ownerReason = "QR-065.5 Owner presenta una propuesta separada sin evidencia original.";
+  const ownerReason = `QR-065.5 Owner presenta una propuesta separada sin evidencia original ${ownerWorkDate}.`;
   await ownerForm.getByLabel("Motivo obligatorio").fill(ownerReason);
   await page.setViewportSize({ width: 1440, height: 1000 });
   const ownerFormReady = {
@@ -179,7 +179,8 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   await revisedForm.getByLabel("Hora de Entrada").fill("09:15");
   await revisedForm.getByLabel("Fecha de Salida").fill(workDate);
   await revisedForm.getByLabel("Hora de Salida").fill("17:00");
-  await revisedForm.getByLabel("Motivo obligatorio").fill("QR-065.5 versión posterior acordada para corregir la declaración previa.");
+  const revisionReason = `QR-065.5 versión posterior acordada para corregir la declaración previa ${workDate}.`;
+  await revisedForm.getByLabel("Motivo obligatorio").fill(revisionReason);
   page.once("dialog", (dialog) => void dialog.accept());
   const revisionPromise = page.waitForResponse((response) => response.url().endsWith("/api/employee/adjustments") && response.request().method() === "POST");
   await revisedForm.getByRole("button", { name: "Enviar para acuerdo" }).click();
@@ -192,7 +193,7 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   await qr.signIn(page, qr.fixture("OWNER_EMAIL"), qr.fixture("OWNER_PASSWORD"));
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
   await page.goto("/admin/asistencias");
-  const ownerRevision = page.getByRole("region", { name: "Correcciones y disputas" }).locator("article").filter({ hasText: "QR-065.5 versión posterior acordada" });
+  const ownerRevision = page.getByRole("region", { name: "Correcciones y disputas" }).locator("article").filter({ hasText: revisionReason });
   await expect(ownerRevision).toBeVisible();
   page.once("dialog", (dialog) => void dialog.accept());
   const revisionAcceptance = page.waitForResponse((response) => response.url().endsWith(`/api/attendance/adjustments/${revised.item.id}/agreement`) && response.request().method() === "POST");
@@ -212,9 +213,9 @@ test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su o
   expect(ownerCorrections.items.find((item) => item.id === revised.item.id)?.resolution?.resolution_version).toBe(2);
 });
 
-test("QR-065.4 acuerdo bilateral aplica una versión exacta y conserva evidencia", async ({ page, qr, browser }) => {
+test("QR-065.4 acuerdo bilateral aplica una versión exacta y conserva evidencia", async ({ page, qr, browser }, testInfo) => {
   const companyId = qr.fixture("COMPANY_A_ID");
-  const sessionId = qr.fixture("CORRECTION_AGREEMENT_SESSION_ID");
+  const sessionId = [qr.fixture("CORRECTION_OWNER_SESSION_RETRY_0"), qr.fixture("CORRECTION_OWNER_SESSION_RETRY_1")][testInfo.retry];
   const employeeEmail = qr.fixture("EMPLOYEE_EMAIL");
   const employeePassword = qr.fixture("EMPLOYEE_PASSWORD");
   const historyPath = "/api/employee/history?period=historical&pageSize=100";
@@ -234,9 +235,10 @@ test("QR-065.4 acuerdo bilateral aplica una versión exacta y conserva evidencia
     occurred_at: event.event_type === "clock_out" ? new Date(Date.parse(event.occurred_at) + 30 * 60_000).toISOString() : event.occurred_at,
   }));
   const requestId = crypto.randomUUID();
+  const reason = `QR-065.4 E2E propone corregir la salida olvidada ${sessionId}.`;
   const submit = await page.request.post(new URL("/api/employee/adjustments", qr.baseUrl).toString(), {
     headers: originHeaders,
-    data: { requestId, sessionId, reason: "QR-065.4 E2E propone corregir la salida olvidada.", proposedEvents: proposalEvents },
+    data: { requestId, sessionId, reason, proposedEvents: proposalEvents },
   });
   expect(submit.status()).toBe(201);
   const submitted = await submit.json() as { item: { id: string; proposal_version: number; proposal_hash: string }; correctionApplied: boolean };
@@ -247,7 +249,7 @@ test("QR-065.4 acuerdo bilateral aplica una versión exacta y conserva evidencia
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
   await page.goto("/admin/asistencias");
   const panel = page.getByRole("region", { name: "Correcciones y disputas" });
-  const requestCard = panel.locator("article").filter({ hasText: "QR-065.4 E2E propone corregir la salida olvidada." });
+  const requestCard = panel.locator("article").filter({ hasText: reason });
   await expect(requestCard).toBeVisible();
   await expect(requestCard.getByRole("region", { name: "Acuerdo de corrección versión 1" }).getByRole("heading", { name: "Propuesta v1" })).toBeVisible();
 
@@ -308,7 +310,7 @@ test("QR-065.4 acuerdo bilateral aplica una versión exacta y conserva evidencia
 });
 
 test("QR-065.7 presenta propuesta en horas laborales locales y calcula una salida nocturna sin alterar el evento original", async ({ page, qr, browser }, testInfo) => {
-  const sessionId = qr.fixture("CORRECTION_BREAK_SESSION_ID");
+  const sessionId = [qr.fixture("CORRECTION_EMPLOYEE_SESSION_RETRY_0"), qr.fixture("CORRECTION_EMPLOYEE_SESSION_RETRY_1")][testInfo.retry];
   await qr.signIn(page, qr.fixture("EMPLOYEE_EMAIL"), qr.fixture("EMPLOYEE_PASSWORD"));
   await expect(page).toHaveURL(/\/mi-qr(?:\?|$)/);
   const historyResponse = await page.request.get(new URL("/api/employee/history?period=historical&pageSize=100", qr.baseUrl).toString());
@@ -364,7 +366,7 @@ test("QR-065.7 presenta propuesta en horas laborales locales y calcula una salid
     await page.setViewportSize({ width: 390, height: 844 });
   }
 
-  const reason = "QR-065.7.1 E2E acuerda 10 horas y conserva el descanso original de 30 minutos.";
+  const reason = `QR-065.7.1 E2E acuerda 10 horas y conserva el descanso original de 30 minutos ${sessionId}.`;
   await form.getByLabel(/¿Qué debemos saber/).fill(reason);
   await form.getByRole("button", { name: "Continuar" }).click();
   await form.getByLabel(/Confirmo que revisé esta propuesta/).check();
@@ -599,23 +601,27 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   const targetOwnerNotification = targetOwnerNotificationLink.locator("xpath=ancestor::li[1]");
   await expect(targetOwnerNotification).toContainText("Nueva propuesta de corrección");
   await targetOwnerNotificationLink.click();
-  await expect(page.getByRole("region", { name: "Correcciones y disputas" }).getByText("Aclarar los movimientos originales", { exact: false }).first()).toBeVisible();
+  const ownerCorrectionPanel = page.getByRole("region", { name: "Correcciones y disputas" });
+  const ownerCorrectionCard = ownerCorrectionPanel.locator("article").filter({ hasText: correctionReason });
+  await expect(ownerCorrectionCard).toHaveCount(1);
 
   await page.getByRole("button", { name: "Cerrar sesión" }).click();
   await qr.signIn(page, qr.fixture("EMPLOYEE_EMAIL"), qr.fixture("EMPLOYEE_PASSWORD"));
   await expect(page).toHaveURL(/\/mi-qr(?:\?|$)/);
   await page.getByRole("button", { name: "Solicitudes y disputas" }).click();
   const employeePanel = page.getByRole("region", { name: "Solicitudes y disputas" });
-  await expect(employeePanel.getByText("Aclarar los movimientos originales", { exact: false }).first()).toBeVisible();
-  const employeeAgreement = employeePanel.getByRole("region", { name: "Acuerdo de corrección versión 1" });
+  const employeeCorrectionCard = employeePanel.locator("article").filter({ hasText: correctionReason });
+  await expect(employeeCorrectionCard).toHaveCount(1);
+  const employeeAgreement = employeeCorrectionCard.getByRole("region", { name: "Acuerdo de corrección versión 1" });
   await expect(employeeAgreement.getByText("Pendiente de respuesta del empleado", { exact: true })).toBeVisible();
-  await expect(employeePanel.getByText("Entrada", { exact: true }).first()).toBeVisible();
-  const employeeNotifications = await page.request.get(new URL("/api/attendance/notifications", qr.baseUrl).toString());
+  await expect(employeeCorrectionCard.getByText("Entrada", { exact: true }).first()).toBeVisible();
+  const employeeNotifications = await page.request.get(new URL("/api/attendance/notifications?filter=unread&pageSize=50", qr.baseUrl).toString());
   expect(employeeNotifications.status()).toBe(200);
-  const employeeNotificationData = await employeeNotifications.json() as { items: Array<{ adjustment_id: string; event_type: string; company_id: string }>; unreadCount: number };
+  const employeeNotificationData = await employeeNotifications.json() as { items: Array<{ adjustment_id: string; event_type: string; company_id: string }>; total: number; unreadCount: number };
+  expect(employeeNotificationData.unreadCount).toBe(employeeNotificationData.total);
   expect(employeeNotificationData.items.filter((item) => item.adjustment_id === adjustmentId).map((item) => item.event_type)).toEqual(["request_created"]);
+  expect(employeeNotificationData.items.filter((item) => item.adjustment_id === adjustmentId)).toHaveLength(1);
   expect(employeeNotificationData.items.every((item) => item.company_id === companyA)).toBe(true);
-  expect(employeeNotificationData.unreadCount).toBeGreaterThanOrEqual(2);
   await page.getByRole("button", { name: "Notificaciones" }).click();
   const employeeNotificationsRegion = page.getByRole("region", { name: "Notificaciones" });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -627,23 +633,23 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await expect(employeeNotificationsRegion.getByText("0 sin leer")).toBeVisible();
   await employeeNotificationsRegion.locator(`a[href*="adjustmentId=${adjustmentId}"]`).first().click();
   await expect(page).toHaveURL(/tab=correcciones&adjustmentId=/);
-  const statement = employeePanel.getByLabel("Presentar inconformidad");
+  const statement = employeeCorrectionCard.getByLabel("Presentar inconformidad");
   await statement.fill("No estoy de acuerdo con los cambios propuestos para mi jornada.");
   page.once("dialog", (dialog) => void dialog.accept());
   const disputeResponsePromise = page.waitForResponse((response) => response.url().endsWith("/api/attendance/disputes") && response.request().method() === "POST");
-  await employeePanel.getByRole("button", { name: "Enviar inconformidad" }).click();
+  await employeeCorrectionCard.getByRole("button", { name: "Enviar inconformidad" }).click();
   const disputeResponse = await disputeResponsePromise;
   expect(disputeResponse.status()).toBe(201);
-  await expect(employeePanel.getByText(/disputa permanece abierta; no modifica tu asistencia/i)).toBeVisible();
+  await expect(employeeCorrectionCard.getByText(/disputa permanece abierta; no modifica tu asistencia/i)).toBeVisible();
 
-  const clarification = employeePanel.getByLabel("Añadir aclaración");
+  const clarification = employeeCorrectionCard.getByLabel("Añadir aclaración");
   await clarification.fill("Añado una aclaración complementaria.");
   page.once("dialog", (dialog) => void dialog.accept());
   const clarificationPromise = page.waitForResponse((response) => response.url().includes("/statements") && response.request().method() === "POST");
-  await employeePanel.getByRole("button", { name: "Enviar aclaración" }).click();
+  await employeeCorrectionCard.getByRole("button", { name: "Enviar aclaración" }).click();
   expect((await clarificationPromise).status()).toBe(201);
-  await expect(employeePanel.getByText(/Aclaración: Añado una aclaración complementaria/)).toBeVisible();
-  await expect(employeePanel.getByText(/No responder no significa aceptar/)).toBeVisible();
+  await expect(employeeCorrectionCard.getByText(/Aclaración: Añado una aclaración complementaria/)).toBeVisible();
+  await expect(employeeCorrectionCard.getByText(/No responder no significa aceptar/)).toBeVisible();
 
   const ownList = await page.request.get(new URL(`/api/employee/adjustments?companyId=${companyA}`, qr.baseUrl).toString());
   expect(ownList.status()).toBe(200);
@@ -694,8 +700,10 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   const after = await afterResponse.json() as typeof original;
   expect(after.events).toEqual(original.events);
   expect(after.session).toMatchObject({ status: original.session.status, started_at: original.session.started_at, ended_at: original.session.ended_at });
-  await expect(finalOwnerPanel.getByText("Disputa abierta · no puede cerrarse", { exact: false })).toBeVisible();
-  await expect(finalOwnerPanel.getByText("No estoy de acuerdo con los cambios propuestos", { exact: false })).toBeVisible();
+  const finalOwnerDisputeCard = finalOwnerPanel.locator("article").filter({ hasText: correctionReason });
+  await expect(finalOwnerDisputeCard).toHaveCount(1);
+  await expect(finalOwnerDisputeCard.getByText("Disputa abierta · no puede cerrarse", { exact: false })).toBeVisible();
+  await expect(finalOwnerDisputeCard.getByText("No estoy de acuerdo con los cambios propuestos", { exact: false })).toBeVisible();
   const deleteAttempt = await page.request.delete(new URL(`/api/attendance/disputes/${adjustmentId}`, qr.baseUrl).toString());
   expect([404, 405]).toContain(deleteAttempt.status());
   await expect(finalOwnerPanel.getByText(/no puede cerrarse desde esta interfaz/i)).toBeVisible();
@@ -715,7 +723,7 @@ test("QR-065.8 Supervisor propone correcciones en su alcance sin aceptar ni apli
   const companyId = qr.fixture("COMPANY_A_ID");
   const branchId = qr.fixture("BRANCH_A_ID");
   const employeeId = qr.fixture("EMPLOYEE_A_ID");
-  const sessionId = qr.fixture("CORRECTION_AGREEMENT_SESSION_ID");
+  const sessionId = [qr.fixture("CORRECTION_SUPERVISOR_SESSION_RETRY_0"), qr.fixture("CORRECTION_SUPERVISOR_SESSION_RETRY_1")][testInfo.retry];
   await page.setViewportSize({ width: 390, height: 844 });
   await qr.signIn(page, qr.fixture("SUPERVISOR_EMAIL"), qr.fixture("SUPERVISOR_PASSWORD"));
   await expect(page).toHaveURL(/\/scanner(?:\?|$)/);
@@ -729,7 +737,7 @@ test("QR-065.8 Supervisor propone correcciones en su alcance sin aceptar ni apli
   await panel.getByLabel("Empleado para corrección", { exact: true }).selectOption(employeeId);
   await expect(panel.getByLabel("Jornada para corregir").locator(`option[value="${sessionId}"]`)).toHaveCount(1);
   await panel.getByLabel("Jornada para corregir").selectOption(sessionId);
-  const reason = "QR-065.8 Supervisor propone una corrección dentro de su sucursal autorizada.";
+  const reason = `QR-065.8 Supervisor propone una corrección dentro de su sucursal autorizada ${sessionId}.`;
   await panel.getByLabel("Motivo de propuesta del Supervisor").fill(reason);
   const form = panel.locator("div.space-y-3.rounded-xl.bg-slate-50").first();
   await expect(form.getByRole("region", { name: "Vista previa de la propuesta" })).toBeVisible();
@@ -759,7 +767,7 @@ test("QR-065.8 Supervisor propone correcciones en su alcance sin aceptar ni apli
   const concurrentEvents = sourceSession!.events.map(({ event_type, occurred_at }) => ({ event_type, occurred_at }));
   const concurrentSubmissions = await Promise.all([1, 2].map((index) => page.request.post(
     new URL("/api/supervisor/attendance-adjustments", qr.baseUrl).toString(),
-    { data: { sourceKind: "recorded_session", requestId: crypto.randomUUID(), sessionId, reason: `QR-065.8 carrera de propuestas sintéticas ${index}.`, proposedEvents: concurrentEvents } },
+    { data: { sourceKind: "recorded_session", requestId: crypto.randomUUID(), sessionId, reason: `QR-065.8 carrera de propuestas sintéticas ${index} ${sessionId}.`, proposedEvents: concurrentEvents } },
   )));
   expect(concurrentSubmissions.map((response) => response.status()).sort()).toEqual([201, 201]);
   const concurrentItems = await Promise.all(concurrentSubmissions.map(async (response) => (await response.json() as { item: { id: string; proposal_version: number; proposer_party: string }; correctionApplied: boolean })));
@@ -790,18 +798,18 @@ test("QR-065.8 Supervisor propone correcciones en su alcance sin aceptar ni apli
   expect(agreementAttempt.status()).toBe(403);
 
   await panel.getByLabel("Proponer jornada de un día sin sesión original").check();
-  const noSourceDate = await page.evaluate(() => {
+  const noSourceDate = await page.evaluate((retry) => {
     const date = new Date(`${new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date())}T12:00:00Z`);
-    date.setUTCDate(date.getUTCDate() - 45);
+    date.setUTCDate(date.getUTCDate() - 45 - retry);
     return date.toISOString().slice(0, 10);
-  });
+  }, testInfo.retry);
   await panel.getByLabel("Fecha laboral propuesta").fill(noSourceDate);
   await expect(panel.getByLabel("Fecha de Entrada")).toBeEnabled();
   await panel.getByLabel("Fecha de Entrada").fill(noSourceDate);
   await panel.getByLabel("Hora de Entrada").fill("09:00");
   await panel.getByLabel("Fecha de Salida").fill(noSourceDate);
   await panel.getByLabel("Hora de Salida").fill("17:00");
-  await panel.getByLabel("Motivo de propuesta del Supervisor").fill("QR-065.8 Supervisor declara jornada sin registros originales, pendiente de acuerdo bilateral.");
+  await panel.getByLabel("Motivo de propuesta del Supervisor").fill(`QR-065.8 Supervisor declara jornada sin registros originales, pendiente de acuerdo bilateral ${noSourceDate}.`);
   page.once("dialog", (dialog) => void dialog.accept());
   const noSourcePromise = page.waitForResponse((response) => response.url().endsWith("/api/supervisor/attendance-adjustments") && response.request().method() === "POST");
   await panel.getByRole("button", { name: "Proponer corrección" }).click();

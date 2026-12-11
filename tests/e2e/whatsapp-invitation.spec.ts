@@ -93,7 +93,9 @@ async function expectInviteLoginGuidance(page: Page) {
 
 function observeInvitationLoginNavigation(page: Page) {
   const allowedPaths = new Set(["/login", "/invitacion/compartida", "/auth/confirm"]);
-  const events: { type: "navigation" | "response" | "requestfailed"; method?: string; path: string; status?: number; resourceType?: string; error?: string; loginRedirectToShared?: boolean; loginFormPresent?: boolean; setCookieNames?: string[] }[] = [];
+  const startedAt = Date.now();
+  const events: { type: "navigation" | "request" | "response" | "lifecycle" | "requestfailed"; atMs: number; method?: string; path: string; status?: number; resourceType?: string; error?: string; redirectedFrom?: string | null; redirectTo?: string | null; readyState?: string; loginRedirectToShared?: boolean; loginFormPresent?: boolean; setCookieNames?: string[] }[] = [];
+  const elapsed = () => Date.now() - startedAt;
   const origin = new URL(page.url()).origin;
   const safePath = (value: string) => {
     const url = new URL(value);
@@ -104,26 +106,48 @@ function observeInvitationLoginNavigation(page: Page) {
   page.on("framenavigated", (frame) => {
     if (frame !== page.mainFrame()) return;
     const path = safePath(frame.url());
-    if (path) events.push({ type: "navigation", path });
+    if (path) events.push({ type: "navigation", atMs: elapsed(), path });
   });
+  page.on("request", (request) => {
+    if (!request.isNavigationRequest()) return;
+    try {
+      if (request.frame() !== page.mainFrame()) return;
+    } catch { return; }
+    const path = safePath(request.url());
+    if (!path) return;
+    const redirectedFrom = request.redirectedFrom();
+    events.push({ type: "request", atMs: elapsed(), method: request.method(), path,
+      redirectedFrom: redirectedFrom ? safePath(redirectedFrom.url()) : null });
+  });
+  const recordLifecycle = () => {
+    const path = safePath(page.url());
+    if (!path) return;
+    const readyState = page.evaluate(() => document.readyState).catch(() => "unavailable");
+    void readyState.then((state) => events.push({ type: "lifecycle", atMs: elapsed(), path, readyState: state }));
+  };
+  page.on("domcontentloaded", recordLifecycle);
+  page.on("load", recordLifecycle);
   page.on("response", async (response) => {
     const path = safePath(response.url());
     if (!path) return;
-    const event: typeof events[number] = { type: "response", method: response.request().method(), path, status: response.status() };
-    if (new URL(response.url()).pathname === "/login") {
+    const event: typeof events[number] = { type: "response", atMs: elapsed(), method: response.request().method(), path, status: response.status() };
+    if (["/login", "/auth/confirm"].includes(new URL(response.url()).pathname)) {
       try {
-        // Inspect only in memory. Never retain or print response content, cookie
-        // values, or URL values; these booleans distinguish an App Router
-        // redirect from a response that actually contains the login form.
-        const body = await response.text();
-        event.loginRedirectToShared = body.includes("/invitacion/compartida")
-          && (body.includes("NEXT_REDIRECT") || body.includes("Redirect"));
-        event.loginFormPresent = /name=["']email["']|type=["']email["']/.test(body);
-      } catch { /* A body may be unavailable for a cancelled navigation. */ }
-      try {
-        const setCookie = (await response.allHeaders())["set-cookie"] ?? "";
+        const headers = await response.allHeaders();
+        const location = headers.location;
+        event.redirectTo = location ? safePath(new URL(location, response.url()).href) : null;
+        const setCookie = headers["set-cookie"] ?? "";
         event.setCookieNames = [...new Set([...setCookie.matchAll(/(?:^|,\s*)([^=;,\s]+)=/g)].map((match) => match[1]!))].sort();
-      } catch { /* Header access is diagnostic only. */ }
+      } catch { /* A body may be unavailable for a cancelled navigation. */ }
+      if (new URL(response.url()).pathname === "/login") {
+        try {
+          // Inspect only in memory. Never retain or print response content.
+          const body = await response.text();
+          event.loginRedirectToShared = body.includes("/invitacion/compartida")
+            && (body.includes("NEXT_REDIRECT") || body.includes("Redirect"));
+          event.loginFormPresent = /name=["']email["']|type=["']email["']/.test(body);
+        } catch { /* A body may be unavailable for a cancelled navigation. */ }
+      }
     }
     events.push(event);
   });
@@ -131,7 +155,7 @@ function observeInvitationLoginNavigation(page: Page) {
     const path = safePath(request.url());
     if (!path) return;
     const error = request.failure()?.errorText ?? "request failed";
-    events.push({ type: "requestfailed", method: request.method(), path, resourceType: request.resourceType(), error: /^net::ERR_[A-Z_]+$/.test(error) ? error : "request failed" });
+    events.push({ type: "requestfailed", atMs: elapsed(), method: request.method(), path, resourceType: request.resourceType(), error: /^net::ERR_[A-Z_]+$/.test(error) ? error : "request failed" });
   });
   return events;
 }
@@ -146,6 +170,9 @@ async function safeInvitationLoginState(page: Page) {
       invitationHeading: headings.includes("Invitación individual"),
       loginEmailInput: Boolean(document.querySelector('input[type="email"]')),
       authenticatedInvitationState: document.body.textContent?.includes("Sesión autenticada. El servidor comprobará") ?? false,
+      readyState: document.readyState,
+      visibilityState: document.visibilityState,
+      historyLength: window.history.length,
       shareTokenStillInTab: Boolean(window.sessionStorage.getItem(tokenKey)),
     };
   }, "qr-share-invitation-token");
@@ -177,12 +204,13 @@ async function acceptNewAccountInvitation(page: Page, shareUrl: string, email: s
   // Auth's invite confirmation returns to the pending invitation route. The
   // one-time WhatsApp token stays in this tab and can then be accepted there.
   const confirmation = await confirmationUrl(qr.mailpitUrl, email, qr.baseUrl.origin);
+  const beforeConfirmationNavigation = await safeInvitationLoginState(page).catch(() => ({ unavailable: true }));
   let confirmationResponse;
   try {
     confirmationResponse = await page.goto(confirmation, { waitUntil: "commit" });
   } catch (error) {
     const state = await safeInvitationLoginState(page).catch(() => ({ unavailable: true }));
-    console.error(`WHATSAPP_CONFIRM_NAVIGATION_DIAGNOSTIC ${JSON.stringify({ loginNavigation, state })}`);
+    console.error(`WHATSAPP_CONFIRM_NAVIGATION_DIAGNOSTIC ${JSON.stringify({ loginNavigation, beforeConfirmationNavigation, state })}`);
     throw error;
   }
   expect(confirmationResponse?.status()).toBe(200);

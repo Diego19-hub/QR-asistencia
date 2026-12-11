@@ -69,8 +69,8 @@ const browserOnly = e2eOnly || performanceOnly;
 const performanceResultsFile = process.env.QR009_RESULTS_FILE ?? join(tmpdir(), `qr009-runtime-${Date.now()}.json`);
 const projectId = `qr004_disposable_${randomBytes(6).toString("hex")}`;
 const attendanceCorrectionRetryFixtures = [
-  { ownerRequest: "c8200000-0000-4000-8000-000000000001", employeeRequest: "c8200000-0000-4000-8000-000000000003" },
-  { ownerRequest: "c8200000-0000-4000-8000-000000000004", employeeRequest: "c8200000-0000-4000-8000-000000000005" },
+  { ownerRequest: "c8200000-0000-4000-8000-000000000001", employeeRequest: "c8200000-0000-4000-8000-000000000003", supervisorSession: "c8200000-0000-4000-8000-000000000006" },
+  { ownerRequest: "c8200000-0000-4000-8000-000000000004", employeeRequest: "c8200000-0000-4000-8000-000000000005", supervisorSession: "c8200000-0000-4000-8000-000000000007" },
 ];
 // The local fixture key uses the same 64-hex format as production configuration.
 // It is generated per run, passed only to the disposable Next process, and redacted.
@@ -1732,7 +1732,6 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       assert.equal(foreignFirstDate.error?.code, "42501", "first-date RPC rejects a foreign employee/company pair");
       process.stdout.write("PASS seeded one synthetic closed session with original movements for QR-031 in disposable Supabase\n");
     }
-    let correctionBreakSessionId = "";
     let foreignAdjustmentId = "";
     if (attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly) {
       const foreignSupervisor = await service.from("supervisors").insert({ company_id: companyB, membership_id: supervisorB.memberships[0].id });
@@ -1750,9 +1749,10 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       const localDate = dateRow.local_date;
       const correctionSessions = [
         { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: attendanceCorrectionRetryFixtures[0].ownerRequest, deviceId: device.data.id, day: 0, withBreak: false },
-        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: attendanceCorrectionRetryFixtures[0].employeeRequest, deviceId: device.data.id, day: 1, withBreak: false },
+        { tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: attendanceCorrectionRetryFixtures[0].employeeRequest, deviceId: device.data.id, day: 1, withBreak: attendanceCorrectionAgreementE2eOnly },
         ...(attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly ? [{ tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: attendanceCorrectionRetryFixtures[1].ownerRequest, deviceId: device.data.id, day: 2, withBreak: false }] : []),
         ...(attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly ? [{ tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: attendanceCorrectionRetryFixtures[1].employeeRequest, deviceId: device.data.id, day: 3, withBreak: attendanceCorrectionAgreementE2eOnly }] : []),
+        ...(attendanceCorrectionAgreementE2eOnly ? attendanceCorrectionRetryFixtures.map((fixture, retry) => ({ tenantId: companyA, employeeId: employeeA.employeeId, branchId: branchA, id: fixture.supervisorSession, deviceId: device.data.id, day: 4 + retry, withBreak: false })) : []),
         { tenantId: companyB, employeeId: employeeB.employeeId, branchId: branchB, id: "c8200000-0000-4000-8000-000000000002", deviceId: foreignDevice.data.id, day: 0, withBreak: false },
       ];
       for (const [index, item] of correctionSessions.entries()) {
@@ -1776,7 +1776,6 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
           const breakResult = await dbPool.query(`insert into public.attendance_breaks(company_id,session_id,start_event_id,end_event_id,counts_as_work,is_incomplete,started_at,ended_at)
             values($1,$2,$3,$4,false,false,$5,$6)`, [item.tenantId, item.id, clockInId, clockOutId, breakStart, breakEnd]);
           if (breakResult.rowCount !== 1) throw new Error("could not seed one synthetic original 30-minute break");
-          correctionBreakSessionId = item.id;
         }
         const { rows: [closed] } = await dbPool.query("select status,ended_at from public.attendance_sessions where id=$1", [item.id]);
         assert.equal(closed.status, "closed", "the synthetic session is finalized through the real clock-out event transition");
@@ -1835,14 +1834,16 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         QR005_WHATSAPP_EXISTING_SUPERVISOR_PASSWORD_RETRY_1: whatsappExistingAccounts.supervisor[1].password,
       } : {}),
       ...(passwordRecoveryFixture ? { QR005_RECOVERY_EMAIL: passwordRecoveryFixture.email, QR005_RECOVERY_PASSWORD: passwordRecoveryFixture.password } : {}),
-      ...(attendanceCorrectionsE2eOnly ? {
+      ...(attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly ? {
         QR005_CORRECTION_OWNER_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].ownerRequest,
         QR005_CORRECTION_OWNER_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].ownerRequest,
         QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].employeeRequest,
         QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].employeeRequest,
       } : {}),
-      ...(attendanceCorrectionAgreementE2eOnly ? { QR005_CORRECTION_AGREEMENT_SESSION_ID: "c8200000-0000-4000-8000-000000000004" } : {}),
-      ...(correctionBreakSessionId ? { QR005_CORRECTION_BREAK_SESSION_ID: correctionBreakSessionId } : {}),
+      ...(attendanceCorrectionAgreementE2eOnly ? {
+        QR005_CORRECTION_SUPERVISOR_SESSION_RETRY_0: attendanceCorrectionRetryFixtures[0].supervisorSession,
+        QR005_CORRECTION_SUPERVISOR_SESSION_RETRY_1: attendanceCorrectionRetryFixtures[1].supervisorSession,
+      } : {}),
       ...(foreignAdjustmentId ? { QR005_FOREIGN_ADJUSTMENT_ID: foreignAdjustmentId } : {}),
       QR005_UNLINKED_EMPLOYEE_EMAIL: unlinkedEmployee.email,
       QR005_UNLINKED_EMPLOYEE_PASSWORD: unlinkedEmployee.password,
@@ -1894,15 +1895,16 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         QR009_BRANCH_ID: branchA,
       } : {}),
     };
-    if (attendanceCorrectionsE2eOnly) {
+    if (attendanceCorrectionsE2eOnly || attendanceCorrectionAgreementE2eOnly) {
       const retrySessionValues = [
         childEnv.QR005_CORRECTION_OWNER_SESSION_RETRY_0,
         childEnv.QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_0,
         childEnv.QR005_CORRECTION_OWNER_SESSION_RETRY_1,
         childEnv.QR005_CORRECTION_EMPLOYEE_SESSION_RETRY_1,
+        ...(attendanceCorrectionAgreementE2eOnly ? [childEnv.QR005_CORRECTION_SUPERVISOR_SESSION_RETRY_0, childEnv.QR005_CORRECTION_SUPERVISOR_SESSION_RETRY_1] : []),
       ];
-      assert.ok(retrySessionValues.every(Boolean), "both correction E2E retries receive Owner and Employee session fixtures");
-      assert.equal(new Set(retrySessionValues).size, retrySessionValues.length, "correction retries use four distinct sessions");
+      assert.ok(retrySessionValues.every(Boolean), "correction E2E retries receive isolated Owner and Employee fixtures, plus Supervisor fixtures for the agreement suite");
+      assert.equal(new Set(retrySessionValues).size, retrySessionValues.length, "correction retries use distinct synthetic sessions");
     }
     if (whatsappExistingAccounts) {
       const retryEmails = [
