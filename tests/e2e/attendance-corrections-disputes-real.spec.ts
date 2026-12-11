@@ -57,6 +57,8 @@ async function attendanceNotificationForAdjustment(region: Locator, adjustmentId
 type NotificationReadMechanism = "api" | "browser-fetch" | "click";
 
 async function runNotificationReadMechanism(page: Page, qr: QR005Environment, testInfo: TestInfo, mechanism: NotificationReadMechanism) {
+  logNotificationRead(mechanism, testInfo.retry, "playwright_configuration", { effectiveRetries: testInfo.project.retries });
+  if (process.env.QR0679_STRICT_E2E === "1") expect(testInfo.project.retries).toBe(0);
   const mechanismNames: Record<NotificationReadMechanism, string> = { api: "APIRequestContext", "browser-fetch": "fetch del navegador", click: "clic real de Playwright" };
   const fixturesByMechanism: Record<NotificationReadMechanism, Array<{ ownerEmail: string; ownerPassword: string; employeeEmail: string; employeePassword: string; sessionId: string }>> = {
     api: [
@@ -192,7 +194,7 @@ async function runNotificationReadMechanism(page: Page, qr: QR005Environment, te
     expect(responseItem.read_at).toBeTruthy();
   }
   expect(failedEvents).toEqual([]);
-  if (mechanism !== "api") {
+  if (mechanism === "browser-fetch") {
     await expect.poll(() => finishedEvents.length).toBe(1);
     await expect(browserRequestFinished).resolves.toEqual({ status: 200 });
   }
@@ -212,6 +214,10 @@ async function runNotificationReadMechanism(page: Page, qr: QR005Environment, te
   await expect(reloadedCard.row.getByText("Leída", { exact: true })).toBeVisible();
   if (mechanism === "click") {
     await verificationPage.close();
+    // Establish server persistence and rendered state before waiting on Playwright's
+    // transport completion signals; the latter must not block collection of evidence.
+    await expect.poll(() => finishedEvents.length, { message: "click PATCH should finish after its persisted state is independently verified" }).toBe(1);
+    await expect(browserRequestFinished).resolves.toEqual({ status: 200 });
     const bodyError = await clickCompletion;
     logNotificationRead(mechanism, testInfo.retry, "response_finished", { elapsedMs: Date.now() - timings.requestStartedAt, error: bodyError ? "body_not_complete" : null });
     expect(bodyError).toBeNull();
