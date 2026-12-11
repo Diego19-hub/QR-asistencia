@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import net from "node:net";
-import { inflateSync } from "node:zlib";
 import { createClient } from "@supabase/supabase-js";
 import { createServerClient } from "@supabase/ssr";
 import ExcelJS from "exceljs";
@@ -109,16 +108,11 @@ async function quotaCount(companyId, userId) {
   const result = await pool.query("select coalesce(sum(request_count),0)::int n from private.report_export_rate_limits where company_id=$1 and user_id=$2 and window_started_at >= to_timestamp(floor(extract(epoch from clock_timestamp())/300)*300)", [companyId, userId]);
   return result.rows[0].n;
 }
-function extractPdfHexText(bytes) {
-  const source = bytes.toString("latin1");
-  const chunks = [];
-  for (const match of source.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
-    try {
-      const inflated = inflateSync(Buffer.from(match[1], "latin1")).toString("latin1");
-      for (const hex of inflated.matchAll(/<([a-f\d]{4,})>/gi)) chunks.push(Buffer.from(hex[1], "hex").toString("latin1"));
-    } catch { /* Non-Flate streams carry no text used by this synthetic-content assertion. */ }
-  }
-  return chunks.join("");
+function extractPdfText(bytes) {
+  const extracted = spawnSync("pdftotext", ["-layout", "-", "-"], { input: bytes, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
+  assert.equal(extracted.error, undefined, "pdftotext must be installed to inspect generated PDF text");
+  assert.equal(extracted.status, 0, "pdftotext must decode the generated PDF");
+  return extracted.stdout;
 }
 async function deleteFixtures() {
   if (!service) return;
@@ -423,7 +417,7 @@ try {
         assert.ok(text.includes("Sin aplicar"), "Excel distinguishes unapplied corrections from their original evidence");
       } else {
         assert.equal(bytes.subarray(0, 5).toString("ascii"), "%PDF-");
-        const text = extractPdfHexText(bytes);
+        const text = extractPdfText(bytes);
         assert.ok(text.includes(fixture.marker), "PDF text streams contain their own synthetic employee marker");
         assert.ok(!text.includes(otherMarker), "PDF text streams exclude the other tenant's synthetic employee marker");
       }
@@ -467,7 +461,7 @@ try {
       assert.ok(text.includes("WorkerOwnMarker"), `${format} export omitted own marker: ${text.slice(0, 800)}`); assert.ok(!text.includes(reportFixtureB.marker));
       assert.ok(text.includes("clock_in"));
     } else {
-      const text = extractPdfHexText(bytes);
+      const text = extractPdfText(bytes);
       assert.ok(text.includes("Own") && text.includes("Synthetic"), `${format} export omitted the employee row: ${text.slice(0, 800)}`); assert.ok(!text.includes(reportFixtureB.marker));
     }
   }

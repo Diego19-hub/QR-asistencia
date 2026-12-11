@@ -49,6 +49,10 @@ jobs:
         with:
           install-dependencies: true
       - run: npm ci
+      - name: Install PDF text extractor for generated export assertions
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends poppler-utils
       - name: Disposable database, security, and authorization regressions
         run: npm run ci:preflight -- --group integrations
         env:
