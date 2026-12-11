@@ -1856,6 +1856,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       ...(process.env.HOME ? { HOME: process.env.HOME } : {}),
       ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
       ...(process.env.CI ? { CI: process.env.CI } : {}),
+      ...(process.env.QR0679_STRICT_E2E === "1" ? { QR0679_STRICT_E2E: "1" } : {}),
       ...(process.env.QR004_CHROME_BIN ? { QR004_CHROME_BIN: process.env.QR004_CHROME_BIN } : {}),
       ...(process.env.QR004_CHROME_NO_SANDBOX === "1" ? { QR004_CHROME_NO_SANDBOX: "1" } : {}),
       ...(process.env.QR058_RESPONSIVE_EVIDENCE_DIR ? { QR058_RESPONSIVE_EVIDENCE_DIR: process.env.QR058_RESPONSIVE_EVIDENCE_DIR } : {}),

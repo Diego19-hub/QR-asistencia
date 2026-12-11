@@ -92,6 +92,9 @@ test("new E2E cases use their dedicated disposable fixtures in CI", async () => 
   const packageJson = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   const runner = await readFile(new URL("./qr004-auth-matrix.local.integration.mjs", import.meta.url), "utf8");
   const fixtureContract = await readFile(new URL("./qr005-fixture-contract.mjs", import.meta.url), "utf8");
+  assert.match(runner, /process\.env\.QR0679_STRICT_E2E === "1" \? \{ QR0679_STRICT_E2E: "1" \}/);
+  const playwrightConfig = await readFile(new URL("../playwright.config.ts", import.meta.url), "utf8");
+  assert.match(playwrightConfig, /retries: process\.env\.QR0679_STRICT_E2E === "1" \? 0/);
   const e2eCommand = packageJson.scripts["test:e2e"];
   for (const command of [
     "test:e2e:employee-credential-export:local",
