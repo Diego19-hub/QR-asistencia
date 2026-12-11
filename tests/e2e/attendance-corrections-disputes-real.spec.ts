@@ -525,6 +525,7 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   expect(selectedRecord, "each Playwright attempt must use its own seeded correction session").toBeTruthy();
   expect(records.items.some((item) => item.session_id === employeeRequestSessionId), "each attempt must have an independent employee-request session").toBe(true);
   const employee = selectedRecord!.employee;
+  const correctionReason = `Aclarar los movimientos originales de la jornada sintética ${sessionId}.`;
   const originalResponse = await page.request.get(new URL(`/api/attendance/${sessionId}?companyId=${companyA}`, qr.baseUrl).toString());
   expect(originalResponse.status()).toBe(200);
   const original = await originalResponse.json() as { events: Array<{ id: string; event_type: string; occurred_at: string }>; session: { status: string; started_at: string; ended_at: string | null } };
@@ -548,7 +549,7 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await expect(adminPanel.getByLabel("Hora de Entrada")).toHaveValue(/^\d{2}:\d{2}$/);
   await expect(adminPanel.getByLabel("Hora de Salida")).toHaveValue(/^\d{2}:\d{2}$/);
   await expect(adminPanel.getByText("Ver evidencia original detallada")).toBeVisible();
-  await adminPanel.getByLabel("Motivo obligatorio").fill("Aclarar los movimientos originales de la jornada sintética.");
+  await adminPanel.getByLabel("Motivo obligatorio").fill(correctionReason);
   page.once("dialog", (dialog) => void dialog.accept());
   const createResponsePromise = page.waitForResponse((response) => response.url().includes("/api/attendance/adjustments") && response.request().method() === "POST");
   await adminPanel.getByRole("button", { name: "Revisar y enviar propuesta" }).click();
@@ -581,7 +582,7 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
   await page.goto("/admin/asistencias");
   const ownerPanel = page.getByRole("region", { name: "Correcciones y disputas" });
-  const reviewCard = ownerPanel.locator("article").filter({ hasText: "Aclarar los movimientos originales de la jornada sintética." });
+  const reviewCard = ownerPanel.locator("article").filter({ hasText: correctionReason });
   await expect(reviewCard).toHaveCount(1);
   await expect(reviewCard.getByLabel("Nota de revisión administrativa (no aplica)")).toHaveCount(0);
   await expect(reviewCard.getByRole("button", { name: /Registrar revisión (favorable|desfavorable)/ })).toHaveCount(0);
@@ -606,12 +607,13 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await page.getByRole("button", { name: "Solicitudes y disputas" }).click();
   const employeePanel = page.getByRole("region", { name: "Solicitudes y disputas" });
   await expect(employeePanel.getByText("Aclarar los movimientos originales", { exact: false }).first()).toBeVisible();
-  await expect(employeePanel.getByText(/Revisión administrativa favorable · no aplicada/).first()).toBeVisible();
+  const employeeAgreement = employeePanel.getByRole("region", { name: "Acuerdo de corrección versión 1" });
+  await expect(employeeAgreement.getByText("Pendiente de respuesta del empleado", { exact: true })).toBeVisible();
   await expect(employeePanel.getByText("Entrada", { exact: true }).first()).toBeVisible();
   const employeeNotifications = await page.request.get(new URL("/api/attendance/notifications", qr.baseUrl).toString());
   expect(employeeNotifications.status()).toBe(200);
   const employeeNotificationData = await employeeNotifications.json() as { items: Array<{ adjustment_id: string; event_type: string; company_id: string }>; unreadCount: number };
-  expect(employeeNotificationData.items.filter((item) => item.adjustment_id === adjustmentId).map((item) => item.event_type).sort()).toEqual(["request_created", "request_reviewed"]);
+  expect(employeeNotificationData.items.filter((item) => item.adjustment_id === adjustmentId).map((item) => item.event_type)).toEqual(["request_created"]);
   expect(employeeNotificationData.items.every((item) => item.company_id === companyA)).toBe(true);
   expect(employeeNotificationData.unreadCount).toBeGreaterThanOrEqual(2);
   await page.getByRole("button", { name: "Notificaciones" }).click();

@@ -93,7 +93,7 @@ async function expectInviteLoginGuidance(page: Page) {
 
 function observeInvitationLoginNavigation(page: Page) {
   const allowedPaths = new Set(["/login", "/invitacion/compartida", "/auth/confirm"]);
-  const events: { type: "navigation" | "response" | "requestfailed"; method?: string; path: string; status?: number; resourceType?: string; error?: string }[] = [];
+  const events: { type: "navigation" | "response" | "requestfailed"; method?: string; path: string; status?: number; resourceType?: string; error?: string; loginRedirectToShared?: boolean; loginFormPresent?: boolean; setCookieNames?: string[] }[] = [];
   const origin = new URL(page.url()).origin;
   const safePath = (value: string) => {
     const url = new URL(value);
@@ -106,9 +106,26 @@ function observeInvitationLoginNavigation(page: Page) {
     const path = safePath(frame.url());
     if (path) events.push({ type: "navigation", path });
   });
-  page.on("response", (response) => {
+  page.on("response", async (response) => {
     const path = safePath(response.url());
-    if (path) events.push({ type: "response", method: response.request().method(), path, status: response.status() });
+    if (!path) return;
+    const event: typeof events[number] = { type: "response", method: response.request().method(), path, status: response.status() };
+    if (new URL(response.url()).pathname === "/login") {
+      try {
+        // Inspect only in memory. Never retain or print response content, cookie
+        // values, or URL values; these booleans distinguish an App Router
+        // redirect from a response that actually contains the login form.
+        const body = await response.text();
+        event.loginRedirectToShared = body.includes("/invitacion/compartida")
+          && (body.includes("NEXT_REDIRECT") || body.includes("Redirect"));
+        event.loginFormPresent = /name=["']email["']|type=["']email["']/.test(body);
+      } catch { /* A body may be unavailable for a cancelled navigation. */ }
+      try {
+        const setCookie = (await response.allHeaders())["set-cookie"] ?? "";
+        event.setCookieNames = [...new Set([...setCookie.matchAll(/(?:^|,\s*)([^=;,\s]+)=/g)].map((match) => match[1]!))].sort();
+      } catch { /* Header access is diagnostic only. */ }
+    }
+    events.push(event);
   });
   page.on("requestfailed", (request) => {
     const path = safePath(request.url());

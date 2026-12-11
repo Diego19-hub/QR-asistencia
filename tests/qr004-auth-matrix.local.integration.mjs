@@ -147,7 +147,7 @@ const rpcSecurityCiExpected = new Map([
   ["autonomous_terminal_context_test.sql", 9],
   ["autonomous_terminal_offline_capabilities_test.sql", 13],
   ["qr004_scanner_authorization_test.sql", 15],
-  ["qr004_privileged_rpc_authorization_test.sql", 26],
+  ["qr004_privileged_rpc_authorization_test.sql", 27],
   ["qr004_phase9_rpc_authorization_test.sql", 62],
 ]);
 let temp;
@@ -1138,7 +1138,7 @@ try {
   }
   if (rpcSecurityCiOnly) {
     assert.deepEqual(suites, rpcSecurityCiSuites, "unified RPC CI mode runs only the approved security suites in order");
-    assert.equal(rpcSecurityCiTotal, 269, "unified RPC CI mode must pass exactly 269 pgTAP assertions");
+    assert.equal(rpcSecurityCiTotal, 270, "unified RPC CI mode must pass exactly 270 pgTAP assertions");
   }
 
   if (phase10ResidualOnly) {
@@ -1218,7 +1218,7 @@ try {
   } else if (phase9RpcOnly) {
     process.stdout.write("PASS isolated Phase 9.1 RPC authorization suite only; no HTTP Auth, QR processing, PIN verification, scan, or attendance flow started\n");
   } else if (rpcSecurityCiOnly) {
-    process.stdout.write("PASS isolated RPC security CI suite: 269 pgTAP assertions, including 13 for suspended QR-047 offline capability authorization; no HTTP Auth, Next.js, or browser started\n");
+    process.stdout.write("PASS isolated RPC security CI suite: 270 pgTAP assertions, including 13 for suspended QR-047 offline capability authorization; no HTTP Auth, Next.js, or browser started\n");
   } else if (phase10ResidualOnly) {
     process.stdout.write("PASS isolated QR-004 Phase 10.2 authorization/audit suite only; no HTTP Auth, Next.js, QR processing, PIN, scan, or attendance flow started\n");
   } else if (companyRegistrationOnly) {
