@@ -59,13 +59,13 @@ jobs:
         run: |
           case "$FOCUSED_SUITE" in
             attendance-corrections) npm run test:e2e:attendance-corrections:local ;;
-            attendance-notification-mechanisms) npm run test:e2e:list:notification-mechanisms:local && npm run test:e2e:attendance-notification-mechanisms:local ;;
+            attendance-notification-mechanisms) npm run test:e2e:list:notification-mechanisms:local && node scripts/notification-http-comparison.mjs ;;
             correction-agreements) npm run test:e2e:attendance-correction-agreements:local ;;
             whatsapp-invitation) npm run test:e2e:whatsapp-invitation:local ;;
             all-focused)
               npm run test:e2e:list:notification-mechanisms:local && \
+                node scripts/notification-http-comparison.mjs && \
                 npm run test:e2e:attendance-corrections:local && \
-                npm run test:e2e:attendance-notification-mechanisms:local && \
                 npm run test:e2e:attendance-correction-agreements:local && \
                 npm run test:e2e:whatsapp-invitation:local
               ;;

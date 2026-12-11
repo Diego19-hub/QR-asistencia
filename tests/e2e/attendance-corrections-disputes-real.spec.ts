@@ -18,6 +18,40 @@ function logNotificationRead(scenario: string, retry: number, phase: string, det
   console.info(`QR068_NOTIFICATION_READ ${JSON.stringify({ scenario, attempt: retry + 1, phase, ...details })}`);
 }
 
+// Diagnostic interception preserves the real PATCH, cookies and response. Each
+// experiment runs in a new disposable stack, so no identity or notification is reused.
+async function observeNotificationHttp(page: Page, testInfo: TestInfo, scenario: string) {
+  const consume = process.env.QR0685_CONSUME_NOTIFICATION_BODY === "1";
+  logNotificationRead(scenario, testInfo.retry, "configuration", { consumeBody: consume, effectiveRetries: testInfo.project.retries });
+  if (process.env.QR0679_STRICT_E2E === "1") expect(testInfo.project.retries).toBe(0);
+  await page.evaluate((consumeBody) => {
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const response = await originalFetch(...args);
+      if (consumeBody && args[1]?.method === "PATCH" && /\/api\/attendance\/notifications\/[^/]+$/.test(new URL(response.url).pathname)) {
+        const body = await response.json();
+        const expectedId = decodeURIComponent(new URL(response.url).pathname.split("/").pop()!);
+        if (!response.ok || body?.item?.id !== expectedId || typeof body.item.read_at !== "string" || !Number.isFinite(Date.parse(body.item.read_at))) {
+          throw new Error("Invalid notification read response in controlled experiment");
+        }
+      }
+      return response;
+    };
+  }, consume);
+  const cdp = await page.context().newCDPSession(page);
+  const requests = new Set<string>();
+  await cdp.send("Network.enable");
+  cdp.on("Network.requestWillBeSent", ({ requestId, request }) => {
+    if (request.method === "PATCH" && /\/api\/attendance\/notifications\/[^/]+$/.test(new URL(request.url).pathname)) requests.add(requestId);
+  });
+  cdp.on("Network.loadingFinished", ({ requestId, encodedDataLength }) => {
+    if (requests.has(requestId)) logNotificationRead(scenario, testInfo.retry, "cdp_loadingFinished", { byteLength: encodedDataLength });
+  });
+  cdp.on("Network.loadingFailed", ({ requestId, canceled }) => {
+    if (requests.has(requestId)) logNotificationRead(scenario, testInfo.retry, "cdp_loadingFailed", { canceled: Boolean(canceled) });
+  });
+}
+
 async function clearSyntheticUnreadNotifications(page: Page, baseUrl: URL) {
   const clear = await page.request.post(new URL("/api/attendance/notifications/read-all", baseUrl).toString(), {
     headers: { Origin: baseUrl.origin },
@@ -146,6 +180,7 @@ async function runNotificationReadMechanism(page: Page, qr: QR005Environment, te
   const region = page.getByRole("region", { name: "Notificaciones" });
   const target = await attendanceNotificationForAdjustment(region, proposal.item.id);
   const notificationUrl = new URL(`/api/attendance/notifications/${notification.id}`, qr.baseUrl);
+  if (mechanism === "click") await observeNotificationHttp(page, testInfo, mechanism);
   timings.requestStartedAt = Date.now();
   logNotificationRead(mechanism, testInfo.retry, "request_started", { transport: mechanismNames[mechanism] });
 
@@ -199,13 +234,14 @@ async function runNotificationReadMechanism(page: Page, qr: QR005Environment, te
     await expect(browserRequestFinished).resolves.toEqual({ status: 200 });
   }
 
-  const persistedResponse = await page.request.get(new URL("/api/attendance/notifications?filter=all&pageSize=50", qr.baseUrl).toString());
+  const verificationPage = mechanism === "click" ? await page.context().newPage() : page;
+  const persistedResponse = await verificationPage.request.get(new URL("/api/attendance/notifications?filter=all&pageSize=50", qr.baseUrl).toString());
   expect(persistedResponse.status()).toBe(200);
   const persisted = await persistedResponse.json() as { items: Array<{ id: string; adjustment_id: string; read_at: string | null }>; unreadCount: number };
   const persistedItem = persisted.items.find((item) => item.id === notification.id && item.adjustment_id === proposal.item.id);
   expect(persisted.unreadCount).toBe(0);
   expect(persistedItem?.read_at).toBeTruthy();
-  const verificationPage = mechanism === "click" ? await page.context().newPage() : page;
+  logNotificationRead(mechanism, testInfo.retry, "persistence_verified", { readAtPresent: Boolean(persistedItem?.read_at), unreadCount: persisted.unreadCount });
   if (mechanism === "click") await verificationPage.goto("/mi-qr");
   else await verificationPage.reload();
   await verificationPage.getByRole("button", { name: "Notificaciones" }).click();
@@ -213,6 +249,8 @@ async function runNotificationReadMechanism(page: Page, qr: QR005Environment, te
   const reloadedCard = await attendanceNotificationForAdjustment(reloadedRegion, proposal.item.id);
   await expect(reloadedCard.row.getByText("Leída", { exact: true })).toBeVisible();
   if (mechanism === "click") {
+    await expect(target.row.getByText("Leída", { exact: true })).toBeVisible();
+    logNotificationRead(mechanism, testInfo.retry, "both_pages_read_state_verified");
     await verificationPage.close();
     // Establish server persistence and rendered state before waiting on Playwright's
     // transport completion signals; the latter must not block collection of evidence.
@@ -895,6 +933,7 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   const primaryNotification = await attendanceNotificationForAdjustment(employeeNotificationsRegion, adjustmentId);
   stage("employee notification API and DOM link matched");
   const primaryNotificationRow = primaryNotification.row;
+  await observeNotificationHttp(page, testInfo, "owner-employee-flow");
   const notificationReadStartedAt = Date.now();
   logNotificationRead("owner-employee-flow", testInfo.retry, "request_started", { method: "PATCH", endpoint: "/api/attendance/notifications/:id" });
   const markPrimaryRead = page.waitForResponse((response) => response.url().endsWith(`/api/attendance/notifications/${primaryNotificationId}`) && response.request().method() === "PATCH");
@@ -903,13 +942,6 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   expect(markedPrimaryRead.status()).toBe(200);
   const notificationReadHeaders = await markedPrimaryRead.allHeaders();
   logNotificationRead("owner-employee-flow", testInfo.retry, "response_headers", { status: markedPrimaryRead.status(), elapsedMs: Date.now() - notificationReadStartedAt, contentType: notificationReadHeaders["content-type"] ?? null, contentLength: notificationReadHeaders["content-length"] ?? null, transferEncoding: notificationReadHeaders["transfer-encoding"] ?? null, cacheControl: notificationReadHeaders["cache-control"] ?? null });
-  const notificationBodyError = await markedPrimaryRead.finished();
-  logNotificationRead("owner-employee-flow", testInfo.retry, "response_body_finished", { elapsedMs: Date.now() - notificationReadStartedAt, error: notificationBodyError ? "body_not_complete" : null });
-  expect(notificationBodyError).toBeNull();
-  const markedPrimaryBody = await markedPrimaryRead.json() as { item: { id: string; read_at: string | null } };
-  logNotificationRead("owner-employee-flow", testInfo.retry, "response_json_parsed", { elapsedMs: Date.now() - notificationReadStartedAt, itemPresent: Boolean(markedPrimaryBody.item), readAtPresent: Boolean(markedPrimaryBody.item?.read_at) });
-  expect(markedPrimaryBody.item.id).toBe(primaryNotificationId);
-  expect(markedPrimaryBody.item.read_at).toBeTruthy();
   await expect(employeeNotificationsRegion.getByText("0 sin leer")).toBeVisible();
   await expect(primaryNotificationRow.getByText("Leída", { exact: true })).toBeVisible();
   const markAllWhenEmpty = employeeNotificationsRegion.getByRole("button", { name: "Marcar todas como leídas" });
@@ -930,6 +962,13 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   expect(persistedPrimaryResponse.status()).toBe(200);
   expect(persistedPrimaryData.unreadCount).toBe(0);
   expect(persistedPrimaryData.items.find((item) => item.id === primaryNotificationId)?.read_at).toBeTruthy();
+  const notificationBodyError = await markedPrimaryRead.finished();
+  logNotificationRead("owner-employee-flow", testInfo.retry, "response_body_finished", { elapsedMs: Date.now() - notificationReadStartedAt, error: notificationBodyError ? "body_not_complete" : null });
+  expect(notificationBodyError).toBeNull();
+  const markedPrimaryBody = await markedPrimaryRead.json() as { item: { id: string; read_at: string | null } };
+  logNotificationRead("owner-employee-flow", testInfo.retry, "response_json_parsed", { elapsedMs: Date.now() - notificationReadStartedAt, itemPresent: Boolean(markedPrimaryBody.item), readAtPresent: Boolean(markedPrimaryBody.item?.read_at) });
+  expect(markedPrimaryBody.item.id).toBe(primaryNotificationId);
+  expect(markedPrimaryBody.item.read_at).toBeTruthy();
   stage("individual notification read persisted after reload");
   await primaryNotification.link.click();
   await expect(page).toHaveURL(/tab=correcciones&adjustmentId=/);

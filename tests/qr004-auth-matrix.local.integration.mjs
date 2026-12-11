@@ -1852,6 +1852,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       process.stdout.write("PASS seeded isolated local sessions/events in two synthetic tenants and a foreign adjustment for QR-022 browser coverage\n");
     }
     const childEnv = {
+      ...(process.env.QR0685_CONSUME_NOTIFICATION_BODY === "1" ? { QR0685_CONSUME_NOTIFICATION_BODY: "1" } : {}),
       PATH: process.env.PATH ?? "",
       ...(process.env.HOME ? { HOME: process.env.HOME } : {}),
       ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
