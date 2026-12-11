@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures/qr005-test";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import ExcelJS from "exceljs";
 import { captureQR066Evidence } from "./qr066-visual-evidence";
 
@@ -12,6 +12,23 @@ async function clearSyntheticUnreadNotifications(page: Page, baseUrl: URL) {
   expect(remaining.status()).toBe(200);
   const data = await remaining.json() as { items: unknown[]; total: number; unreadCount: number };
   expect(data).toMatchObject({ items: [], total: 0, unreadCount: 0 });
+}
+
+async function attendanceNotificationForAdjustment(region: Locator, adjustmentId: string, queryKey = "adjustmentId") {
+  const links = region.locator("a[href]");
+  const matches: number[] = [];
+  for (let index = 0; index < await links.count(); index += 1) {
+    const href = await links.nth(index).getAttribute("href");
+    if (href && new URL(href, "http://notifications.invalid").searchParams.get(queryKey) === adjustmentId) matches.push(index);
+  }
+  expect(matches, `one notification link must target ${queryKey}=${adjustmentId}`).toHaveLength(1);
+  const link = links.nth(matches[0]!);
+  const href = await link.getAttribute("href");
+  expect(href).toBeTruthy();
+  expect(new URL(href!, "http://notifications.invalid").searchParams.get(queryKey)).toBe(adjustmentId);
+  const row = link.locator("xpath=ancestor::li[1]");
+  await expect(row).toHaveCount(1);
+  return { link, row };
 }
 
 test("QR-065.5 jornada sin sesión queda pendiente hasta acuerdo y conserva su origen declarado", async ({ page, qr }, testInfo) => {
@@ -610,11 +627,11 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   expect(ownerNotificationData.items.filter((item) => item.adjustment_id === adjustmentId && item.event_type === "request_created")).toHaveLength(1);
   await page.goto("/admin/notificaciones");
   const ownerNotificationCenter = page.getByRole("region", { name: "Notificaciones" });
-  const targetOwnerNotificationLink = ownerNotificationCenter.locator(`a[href*="notificationAdjustment=${adjustmentId}"]`);
-  await expect(targetOwnerNotificationLink).toHaveCount(1);
+  const ownerNotification = await attendanceNotificationForAdjustment(ownerNotificationCenter, adjustmentId, "notificationAdjustment");
+  const targetOwnerNotificationLink = ownerNotification.link;
   await page.setViewportSize({ width: 1440, height: 1000 });
   await captureQR066Evidence(page, "owner-correction-notification");
-  const targetOwnerNotification = targetOwnerNotificationLink.locator("xpath=ancestor::li[1]");
+  const targetOwnerNotification = ownerNotification.row;
   await expect(targetOwnerNotification).toContainText("Nueva propuesta de corrección");
   await targetOwnerNotificationLink.click();
   const ownerCorrectionPanel = page.getByRole("region", { name: "Correcciones y disputas" });
@@ -646,9 +663,8 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await page.setViewportSize({ width: 390, height: 844 });
   await captureQR066Evidence(page, "employee-correction-notification");
   await expect(employeeNotificationsRegion.getByText(`${employeeNotificationData.unreadCount} sin leer`)).toBeVisible();
-  const primaryNotificationRow = employeeNotificationsRegion.locator("li")
-    .filter({ has: employeeNotificationsRegion.locator(`a[href*="adjustmentId=${adjustmentId}"]`) });
-  await expect(primaryNotificationRow).toHaveCount(1);
+  const primaryNotification = await attendanceNotificationForAdjustment(employeeNotificationsRegion, adjustmentId);
+  const primaryNotificationRow = primaryNotification.row;
   const markPrimaryRead = page.waitForResponse((response) => response.url().endsWith(`/api/attendance/notifications/${primaryNotificationId}`) && response.request().method() === "PATCH");
   await primaryNotificationRow.getByRole("button", { name: "Marcar leída" }).click();
   const markedPrimaryRead = await markPrimaryRead;
@@ -667,16 +683,16 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   expect(primaryReadData.items.filter((item) => item.id === primaryNotificationId && item.adjustment_id === adjustmentId && item.read_at)).toHaveLength(1);
   await page.reload();
   await page.getByRole("button", { name: "Notificaciones" }).click();
-  const persistedPrimaryRow = page.getByRole("region", { name: "Notificaciones" }).locator("li")
-    .filter({ has: page.getByRole("region", { name: "Notificaciones" }).locator(`a[href*="adjustmentId=${adjustmentId}"]`) });
-  await expect(persistedPrimaryRow.getByText("Leída", { exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Notificaciones" }).getByRole("button", { name: "Marcar todas como leídas" })).toBeDisabled();
+  const reloadedPrimaryRegion = page.getByRole("region", { name: "Notificaciones" });
+  const persistedPrimaryNotification = await attendanceNotificationForAdjustment(reloadedPrimaryRegion, adjustmentId);
+  await expect(persistedPrimaryNotification.row.getByText("Leída", { exact: true })).toBeVisible();
+  await expect(reloadedPrimaryRegion.getByRole("button", { name: "Marcar todas como leídas" })).toBeDisabled();
   const persistedPrimaryResponse = await page.request.get(new URL("/api/attendance/notifications?filter=all&pageSize=50", qr.baseUrl).toString());
   const persistedPrimaryData = await persistedPrimaryResponse.json() as { items: Array<{ id: string; read_at: string | null }>; unreadCount: number };
   expect(persistedPrimaryResponse.status()).toBe(200);
   expect(persistedPrimaryData.unreadCount).toBe(0);
   expect(persistedPrimaryData.items.find((item) => item.id === primaryNotificationId)?.read_at).toBeTruthy();
-  await employeeNotificationsRegion.locator(`a[href*="adjustmentId=${adjustmentId}"]`).first().click();
+  await primaryNotification.link.click();
   await expect(page).toHaveURL(/tab=correcciones&adjustmentId=/);
   const statement = employeeCorrectionCard.getByLabel("Presentar inconformidad");
   await statement.fill("No estoy de acuerdo con los cambios propuestos para mi jornada.");
@@ -826,8 +842,7 @@ test("corrección y disputa recorren la lectura colectiva de dos notificaciones 
   const region = page.getByRole("region", { name: "Notificaciones" });
   await expect(region.getByText("2 sin leer")).toBeVisible();
   for (const adjustmentId of adjustmentIds) {
-    const row = region.locator("li").filter({ has: region.locator(`a[href*="adjustmentId=${adjustmentId}"]`) });
-    await expect(row).toHaveCount(1);
+    const { row } = await attendanceNotificationForAdjustment(region, adjustmentId);
     await expect(row.getByText("Nueva propuesta de corrección")).toBeVisible();
     await expect(row.getByText("Notificación sin leer")).toBeAttached();
   }
@@ -847,7 +862,7 @@ test("corrección y disputa recorren la lectura colectiva de dos notificaciones 
     const persisted = afterData.items.filter((candidate) => candidate.id === item.id && candidate.adjustment_id === item.adjustment_id);
     expect(persisted).toHaveLength(1);
     expect(persisted[0]!.read_at).toBeTruthy();
-    const row = region.locator("li").filter({ has: region.locator(`a[href*="adjustmentId=${item.adjustment_id}"]`) });
+    const { row } = await attendanceNotificationForAdjustment(region, item.adjustment_id);
     await expect(row.getByText("Leída", { exact: true })).toBeVisible();
   }
 
@@ -861,8 +876,7 @@ test("corrección y disputa recorren la lectura colectiva de dos notificaciones 
   const afterReloadData = await afterReload.json() as { items: Array<{ id: string; adjustment_id: string; read_at: string | null }>; unreadCount: number };
   expect(afterReloadData.unreadCount).toBe(0);
   for (const adjustmentId of adjustmentIds) {
-    const row = reloadedRegion.locator("li").filter({ has: reloadedRegion.locator(`a[href*="adjustmentId=${adjustmentId}"]`) });
-    await expect(row).toHaveCount(1);
+    const { row } = await attendanceNotificationForAdjustment(reloadedRegion, adjustmentId);
     await expect(row.getByText("Leída", { exact: true })).toBeVisible();
   }
   for (const item of expectedNotifications) {
