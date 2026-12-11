@@ -15,6 +15,14 @@ async function clearSyntheticUnreadNotifications(page: Page, baseUrl: URL) {
 }
 
 async function attendanceNotificationForAdjustment(region: Locator, adjustmentId: string, queryKey = "adjustmentId") {
+  const exactLinkCount = async () => region.locator("a[href]").evaluateAll((anchors, { key, id }) => anchors.filter((anchor) => {
+    const href = (anchor as HTMLAnchorElement).href;
+    return new URL(href).searchParams.get(key) === id;
+  }).length, { key: queryKey, id: adjustmentId });
+  // The notification center loads its payload asynchronously after mount.
+  // Wait on the exact query parameter value rather than snapshotting the DOM
+  // while its loading state may still be active.
+  await expect.poll(exactLinkCount, { message: `notification link for ${queryKey} must load` }).toBe(1);
   const links = region.locator("a[href]");
   const matches: number[] = [];
   for (let index = 0; index < await links.count(); index += 1) {
@@ -529,6 +537,10 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   // at the 45s test-wide deadline, so grant this one integration test 15s more;
   // navigation and assertion timeouts remain unchanged.
   test.setTimeout(60_000);
+  await qr.signIn(page, qr.fixture("OWNER_EMAIL"), qr.fixture("OWNER_PASSWORD"));
+  await expect(page).toHaveURL(/\/admin(?:\?|$)/);
+  await clearSyntheticUnreadNotifications(page, qr.baseUrl);
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
   await qr.signIn(page, qr.fixture("EMPLOYEE_EMAIL"), qr.fixture("EMPLOYEE_PASSWORD"));
   await expect(page).toHaveURL(/\/mi-qr(?:\?|$)/);
   await clearSyntheticUnreadNotifications(page, qr.baseUrl);
@@ -623,8 +635,11 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await expect(reviewCard.getByRole("button", { name: /Registrar revisión (favorable|desfavorable)/ })).toHaveCount(0);
   const ownerNotifications = await page.request.get(new URL("/api/attendance/notifications?filter=unread", qr.baseUrl).toString());
   expect(ownerNotifications.status()).toBe(200);
-  const ownerNotificationData = await ownerNotifications.json() as { items: Array<{ adjustment_id: string; event_type: string }> };
-  expect(ownerNotificationData.items.filter((item) => item.adjustment_id === adjustmentId && item.event_type === "request_created")).toHaveLength(1);
+  const ownerNotificationData = await ownerNotifications.json() as { items: Array<{ adjustment_id: string; event_type: string; href: string; company_id: string }> };
+  const ownerNotificationItems = ownerNotificationData.items.filter((item) => item.adjustment_id === adjustmentId && item.event_type === "request_created");
+  expect(ownerNotificationItems).toHaveLength(1);
+  expect(ownerNotificationItems[0]!.company_id).toBe(companyA);
+  expect(new URL(ownerNotificationItems[0]!.href, qr.baseUrl).searchParams.get("notificationAdjustment")).toBe(adjustmentId);
   await page.goto("/admin/notificaciones");
   const ownerNotificationCenter = page.getByRole("region", { name: "Notificaciones" });
   const ownerNotification = await attendanceNotificationForAdjustment(ownerNotificationCenter, adjustmentId, "notificationAdjustment");
@@ -650,13 +665,14 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   await expect(employeeCorrectionCard.getByText("Entrada", { exact: true }).first()).toBeVisible();
   const employeeNotifications = await page.request.get(new URL("/api/attendance/notifications?filter=unread&pageSize=50", qr.baseUrl).toString());
   expect(employeeNotifications.status()).toBe(200);
-  const employeeNotificationData = await employeeNotifications.json() as { items: Array<{ id: string; adjustment_id: string; event_type: string; company_id: string; read_at: string | null }>; total: number; unreadCount: number };
+  const employeeNotificationData = await employeeNotifications.json() as { items: Array<{ id: string; adjustment_id: string; event_type: string; company_id: string; read_at: string | null; href: string }>; total: number; unreadCount: number };
   expect(employeeNotificationData.unreadCount).toBe(1);
   expect(employeeNotificationData.total).toBe(1);
   expect(employeeNotificationData.unreadCount).toBe(employeeNotificationData.total);
   expect(employeeNotificationData.items.filter((item) => item.adjustment_id === adjustmentId).map((item) => item.event_type)).toEqual(["request_created"]);
   expect(employeeNotificationData.items.filter((item) => item.adjustment_id === adjustmentId)).toHaveLength(1);
   expect(employeeNotificationData.items.every((item) => item.company_id === companyA)).toBe(true);
+  expect(new URL(employeeNotificationData.items[0]!.href, qr.baseUrl).searchParams.get("adjustmentId")).toBe(adjustmentId);
   const primaryNotificationId = employeeNotificationData.items[0]!.id;
   await page.getByRole("button", { name: "Notificaciones" }).click();
   const employeeNotificationsRegion = page.getByRole("region", { name: "Notificaciones" });
@@ -793,6 +809,7 @@ test("corrección y disputa recorren la lectura colectiva de dos notificaciones 
   await page.getByRole("button", { name: "Cerrar sesión" }).click();
   await qr.signIn(page, qr.fixture("OWNER_EMAIL"), qr.fixture("OWNER_PASSWORD"));
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
+  await clearSyntheticUnreadNotifications(page, qr.baseUrl);
   const before = await page.request.get(new URL("/api/attendance/notifications?filter=unread&pageSize=50", qr.baseUrl).toString());
   expect(before.status()).toBe(200);
   expect((await before.json() as { unreadCount: number }).unreadCount).toBe(0);
