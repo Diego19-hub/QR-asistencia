@@ -18,26 +18,10 @@ function logNotificationRead(scenario: string, retry: number, phase: string, det
   console.info(`QR068_NOTIFICATION_READ ${JSON.stringify({ scenario, attempt: retry + 1, phase, ...details })}`);
 }
 
-// Diagnostic interception preserves the real PATCH, cookies and response. Each
-// experiment runs in a new disposable stack, so no identity or notification is reused.
+// Observe the real handler without intercepting fetch or changing its response.
 async function observeNotificationHttp(page: Page, testInfo: TestInfo, scenario: string) {
-  const consume = process.env.QR0685_CONSUME_NOTIFICATION_BODY === "1";
-  logNotificationRead(scenario, testInfo.retry, "configuration", { consumeBody: consume, effectiveRetries: testInfo.project.retries });
+  logNotificationRead(scenario, testInfo.retry, "configuration", { effectiveRetries: testInfo.project.retries });
   if (process.env.QR0679_STRICT_E2E === "1") expect(testInfo.project.retries).toBe(0);
-  await page.evaluate((consumeBody) => {
-    const originalFetch = window.fetch.bind(window);
-    window.fetch = async (...args) => {
-      const response = await originalFetch(...args);
-      if (consumeBody && args[1]?.method === "PATCH" && /\/api\/attendance\/notifications\/[^/]+$/.test(new URL(response.url).pathname)) {
-        const body = await response.json();
-        const expectedId = decodeURIComponent(new URL(response.url).pathname.split("/").pop()!);
-        if (!response.ok || body?.item?.id !== expectedId || typeof body.item.read_at !== "string" || !Number.isFinite(Date.parse(body.item.read_at))) {
-          throw new Error("Invalid notification read response in controlled experiment");
-        }
-      }
-      return response;
-    };
-  }, consume);
   const cdp = await page.context().newCDPSession(page);
   const requests = new Set<string>();
   await cdp.send("Network.enable");

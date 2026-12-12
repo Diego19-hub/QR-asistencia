@@ -39,11 +39,15 @@ export function AttendanceNotificationCenter() {
   useEffect(() => { const controller = new AbortController(); const timer = window.setTimeout(() => void load(controller.signal), 0); return () => { window.clearTimeout(timer); controller.abort(); }; }, [load]);
 
   async function markOne(id: string) {
-    setUpdating(true);
+    setUpdating(true); setError("");
     try {
       const response = await fetch(`/api/attendance/notifications/${encodeURIComponent(id)}`, { method: "PATCH" });
-      if (!response.ok) throw new Error("No fue posible actualizar el estado de lectura.");
-      setPayload((current) => current ? markAttendanceNotificationRead(current, id, new Date().toISOString()) : current);
+      const body = await response.json() as { item?: { id?: unknown; read_at?: unknown } } | null;
+      const readAt = body?.item?.read_at;
+      if (!response.ok || body?.item?.id !== id || typeof readAt !== "string" || !Number.isFinite(Date.parse(readAt))) {
+        throw new Error("No fue posible actualizar el estado de lectura.");
+      }
+      setPayload((current) => current ? markAttendanceNotificationRead(current, id, readAt) : current);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "No fue posible actualizar la notificación."); }
     finally { setUpdating(false); }
   }
