@@ -935,6 +935,15 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   const primaryReadData = await primaryReadState.json() as { items: Array<{ id: string; adjustment_id: string; read_at: string | null }>; unreadCount: number };
   expect(primaryReadData.unreadCount).toBe(0);
   expect(primaryReadData.items.filter((item) => item.id === primaryNotificationId && item.adjustment_id === adjustmentId && item.read_at)).toHaveLength(1);
+  // Capture the browser-owned body while this document still owns the PATCH.
+  // Chromium may evict the response resource when page.reload() navigates away.
+  const notificationBodyError = await markedPrimaryRead.finished();
+  logNotificationRead("owner-employee-flow", testInfo.retry, "response_body_finished", { elapsedMs: Date.now() - notificationReadStartedAt, error: notificationBodyError ? "body_not_complete" : null });
+  expect(notificationBodyError).toBeNull();
+  const markedPrimaryBody = await markedPrimaryRead.json() as { item: { id: string; read_at: string | null } };
+  logNotificationRead("owner-employee-flow", testInfo.retry, "response_json_parsed", { elapsedMs: Date.now() - notificationReadStartedAt, itemPresent: Boolean(markedPrimaryBody.item), readAtPresent: Boolean(markedPrimaryBody.item?.read_at) });
+  expect(markedPrimaryBody.item.id).toBe(primaryNotificationId);
+  expect(markedPrimaryBody.item.read_at).toBeTruthy();
   await page.reload();
   await page.getByRole("button", { name: "Notificaciones" }).click();
   const reloadedPrimaryRegion = page.getByRole("region", { name: "Notificaciones" });
@@ -945,14 +954,7 @@ test("corrección y disputa recorren el Centro y el portal con Auth/Supabase loc
   const persistedPrimaryData = await persistedPrimaryResponse.json() as { items: Array<{ id: string; read_at: string | null }>; unreadCount: number };
   expect(persistedPrimaryResponse.status()).toBe(200);
   expect(persistedPrimaryData.unreadCount).toBe(0);
-  expect(persistedPrimaryData.items.find((item) => item.id === primaryNotificationId)?.read_at).toBeTruthy();
-  const notificationBodyError = await markedPrimaryRead.finished();
-  logNotificationRead("owner-employee-flow", testInfo.retry, "response_body_finished", { elapsedMs: Date.now() - notificationReadStartedAt, error: notificationBodyError ? "body_not_complete" : null });
-  expect(notificationBodyError).toBeNull();
-  const markedPrimaryBody = await markedPrimaryRead.json() as { item: { id: string; read_at: string | null } };
-  logNotificationRead("owner-employee-flow", testInfo.retry, "response_json_parsed", { elapsedMs: Date.now() - notificationReadStartedAt, itemPresent: Boolean(markedPrimaryBody.item), readAtPresent: Boolean(markedPrimaryBody.item?.read_at) });
-  expect(markedPrimaryBody.item.id).toBe(primaryNotificationId);
-  expect(markedPrimaryBody.item.read_at).toBeTruthy();
+  expect(persistedPrimaryData.items.find((item) => item.id === primaryNotificationId)?.read_at).toBe(markedPrimaryBody.item.read_at);
   stage("individual notification read persisted after reload");
   await primaryNotification.link.click();
   await expect(page).toHaveURL(/tab=correcciones&adjustmentId=/);
