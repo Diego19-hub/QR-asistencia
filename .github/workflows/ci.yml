@@ -12,7 +12,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tier: ${{ steps.risk.outputs.tier }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Classify changed paths (unknown changes fail closed)
+        id: risk
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          PUSH_AFTER_SHA: ${{ github.sha }}
+        run: node scripts/classify-ci-risk.mjs
+
   quality:
+    needs: classify
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -41,6 +61,8 @@ jobs:
           retention-days: 7
 
   integrations:
+    needs: [classify, quality]
+    if: needs.classify.outputs.tier == 'integral'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -75,6 +97,8 @@ jobs:
           retention-days: 7
 
   e2e:
+    needs: [classify, quality]
+    if: needs.classify.outputs.tier == 'integral'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -111,5 +135,48 @@ jobs:
         with:
           name: ci-failure-e2e-${{ github.run_id }}
           path: ${{ runner.temp }}/qr-ci-diagnostics/e2e/ci-failure-summary.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  focused-visual:
+    needs: [classify, quality]
+    if: needs.classify.outputs.tier == 'focused'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: browser-actions/setup-chrome@v2
+        id: setup-chrome
+        with:
+          install-dependencies: true
+      - run: npm ci
+      - name: Responsive visual E2E on disposable Supabase
+        run: npm run test:e2e:responsive:local
+        env:
+          QR004_CHROME_BIN: ${{ steps.setup-chrome.outputs.chrome-path }}
+          QR004_CHROME_NO_SANDBOX: "1"
+          QR0679_STRICT_E2E: "1"
+          CI_ARTIFACTS_DIR: ${{ runner.temp }}/qr-ci-diagnostics/focused-visual
+          RUNNER_TEMP: ${{ runner.temp }}
+          QR066_EVIDENCE_DIR: ${{ runner.temp }}/qr066-evidence
+          QR058_RESPONSIVE_EVIDENCE_DIR: ${{ runner.temp }}/qr066-evidence/responsive
+      - name: Upload synthetic responsive evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qr-ci-responsive-${{ github.run_id }}
+          path: ${{ runner.temp }}/qr066-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload sanitized failure summary
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-failure-focused-visual-${{ github.run_id }}
+          path: ${{ runner.temp }}/qr-ci-diagnostics/focused-visual/ci-failure-summary.json
           if-no-files-found: ignore
           retention-days: 7

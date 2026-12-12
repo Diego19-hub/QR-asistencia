@@ -2193,7 +2193,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     const waitForCredentialTab = async (browser = actionBrowser) => {
       const deadline = Date.now() + 15_000;
       while (Date.now() < deadline) {
-        if (await browser.evaluate("[...document.querySelectorAll('button')].some(button => button.innerText.includes('Credencial'))")) return;
+        if (await browser.evaluate("[...document.querySelectorAll('button')].some(button => button.getClientRects().length > 0 && (button.getAttribute('aria-label') === 'Credencial' || button.innerText.trim().includes('Credencial')))")) return;
         await new Promise((resolveWait) => setTimeout(resolveWait, 100));
       }
       throw new Error("employee portal did not hydrate its credential navigation within the bounded local wait");
@@ -2208,7 +2208,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       "a valid authenticated request rolls the remember-session cookie expiry forward");
     const portalReadyDeadline = Date.now() + 15_000;
     while (Date.now() < portalReadyDeadline) {
-      const ready = await actionBrowser.evaluate("document.body.innerText.includes('Hola,') && [...document.querySelectorAll('button')].some(button => button.innerText.includes('Credencial'))");
+      const ready = await actionBrowser.evaluate("document.body.innerText.includes('Hola,') && [...document.querySelectorAll('button')].some(button => button.getClientRects().length > 0 && (button.getAttribute('aria-label') === 'Credencial' || button.innerText.trim().includes('Credencial')))");
       if (ready) break;
       await new Promise((resolveWait) => setTimeout(resolveWait, 100));
     }

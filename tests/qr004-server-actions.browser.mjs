@@ -215,7 +215,7 @@ export async function launchServerActionBrowser(appUrl) {
       assert.equal(result, true, "browser activated a rendered control");
     }
     async function clickButtonText(text) {
-      const result = await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find((item) => item.innerText.trim().includes(${JSON.stringify(text)})); if (!(button instanceof HTMLButtonElement)) throw new Error('rendered button missing'); button.disabled = false; button.click(); return true; })()`);
+      const result = await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find((item) => item.getClientRects().length > 0 && (item.getAttribute('aria-label') === ${JSON.stringify(text)} || item.innerText.trim().includes(${JSON.stringify(text)}))); if (!(button instanceof HTMLButtonElement)) throw new Error('rendered button missing'); button.disabled = false; button.click(); return true; })()`);
       assert.equal(result, true, "browser activated a rendered button");
     }
     async function bodyText() { return evaluate("document.body.innerText"); }

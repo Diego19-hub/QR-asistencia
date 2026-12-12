@@ -1,13 +1,6 @@
 name: QR-067.5 focused E2E diagnostics
 
 on:
-  push:
-    paths:
-      - .github/workflows/qr0675-focused-e2e.yml
-      - package.json
-      - tests/e2e/attendance-corrections-disputes-real.spec.ts
-      - tests/e2e/whatsapp-invitation.spec.ts
-      - tests/qr004-auth-matrix.local.integration.mjs
   workflow_dispatch:
     inputs:
       suite:

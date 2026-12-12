@@ -41,6 +41,14 @@ function embeddedJpegFromPdf(pdf: Buffer) {
   return pdf.subarray(streamOffset + streamMarker.length, streamOffset + streamMarker.length + length);
 }
 
+async function openCredentialTab(page: Page) {
+  const navigation = page.getByRole("navigation", { name: /^(Secciones del portal|Navegación móvil)$/ });
+  const tab = navigation.getByRole("button", { name: "Credencial", exact: true });
+  await expect(tab).toHaveCount(1);
+  await expect(tab).toBeVisible();
+  await tab.click();
+}
+
 test("credencial QR descarga PNG y PDF decodificables, imprime y bloquea exportar tras revocación", async ({ browser, page, qr }) => {
   const downloads: string[] = [];
   await page.context().addInitScript(() => {
@@ -50,7 +58,7 @@ test("credencial QR descarga PNG y PDF decodificables, imprime y bloquea exporta
 
   await qr.signIn(page, qr.fixture("EMPLOYEE_EMAIL"), qr.fixture("EMPLOYEE_PASSWORD"));
   await expect(page).toHaveURL(/\/mi-qr(?:\?|$)/);
-  await page.getByRole("button", { name: "Credencial", exact: true }).click();
+  await openCredentialTab(page);
   const card = page.getByTestId("employee-credential-card");
   await expect(card).toBeVisible();
   const previewUrl = await card.getAttribute("src");
@@ -108,7 +116,7 @@ test("credencial QR descarga PNG y PDF decodificables, imprime y bloquea exporta
   else {
     await page.reload();
     await expect(page).toHaveURL(/\/mi-qr(?:\?|$)/);
-    await page.getByRole("button", { name: "Credencial", exact: true }).click();
+    await openCredentialTab(page);
   }
   const revokedCredential = await page.evaluate(async (employeeId) => {
     const response = await fetch(`/api/employee/credential?employeeId=${encodeURIComponent(employeeId)}`, { cache: "no-store" });

@@ -4,6 +4,24 @@ import test from "node:test";
 
 const healthModule = await import("../src/app/api/healthz/route.ts");
 
+test("CI validation tiers keep focused E2E manual and the integral release gate intact", async () => {
+  const focused = await readFile(new URL("../.github/workflows/qr0675-focused-e2e.yml", import.meta.url), "utf8");
+  const ci = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const publish = await readFile(new URL("../.github/workflows/publish-ghcr-testing.yml", import.meta.url), "utf8");
+  const docs = await readFile(new URL("../docs/TESTING.md", import.meta.url), "utf8");
+  assert.match(focused, /on:\s*\n\s+workflow_dispatch:/);
+  assert.doesNotMatch(focused, /on:\s*\n\s+push:/);
+  assert.match(focused, /QR0679_STRICT_E2E:\s*"1"/);
+  assert.match(ci, /^  push:/m);
+  assert.match(ci, /^  pull_request:/m);
+  for (const group of ["quality", "integrations", "e2e"]) assert.match(ci, new RegExp(`ci:preflight -- --group ${group}`));
+  assert.match(publish, /workflow_run:\s*\n\s+workflows: \[CI\]/);
+  assert.match(publish, /workflow_run\.conclusion == 'success'/);
+  assert.match(publish, /workflow_run\.head_branch == 'main'/);
+  assert.match(publish, /workflow_run\.event == 'push'/);
+  for (const tier of ["Rápida", "Focalizada", "Integral"]) assert.match(docs, new RegExp(`\\*\\*${tier}:\\*\\*`));
+});
+
 test("healthz returns only a cache-disabled liveness status", async () => {
   const response = healthModule.GET();
   assert.equal(response.status, 200);
@@ -59,6 +77,12 @@ test("CI jobs run the shared preflight groups and never make mandatory checks op
     assert.match(workflow, new RegExp(`^  ${job}:`, "m"));
     assert.match(workflow, new RegExp(`npm run ci:preflight -- --group ${job === "quality" ? "quality" : job === "e2e" ? "e2e" : "integrations"}`));
   }
+  assert.match(workflow, /classify:\n[\s\S]*?node scripts\/classify-ci-risk\.mjs/);
+  assert.match(workflow, /integrations:\n\s+needs: \[classify, quality\]\n\s+if: needs\.classify\.outputs\.tier == 'integral'/);
+  assert.match(workflow, /e2e:\n\s+needs: \[classify, quality\]\n\s+if: needs\.classify\.outputs\.tier == 'integral'/);
+  assert.match(workflow, /focused-visual:\n\s+needs: \[classify, quality\]\n\s+if: needs\.classify\.outputs\.tier == 'focused'/);
+  assert.match(workflow, /npm run test:e2e:responsive:local/);
+  assert.match(workflow, /QR0679_STRICT_E2E:\s*"1"/);
   for (const job of ["quality", "integrations"]) {
     const body = workflow.match(new RegExp(`  ${job}:\\n([\\s\\S]*?)(?=\\n  [a-z-]+:\\n|$)`))?.[1];
     assert.ok(body, `${job} job exists`);
@@ -86,6 +110,30 @@ test("CI jobs run the shared preflight groups and never make mandatory checks op
   assert.match(preflight, /failedStage/);
   assert.match(preflight, /exitCode/);
   assert.doesNotMatch(preflight, /JSON\.stringify\(process\.env|SUPABASE_SERVICE_ROLE_KEY|DATABASE_URL/);
+});
+
+test("CI risk classifier allows only documentation or isolated visual paths to use short tiers", async () => {
+  const classifier = await import("../scripts/classify-ci-risk.mjs");
+  const source = await readFile(new URL("../scripts/classify-ci-risk.mjs", import.meta.url), "utf8");
+  assert.equal(classifier.classifyChangedPaths(["docs/TESTING.md", "TASKS.md"]), "quick");
+  assert.equal(classifier.classifyChangedPaths(["src/app/globals.css"]), "focused");
+  assert.equal(classifier.classifyChangedPaths(["src/components/shared/calendar.module.css"]), "focused");
+  assert.equal(classifier.classifyChangedPaths(["public/logo.webp"]), "focused");
+  assert.equal(classifier.classifyChangedPaths(["public/font.woff2"]), "focused");
+  assert.equal(classifier.classifyChangedPaths(["src/app/globals.css", "docs/TESTING.md"]), "focused");
+  for (const path of [
+    "src/app/api/attendance/route.ts",
+    "src/components/employee/employee-portal.tsx",
+    "supabase/migrations/20261212_example.sql",
+    ".github/workflows/ci.yml",
+    "package.json",
+    "public/invitation.svg",
+    "public/index.html",
+  ]) assert.equal(classifier.classifyChangedPaths([path]), "integral", `${path} must require integral CI`);
+  assert.equal(classifier.classifyChangedPaths([]), "integral");
+  assert.match(source, /--no-renames/);
+  assert.match(source, /"-z"/);
+  assert.match(source, /tier=integral/);
 });
 
 test("new E2E cases use their dedicated disposable fixtures in CI", async () => {
