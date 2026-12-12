@@ -1212,7 +1212,12 @@ test("QR-065.8 Supervisor propone correcciones en su alcance sin aceptar ni apli
   await panel.getByLabel("Jornada para corregir").selectOption(sessionId);
   const reason = `QR-065.8 Supervisor propone una corrección dentro de su sucursal autorizada ${sessionId}.`;
   await panel.getByLabel("Motivo de propuesta del Supervisor").fill(reason);
-  const form = panel.locator("div.space-y-3.rounded-xl.bg-slate-50").first();
+  const proposalHeading = panel.getByRole("heading", { name: /^Propuesta para / });
+  await expect(proposalHeading).toHaveCount(1);
+  const form = proposalHeading.locator("xpath=..");
+  for (const label of ["Fecha de Entrada", "Hora de Entrada", "Fecha de Salida", "Hora de Salida"]) {
+    await expect(form.getByLabel(label, { exact: true })).toHaveCount(1);
+  }
   await expect(form.getByRole("region", { name: "Vista previa de la propuesta" })).toBeVisible();
   const screenshotPath = process.env.QR0658_SCREENSHOT_PATH ?? testInfo.outputPath("qr0658-supervisor-corrections-mobile.png");
   await panel.screenshot({ path: screenshotPath, style: 'header { position: static !important; } nav[aria-label="Navegación móvil"] { display: none !important; } nextjs-portal { display: none !important; }' });
@@ -1280,11 +1285,17 @@ test("QR-065.8 Supervisor propone correcciones en su alcance sin aceptar ni apli
   const noSourceProposalHeading = panel.getByRole("heading", { name: /^Propuesta para / });
   await expect(noSourceProposalHeading).toHaveCount(1);
   const noSourceProposalEditor = noSourceProposalHeading.locator("xpath=..");
-  await expect(noSourceProposalEditor.getByLabel("Fecha de Entrada")).toBeEnabled();
-  await noSourceProposalEditor.getByLabel("Fecha de Entrada").fill(noSourceDate);
-  await noSourceProposalEditor.getByLabel("Hora de Entrada").fill("09:00");
-  await noSourceProposalEditor.getByLabel("Fecha de Salida").fill(noSourceDate);
-  await noSourceProposalEditor.getByLabel("Hora de Salida").fill("17:00");
+  // Regression QR-068.8: the legacy Supervisor editor must render each field
+  // once, including when preparation modes are disabled. Never pick a duplicate.
+  for (const label of ["Fecha de Entrada", "Hora de Entrada", "Fecha de Salida", "Hora de Salida"]) {
+    const input = noSourceProposalEditor.getByLabel(label, { exact: true });
+    await expect(input).toHaveCount(1);
+    await expect(input).toBeEnabled();
+  }
+  await noSourceProposalEditor.getByLabel("Fecha de Entrada", { exact: true }).fill(noSourceDate);
+  await noSourceProposalEditor.getByLabel("Hora de Entrada", { exact: true }).fill("09:00");
+  await noSourceProposalEditor.getByLabel("Fecha de Salida", { exact: true }).fill(noSourceDate);
+  await noSourceProposalEditor.getByLabel("Hora de Salida", { exact: true }).fill("17:00");
   await noSourceProposalEditor.getByLabel("Motivo de propuesta del Supervisor").fill(`QR-065.8 Supervisor declara jornada sin registros originales, pendiente de acuerdo bilateral ${noSourceDate}.`);
   page.once("dialog", (dialog) => void dialog.accept());
   const noSourcePromise = page.waitForResponse((response) => response.url().endsWith("/api/supervisor/attendance-adjustments") && response.request().method() === "POST");
