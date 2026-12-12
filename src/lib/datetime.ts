@@ -9,6 +9,15 @@ export function dateInTimeZone(date: Date, timeZone: string) {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+export function formatDateOnly(value: string, locale = "es-MX") {
+  return new Intl.DateTimeFormat(locale, {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${value}T12:00:00.000Z`));
+}
+
 export function formatInTimeZone(value: string, timeZone: string) {
   return new Intl.DateTimeFormat("es-MX", {
     timeZone,

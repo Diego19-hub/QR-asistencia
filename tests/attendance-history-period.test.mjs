@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { dateInTimeZone } from "../src/lib/datetime.ts";
+import { dateInTimeZone, formatDateOnly } from "../src/lib/datetime.ts";
 import { attendanceCalendarMonthGrid, attendanceCalendarRange, attendanceHistoryRange, initialAttendanceHistoryFilters, shiftAttendanceCalendarDate, suggestAttendanceHistoryGrouping } from "../src/lib/attendance/history-period.ts";
 
 test("attendance history starts historical and includes all current employee states", () => {
@@ -35,6 +35,20 @@ test("work-date anchor follows the selected work timezone and is independent of 
   assert.equal(mexicoWorkDate, "2025-12-31");
   assert.equal(aucklandWorkDate, "2026-01-01");
   assert.deepEqual(attendanceHistoryRange("daily", mexicoWorkDate), { from: "2025-12-31", to: "2025-12-31" });
+});
+
+test("work-date labels stay on the database date across browser timezones", () => {
+  const originalTimezone = process.env.TZ;
+  try {
+    for (const timezone of ["America/Los_Angeles", "America/Mexico_City", "UTC", "Pacific/Auckland"]) {
+      process.env.TZ = timezone;
+      assert.equal(formatDateOnly("2026-12-12"), "12 dic 2026", timezone);
+      assert.equal(formatDateOnly("2026-12-11"), "11 dic 2026", timezone);
+    }
+  } finally {
+    if (originalTimezone === undefined) delete process.env.TZ;
+    else process.env.TZ = originalTimezone;
+  }
 });
 
 test("history charts choose a grouping suited to the selected period duration", () => {

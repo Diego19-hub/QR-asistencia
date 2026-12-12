@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { formatDateOnly } from "@/lib/datetime";
 import { Bell, CalendarDays, Clock3, History, LogOut, MessageSquareWarning, RefreshCw, ShieldCheck, UserRound, WalletCards } from "lucide-react";
 import QRCode from "qrcode";
 
@@ -47,7 +48,7 @@ function duration(minutes: number | null | undefined) {
   return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`;
 }
 function time(value: string | null | undefined) { return value ? value.slice(0, 5) : "Variable"; }
-function date(value: string | null | undefined) { return value ? new Date(value).toLocaleDateString("es-MX", { day: "2-digit", month: "short", year: "numeric" }) : "—"; }
+function date(value: string | null | undefined) { return value ? formatDateOnly(value) : "—"; }
 function timestamp(value: string | null | undefined, timezone?: string | null) {
   return value ? new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeStyle: "short", ...(timezone ? { timeZone: timezone } : {}) }).format(new Date(value)) : "—";
 }

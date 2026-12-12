@@ -553,7 +553,7 @@ test("QR-065.4 acuerdo bilateral aplica una versión exacta y conserva evidencia
     .toEqual(rawEvents.map(({ event_type, occurred_at }) => ({ event_type, occurred_at })));
   expect(detail.effectiveEvents.find((event) => event.event_type === "clock_out")?.occurred_at).toBe(proposalEvents.find((event) => event.event_type === "clock_out")?.occurred_at);
 
-  const employeeContext = await browser.newContext();
+  const employeeContext = await browser.newContext({ timezoneId: "America/Los_Angeles" });
   await qr.guardBrowserOrigins(employeeContext);
   const employeePage = await employeeContext.newPage();
   await qr.signIn(employeePage, employeeEmail, employeePassword);
@@ -572,10 +572,27 @@ test("QR-065.4 acuerdo bilateral aplica una versión exacta y conserva evidencia
     .toEqual(["agreement_accepted", "correction_applied"]);
   await employeePage.getByRole("button", { name: "Historial laboral" }).click();
   const sessionDateLabel = new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${before!.local_work_date}T12:00:00Z`));
-  const correctedCard = employeePage.locator("article:visible").filter({ hasText: sessionDateLabel }).filter({ hasText: "Corrección aplicada · proyección vigente" });
-  await expect(correctedCard).toHaveCount(1);
-  await expect(correctedCard.getByText("Movimientos originales", { exact: true })).toBeVisible();
-  await expect(correctedCard.getByText("Proyección laboral aplicada", { exact: true })).toBeVisible();
+  const originalSession = beforePayload.items.find((item) => item.id !== sessionId && !item.correctionApplied);
+  expect(originalSession, "fixture includes an original attendance session").toBeTruthy();
+  const verifyWorkDateCards = async (historyPage: import("@playwright/test").Page) => {
+    const correctedCard = historyPage.locator(`[data-session-id="${sessionId}"]`);
+    await expect(correctedCard.locator("h4")).toHaveText(sessionDateLabel);
+    await expect(correctedCard.getByText("Corrección aplicada · proyección vigente")).toBeVisible();
+    await expect(correctedCard.getByText("Movimientos originales", { exact: true })).toBeVisible();
+    await expect(correctedCard.getByText("Proyección laboral aplicada", { exact: true })).toBeVisible();
+    const originalCard = historyPage.locator(`[data-session-id="${originalSession!.id}"]`);
+    const originalDateLabel = new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${originalSession!.local_work_date}T12:00:00Z`));
+    await expect(originalCard.locator("h4")).toHaveText(originalDateLabel);
+  };
+  await verifyWorkDateCards(employeePage);
+  const alternateTimezoneContext = await browser.newContext({ timezoneId: "Pacific/Kiritimati" });
+  await qr.guardBrowserOrigins(alternateTimezoneContext);
+  const alternateTimezonePage = await alternateTimezoneContext.newPage();
+  await qr.signIn(alternateTimezonePage, employeeEmail, employeePassword);
+  await expect(alternateTimezonePage).toHaveURL(/\/mi-qr(?:\?|$)/);
+  await alternateTimezonePage.getByRole("button", { name: "Historial laboral" }).click();
+  await verifyWorkDateCards(alternateTimezonePage);
+  await alternateTimezoneContext.close();
   const pdf = await employeePage.request.get(new URL("/api/employee/history/export?format=pdf&period=historical", qr.baseUrl).toString());
   expect(pdf.status()).toBe(200);
   expect((await pdf.body()).subarray(0, 4).toString("ascii")).toBe("%PDF");
