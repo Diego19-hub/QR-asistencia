@@ -243,6 +243,12 @@ export async function launchServerActionBrowser(appUrl) {
       assert.equal(result, true, "browser activated a rendered control");
     }
     async function clickButtonText(text) {
+      // At the default headless width the admin sidebar is behind its drawer.
+      // Open it through the same visible control used by the user before logout.
+      if (text === "Cerrar sesión" && await evaluate(`location.pathname.startsWith('/admin') && ![...document.querySelectorAll('button')].some(button => button.getClientRects().length > 0 && button.innerText.trim().includes('Cerrar sesión')) && document.querySelector('button[aria-controls="admin-navigation-drawer"]')?.getClientRects().length > 0`)) {
+        await click('button[aria-controls="admin-navigation-drawer"]');
+        await waitFor(`document.querySelector('#admin-navigation-drawer button[type="submit"]')?.getClientRects().length > 0`, "admin navigation drawer did not expose its logout control");
+      }
       const result = await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find((item) => item.getClientRects().length > 0 && (item.getAttribute('aria-label') === ${JSON.stringify(text)} || item.innerText.trim().includes(${JSON.stringify(text)}))); if (!(button instanceof HTMLButtonElement)) return false; button.disabled = false; button.click(); return true; })()`);
       if (result !== true) {
         const diagnostics = await getDiagnostics();

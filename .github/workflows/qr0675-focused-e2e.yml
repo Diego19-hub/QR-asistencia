@@ -59,13 +59,15 @@ jobs:
             whatsapp-invitation) npm run test:e2e:whatsapp-invitation:local ;;
             credential-diagnostics)
               set +e
+              node --experimental-strip-types --test tests/qr070-navigation.browser.test.mjs
+              navigation_status=$?
               npm run test:employee-credential-recovery:local
               recovery_status=$?
               npm run test:e2e:employee-credential-export:local
               export_status=$?
               set -e
-              if [[ "$recovery_status" -ne 0 || "$export_status" -ne 0 ]]; then
-                echo "Credential diagnostics failed (Server Actions/recovery=$recovery_status, QR export=$export_status)." >&2
+              if [[ "$navigation_status" -ne 0 || "$recovery_status" -ne 0 || "$export_status" -ne 0 ]]; then
+                echo "Credential diagnostics failed (navigation=$navigation_status, Server Actions/recovery=$recovery_status, QR export=$export_status)." >&2
                 exit 1
               fi
               ;;
