@@ -13,6 +13,7 @@ on:
           - attendance-notification-mechanisms
           - correction-agreements
           - whatsapp-invitation
+          - credential-diagnostics
           - all-focused
           - all-e2e
 
@@ -48,6 +49,7 @@ jobs:
           RUNNER_TEMP: ${{ runner.temp }}
           QR066_EVIDENCE_DIR: ${{ runner.temp }}/qr066-evidence
           QR058_RESPONSIVE_EVIDENCE_DIR: ${{ runner.temp }}/qr066-evidence/responsive
+          QR070_DIAGNOSTICS_DIR: ${{ runner.temp }}/qr070-credential-diagnostics
           FOCUSED_SUITE: ${{ inputs.suite || 'all-focused' }}
         run: |
           case "$FOCUSED_SUITE" in
@@ -55,6 +57,18 @@ jobs:
             attendance-notification-mechanisms) npm run test:e2e:list:notification-mechanisms:local && npm run test:e2e:attendance-notification-mechanisms:local ;;
             correction-agreements) npm run test:e2e:attendance-correction-agreements:local ;;
             whatsapp-invitation) npm run test:e2e:whatsapp-invitation:local ;;
+            credential-diagnostics)
+              set +e
+              npm run test:employee-credential-recovery:local
+              recovery_status=$?
+              npm run test:e2e:employee-credential-export:local
+              export_status=$?
+              set -e
+              if [[ "$recovery_status" -ne 0 || "$export_status" -ne 0 ]]; then
+                echo "Credential diagnostics failed (Server Actions/recovery=$recovery_status, QR export=$export_status)." >&2
+                exit 1
+              fi
+              ;;
             all-focused)
               npm run test:e2e:list:notification-mechanisms:local && \
                 npm run test:e2e:attendance-notification-mechanisms:local && \
@@ -79,5 +93,13 @@ jobs:
         with:
           name: qr0675-focused-e2e-evidence-${{ github.run_id }}
           path: ${{ runner.temp }}/qr066-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload sanitized QR-070 DOM and browser diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qr070-credential-diagnostics-${{ github.run_id }}
+          path: ${{ runner.temp }}/qr070-credential-diagnostics/
           if-no-files-found: ignore
           retention-days: 7

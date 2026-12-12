@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import net from "node:net";
+import { sanitizeQr070Text } from "./helpers/qr070-diagnostics.mjs";
 
 const chromeCandidates = [
   process.env.QR004_CHROME_BIN,
@@ -152,13 +153,40 @@ export async function launchServerActionBrowser(appUrl) {
     await page.call("Page.enable");
     await page.call("Runtime.enable");
     await page.call("Network.enable");
+    await page.call("Log.enable");
+    const browserErrors = [];
+    const recordBrowserError = (kind, name, message) => {
+      if (browserErrors.length >= 20) return;
+      browserErrors.push({ kind, name: sanitizeQr070Text(name), message: sanitizeQr070Text(message) });
+    };
+    page.on("Runtime.exceptionThrown", (event) => {
+      const exception = event.exceptionDetails?.exception;
+      recordBrowserError("exception", exception?.className ?? "JavaScriptError", exception?.description ?? event.exceptionDetails?.text);
+    });
+    page.on("Log.entryAdded", ({ entry }) => {
+      if (entry.level === "error") recordBrowserError("console", entry.source ?? "browser", entry.text);
+    });
     const origin = new URL(appUrl).origin;
     assert.equal(origin, appUrl.replace(/\/$/, ""), "the browser target uses only the local application origin");
 
     async function evaluate(expression) {
       const result = await page.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true });
-      if (result.exceptionDetails) throw new Error("Local browser evaluation failed while interacting with a rendered form");
+      if (result.exceptionDetails) {
+        const exception = result.exceptionDetails.exception;
+        const name = exception?.className ?? "JavaScriptError";
+        const message = exception?.description?.split("\n")[0] ?? result.exceptionDetails.text;
+        throw new Error(`Local browser evaluation failed (${sanitizeQr070Text(name)}): ${sanitizeQr070Text(message)}`);
+      }
       return result.result?.value;
+    }
+    async function credentialNavigationSnapshot() {
+      return evaluate(`(() => ({ path: location.pathname, navs: [...document.querySelectorAll('nav')].map(nav => ({ label: nav.getAttribute('aria-label'), visible: nav.getClientRects().length > 0, buttons: [...nav.querySelectorAll('button')].map(button => ({ accessibleName: button.getAttribute('aria-label') || button.innerText.trim(), ariaLabel: button.getAttribute('aria-label'), text: button.innerText.trim(), visible: button.getClientRects().length > 0, disabled: button.disabled })) })) }))()`);
+    }
+    async function getDiagnostics() {
+      let navigation;
+      try { navigation = await credentialNavigationSnapshot(); }
+      catch (error) { navigation = { captureError: sanitizeQr070Text(error instanceof Error ? error.message : "snapshot failed") }; }
+      return { navigation, browserErrors: [...browserErrors] };
     }
     async function waitFor(expression, message, timeout = 15_000) {
       const until = Date.now() + timeout;
@@ -215,8 +243,11 @@ export async function launchServerActionBrowser(appUrl) {
       assert.equal(result, true, "browser activated a rendered control");
     }
     async function clickButtonText(text) {
-      const result = await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find((item) => item.getClientRects().length > 0 && (item.getAttribute('aria-label') === ${JSON.stringify(text)} || item.innerText.trim().includes(${JSON.stringify(text)}))); if (!(button instanceof HTMLButtonElement)) throw new Error('rendered button missing'); button.disabled = false; button.click(); return true; })()`);
-      assert.equal(result, true, "browser activated a rendered button");
+      const result = await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find((item) => item.getClientRects().length > 0 && (item.getAttribute('aria-label') === ${JSON.stringify(text)} || item.innerText.trim().includes(${JSON.stringify(text)}))); if (!(button instanceof HTMLButtonElement)) return false; button.disabled = false; button.click(); return true; })()`);
+      if (result !== true) {
+        const diagnostics = await getDiagnostics();
+        throw new Error(`Rendered button missing; sanitized browser diagnostics: ${JSON.stringify(diagnostics)}`);
+      }
     }
     async function bodyText() { return evaluate("document.body.innerText"); }
     async function getCookies() {
@@ -235,7 +266,7 @@ export async function launchServerActionBrowser(appUrl) {
       return evaluate(`fetch(${JSON.stringify(targetUrl.pathname + targetUrl.search)}, { cache: 'no-store' }).then(async r => ({ status: r.status, body: await r.json() }))`);
     }
     return {
-      navigate, runForm, click, clickButtonText, waitForPath, bodyText, getCookies, clearCookies, waitForActiveMembership, fetchJson,
+      navigate, runForm, click, clickButtonText, waitForPath, bodyText, getCookies, clearCookies, waitForActiveMembership, fetchJson, getDiagnostics,
       evaluate,
       currentUrl: () => evaluate("location.href"),
       close: async () => {

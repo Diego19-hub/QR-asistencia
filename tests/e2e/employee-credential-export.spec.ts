@@ -2,8 +2,48 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures/qr005-test";
+import { sanitizeQr070Text, writeQr070Diagnostic } from "../helpers/qr070-diagnostics.mjs";
 
 const zxingBrowserBundle = resolve(process.cwd(), "node_modules/@zxing/browser/umd/zxing-browser.min.js");
+const browserErrors = new WeakMap<Page, string[]>();
+
+test.afterEach(async ({ page }, testInfo) => {
+  const directory = process.env.QR070_DIAGNOSTICS_DIR;
+  if (!directory) return;
+  let navigation;
+  try {
+    navigation = await page.locator("nav").evaluateAll((navs) => navs.map((nav) => ({
+      role: "navigation",
+      accessibleName: nav.getAttribute("aria-label") ?? "",
+      visible: nav.getClientRects().length > 0 && getComputedStyle(nav).display !== "none",
+      buttons: [...nav.querySelectorAll("button")].map((button) => {
+        const ariaLabel = button.getAttribute("aria-label");
+        const text = (button.innerText ?? "").replace(/\s+/g, " ").trim();
+        return {
+          role: "button",
+          accessibleName: ariaLabel || text,
+          ariaLabel,
+          text,
+          visible: button.getClientRects().length > 0 && getComputedStyle(button).display !== "none",
+          disabled: button.disabled,
+        };
+      }),
+    })));
+  } catch (error) {
+    navigation = { captureError: sanitizeQr070Text(error instanceof Error ? error.message : "DOM snapshot unavailable") };
+  }
+  await writeQr070Diagnostic(directory, "credential-export.json", {
+    scenario: "employee credential QR export",
+    status: testInfo.status,
+    effectiveRetries: testInfo.project.retries,
+    navigation: Array.isArray(navigation) ? navigation.map((nav) => ({
+      ...nav,
+      accessibleName: sanitizeQr070Text(nav.accessibleName),
+      buttons: nav.buttons.map((button) => ({ ...button, accessibleName: sanitizeQr070Text(button.accessibleName), ariaLabel: button.ariaLabel ? sanitizeQr070Text(button.ariaLabel) : null, text: sanitizeQr070Text(button.text) })),
+    })) : navigation,
+    browserErrors: browserErrors.get(page) ?? [],
+  });
+});
 
 async function decodeDataUrl(page: Page, dataUrl: string) {
   const hasDecoder = await page.evaluate(() => Boolean((window as Window & { ZXingBrowser?: { BrowserQRCodeReader?: unknown } }).ZXingBrowser?.BrowserQRCodeReader));
@@ -49,7 +89,14 @@ async function openCredentialTab(page: Page) {
   await tab.click();
 }
 
-test("credencial QR descarga PNG y PDF decodificables, imprime y bloquea exportar tras revocación", async ({ browser, page, qr }) => {
+test("credencial QR descarga PNG y PDF decodificables, imprime y bloquea exportar tras revocación", async ({ browser, page, qr }, testInfo) => {
+  if (process.env.QR0679_STRICT_E2E === "1") expect(testInfo.project.retries).toBe(0);
+  const errors: string[] = [];
+  browserErrors.set(page, errors);
+  page.on("pageerror", (error) => errors.push(sanitizeQr070Text(error.message)));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(sanitizeQr070Text(message.text()));
+  });
   const downloads: string[] = [];
   await page.context().addInitScript(() => {
     window.print = () => { document.documentElement.dataset.qrPrintInvoked = "true"; };

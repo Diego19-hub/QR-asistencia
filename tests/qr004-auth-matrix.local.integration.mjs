@@ -14,6 +14,7 @@ import pg from "pg";
 import { launchServerActionBrowser } from "./qr004-server-actions.browser.mjs";
 import { collectDockerPublishedPorts, startWithSupabasePortRetries } from "./supabase-port-retry.mjs";
 import { assertQr005FixtureContract, QR005_BASE_ONLY_GREP_INVERT } from "./qr005-fixture-contract.mjs";
+import { writeQr070Diagnostic } from "./helpers/qr070-diagnostics.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const cli = join(root, "node_modules/.bin/supabase");
@@ -1857,6 +1858,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}),
       ...(process.env.CI ? { CI: process.env.CI } : {}),
       ...(process.env.QR0679_STRICT_E2E === "1" ? { QR0679_STRICT_E2E: "1" } : {}),
+      ...(process.env.QR070_DIAGNOSTICS_DIR ? { QR070_DIAGNOSTICS_DIR: process.env.QR070_DIAGNOSTICS_DIR } : {}),
       ...(process.env.QR004_CHROME_BIN ? { QR004_CHROME_BIN: process.env.QR004_CHROME_BIN } : {}),
       ...(process.env.QR004_CHROME_NO_SANDBOX === "1" ? { QR004_CHROME_NO_SANDBOX: "1" } : {}),
       ...(process.env.QR058_RESPONSIVE_EVIDENCE_DIR ? { QR058_RESPONSIVE_EVIDENCE_DIR: process.env.QR058_RESPONSIVE_EVIDENCE_DIR } : {}),
@@ -5537,6 +5539,20 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
 } catch (error) {
   primaryError = error;
 } finally {
+  if (process.env.QR070_DIAGNOSTICS_DIR && actionBrowser?.getDiagnostics) {
+    try {
+      const diagnostics = await actionBrowser.getDiagnostics();
+      await writeQr070Diagnostic(process.env.QR070_DIAGNOSTICS_DIR, "server-actions.json", {
+        scenario: "employee credential Server Actions and recovery",
+        result: primaryError ? "failed" : "passed",
+        navigation: diagnostics.navigation,
+        browserErrors: diagnostics.browserErrors,
+      });
+      process.stdout.write("Saved sanitized QR-070 Server Actions browser diagnostics before browser cleanup.\n");
+    } catch (error) {
+      process.stderr.write(`Could not save sanitized QR-070 Server Actions diagnostics (${error?.name ?? "unknown"}).\n`);
+    }
+  }
   if (primaryError && supabaseStartSucceeded) await captureSupabaseDiagnostics(primaryError.message);
   try { await qrSecondBrowser?.close(); } catch (error) { cleanupErrors.push(error); }
   try { await actionBrowser?.close(); } catch (error) { cleanupErrors.push(error); }

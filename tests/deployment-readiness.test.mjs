@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { sanitizeQr070Text } from "./helpers/qr070-diagnostics.mjs";
 
 const healthModule = await import("../src/app/api/healthz/route.ts");
 
@@ -20,6 +21,29 @@ test("CI validation tiers keep focused E2E manual and the integral release gate 
   assert.match(publish, /workflow_run\.head_branch == 'main'/);
   assert.match(publish, /workflow_run\.event == 'push'/);
   for (const tier of ["Rápida", "Focalizada", "Integral"]) assert.match(docs, new RegExp(`\\*\\*${tier}:\\*\\*`));
+});
+
+test("manual QR-070 diagnostics run only credential recovery/export with strict retries and a sanitized artifact", async () => {
+  const workflow = await readFile(new URL("../.github/workflows/qr0675-focused-e2e.yml", import.meta.url), "utf8");
+  const recovery = workflow.indexOf("npm run test:employee-credential-recovery:local");
+  const exportTest = workflow.indexOf("npm run test:e2e:employee-credential-export:local");
+  const diagnosticsCase = workflow.split("credential-diagnostics)")[1]?.split(";;")[0] ?? "";
+  assert.match(workflow, /- credential-diagnostics/);
+  assert.ok(recovery > 0 && exportTest > recovery, "workflow runs server-action/recovery before the export E2E");
+  assert.deepEqual([...diagnosticsCase.matchAll(/npm run ([^\s]+)/g)].map((match) => match[1]), [
+    "test:employee-credential-recovery:local",
+    "test:e2e:employee-credential-export:local",
+  ], "diagnostic choice runs only the requested credential scenarios");
+  assert.match(workflow, /QR0679_STRICT_E2E:\s*"1"/);
+  assert.match(workflow, /QR070_DIAGNOSTICS_DIR:/);
+  assert.match(workflow, /Upload sanitized QR-070 DOM and browser diagnostics[\s\S]*?if: always\(\)/);
+  const sanitized = sanitizeQr070Text("https://local.invalid/path?token_hash=secret employee@example.invalid eyJabc.def.ghi 12345678-1234-4234-8234-123456789abc");
+  assert.doesNotMatch(sanitized, /local\.invalid|employee@example\.invalid|eyJabc|12345678|secret/);
+  const spec = await readFile(new URL("../tests/e2e/employee-credential-export.spec.ts", import.meta.url), "utf8");
+  assert.match(spec, /testInfo\.project\.retries\)\.toBe\(0\)/);
+  const serverBrowser = await readFile(new URL("../tests/qr004-server-actions.browser.mjs", import.meta.url), "utf8");
+  assert.match(serverBrowser, /Runtime\.exceptionThrown/);
+  assert.match(serverBrowser, /credentialNavigationSnapshot/);
 });
 
 test("healthz returns only a cache-disabled liveness status", async () => {
