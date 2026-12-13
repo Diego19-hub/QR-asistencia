@@ -61,3 +61,15 @@ test("effective-time summary accounts for multiple nonworking breaks and overnig
   assert.equal(durationLabel(540), "9 h 00 min");
   assert.equal(effectiveMinutes([{ ...events[0] }, { ...events[1], occurred_at: events[0].occurred_at }], []), null);
 });
+
+test("effective-time summary truncates only after accumulating sub-minute unpaid breaks", () => {
+  const events = [
+    { event_type: "clock_in", occurred_at: "2026-12-09T09:00:00Z" },
+    { event_type: "clock_out", occurred_at: "2026-12-09T17:00:00Z" },
+  ];
+  const breaks = [
+    { started_at: "2026-12-09T10:00:00Z", ended_at: "2026-12-09T10:00:20Z", counts_as_work: false },
+    { started_at: "2026-12-09T11:00:00Z", ended_at: "2026-12-09T11:00:20Z", counts_as_work: false },
+  ];
+  assert.equal(effectiveMinutes(events, breaks), 479);
+});

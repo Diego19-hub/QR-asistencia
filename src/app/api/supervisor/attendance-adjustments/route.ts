@@ -98,6 +98,7 @@ export async function POST(request: Request) {
       p_reason: requestData.reason, p_proposed_events: requestData.proposedEvents, p_evidence_summary: requestData.evidenceSummary ?? null, p_request_id: requestData.requestId,
     });
     if (error?.code === "42501") return responseError("adjustment_scope_forbidden", "El empleado, fecha o sucursal están fuera de tu alcance autorizado.", 403);
+    if (error?.message === "correction_proposal_no_effective_changes") return responseError("adjustment_no_effective_change", "La propuesta no cambia los movimientos de la jornada vigente.", 409);
     if (["23505", "23P01", "23514", "40001"].includes(error?.code ?? "")) return responseError("adjustment_conflict", "La jornada tiene evidencia, una solicitud pendiente o un conflicto que debe revisarse.", 409);
     if (error?.code === "22023") return responseError("invalid_adjustment", "La secuencia, fecha u horario propuestos no son válidos.", 400);
     if (error || !data || typeof data !== "object") return responseError("adjustment_create_failed", "No fue posible registrar la propuesta.", 503);
@@ -122,6 +123,7 @@ export async function POST(request: Request) {
     proposed_events: requestData.proposedEvents, client_request_id: requestData.requestId,
   }).select("id,session_id,status,impact_classification,impact_reasons,impact_rules_version,evidence_captured_at,created_at,proposal_version,proposal_hash,proposer_party").single();
   if (error?.code === "42501") return responseError("adjustment_scope_forbidden", "La jornada está fuera de tu alcance o el permiso se revocó.", 403);
+  if (error?.message === "correction_proposal_no_effective_changes") return responseError("adjustment_no_effective_change", "La propuesta no cambia los movimientos de la jornada vigente.", 409);
   if (["23505", "40001", "23514"].includes(error?.code ?? "")) return responseError("adjustment_conflict", "La jornada ya tiene una solicitud o un conflicto que debe revisarse.", 409);
   if (error?.code === "22023") return responseError("invalid_adjustment", "El motivo o los movimientos no cumplen las reglas de corrección.", 400);
   if (error || !data) return responseError("adjustment_create_failed", "No fue posible registrar la propuesta.", 503);

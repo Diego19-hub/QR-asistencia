@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { calculateCorrectionClockOut, correctionBreakMinutes } from "../src/lib/attendance/correction-local-time.ts";
-import { correctionEffectiveMinutes, correctionScheduleEvents, mergeCorrectionScheduleReference, switchCorrectionPreparationMode } from "../src/lib/attendance/correction-preparation.ts";
+import { calculateCorrectionClockOut, correctionBreakMinutes, localDateTimeCandidates } from "../src/lib/attendance/correction-local-time.ts";
+import { correctionClockOutDateAfterTimeEdit, correctionEffectiveMinutes, correctionScheduleEvents, mergeCorrectionScheduleReference, switchCorrectionPreparationMode } from "../src/lib/attendance/correction-preparation.ts";
 import { prepareCorrectionScenarioEvents } from "../src/lib/attendance/correction-scenarios.ts";
 
 const weekdayReference = {
@@ -132,4 +132,104 @@ test("una propuesta sin evidencia original prepara entrada y salida editables en
       assert.equal(switched.events.find((event) => event.event_type === "clock_out")?.occurred_at, "");
     }
   }
+});
+
+test("SQL parity: accumulate break seconds before truncating the effective minutes", () => {
+  const events = [
+    { event_type: "clock_in", occurred_at: "2026-12-12T09:00:00Z" },
+    { event_type: "break_start", occurred_at: "2026-12-12T10:00:00Z" },
+    { event_type: "break_end", occurred_at: "2026-12-12T10:00:20Z" },
+    { event_type: "break_start", occurred_at: "2026-12-12T11:00:00Z" },
+    { event_type: "break_end", occurred_at: "2026-12-12T11:00:20Z" },
+    { event_type: "clock_out", occurred_at: "2026-12-12T17:00:00Z" },
+  ];
+  assert.equal(correctionEffectiveMinutes(events), 479);
+  assert.equal(correctionBreakMinutes(events), 0);
+  const original = structuredClone(events);
+  assert.equal(correctionEffectiveMinutes(events.map(event => ({ ...event, counts_as_work: true }))), 480);
+  assert.deepEqual(events, original);
+});
+
+test("original long evidence stays intact while corrected, declared and night proposals use their own instants", () => {
+  const original = [
+    { event_type: "clock_in", occurred_at: "2026-12-11T09:00:00Z" },
+    { event_type: "clock_out", occurred_at: "2026-12-12T19:00:00Z" },
+  ];
+  const snapshot = structuredClone(original);
+  assert.equal(correctionEffectiveMinutes(original), 2040);
+  const corrected = original.map(event => ({ ...event, occurred_at: event.event_type === "clock_out" ? "2026-12-11T19:00:00Z" : event.occurred_at }));
+  assert.equal(correctionEffectiveMinutes(corrected), 600);
+  const declared = corrected.map(event => ({ ...event }));
+  assert.equal(correctionEffectiveMinutes(declared), 600);
+  const night = [
+    { event_type: "clock_in", occurred_at: "2026-12-11T22:00:00Z" },
+    { event_type: "clock_out", occurred_at: "2026-12-12T06:00:00Z" },
+  ];
+  assert.equal(correctionEffectiveMinutes(night), 480);
+  assert.deepEqual(original, snapshot);
+});
+
+test("editing a stale over-24-hour clock-out replaces its date while preserving ordinary and overnight dates", () => {
+  const timezone = "America/Mexico_City";
+  const entry = "2026-12-11T15:00:00.000Z"; // 09:00 local
+  const staleExit = "2026-12-12T21:00:00.000Z"; // 15:00 local, 30 hours after entry
+  assert.equal(correctionClockOutDateAfterTimeEdit(entry, staleExit, "17:00", timezone), "2026-12-11");
+
+  const ordinaryExit = "2026-12-11T23:00:00.000Z"; // 17:00 local, same work date
+  assert.equal(correctionClockOutDateAfterTimeEdit(entry, ordinaryExit, "18:00", timezone), null);
+
+  const nightEntry = "2026-12-12T04:00:00.000Z"; // 22:00 local
+  const nightExit = "2026-12-12T12:00:00.000Z"; // 06:00 next day, 8 hours
+  assert.equal(correctionClockOutDateAfterTimeEdit(nightEntry, nightExit, "05:30", timezone), null);
+
+  const staleNightExit = "2026-12-13T12:00:00.000Z"; // 06:00 two days later
+  assert.equal(correctionClockOutDateAfterTimeEdit(nightEntry, staleNightExit, "06:00", timezone), "2026-12-12");
+});
+
+test("successive correction timelines replace the current projection without changing raw evidence", () => {
+  const original = [
+    { event_type: "clock_in", occurred_at: "2026-12-11T15:00:00.000Z" },
+    { event_type: "clock_out", occurred_at: "2026-12-12T21:00:00.000Z" },
+  ];
+  const evidence = structuredClone(original);
+  const versionOne = [original[0], { event_type: "clock_out", occurred_at: "2026-12-11T23:00:00.000Z" }];
+  const versionTwo = [original[0], { event_type: "clock_out", occurred_at: "2026-12-12T00:00:00.000Z" }];
+
+  assert.equal(correctionEffectiveMinutes(original), 1800);
+  assert.equal(correctionEffectiveMinutes(versionOne), 480);
+  assert.equal(correctionEffectiveMinutes(versionTwo), 540);
+  assert.notEqual(correctionEffectiveMinutes(versionTwo), correctionEffectiveMinutes(versionOne) + 540);
+  assert.deepEqual(original, evidence);
+
+  const overnightOne = [
+    { event_type: "clock_in", occurred_at: "2026-12-11T04:00:00.000Z" },
+    { event_type: "clock_out", occurred_at: "2026-12-11T12:00:00.000Z" },
+  ];
+  const overnightTwo = [overnightOne[0], { event_type: "clock_out", occurred_at: "2026-12-11T12:30:00.000Z" }];
+  assert.equal(correctionEffectiveMinutes(overnightOne), 480);
+  assert.equal(correctionEffectiveMinutes(overnightTwo), 510);
+});
+
+test("the editor can prepare an 8-hour replacement from 30 h 40 min without hiding overtime against a 5-hour schedule", () => {
+  const timezone = "America/Mexico_City";
+  const original = [
+    { event_type: "clock_in", occurred_at: "2026-12-05T15:00:00.000Z" }, // 09:00 local
+    { event_type: "break_start", occurred_at: "2026-12-05T19:00:00.000Z", counts_as_work: false }, // 13:00
+    { event_type: "break_end", occurred_at: "2026-12-05T20:00:00.000Z", counts_as_work: false }, // 14:00
+    { event_type: "clock_out", occurred_at: "2026-12-06T21:40:00.000Z" }, // 15:40 next day
+  ];
+  const originalEvidence = structuredClone(original);
+  assert.equal(Date.parse(original[3].occurred_at) - Date.parse(original[0].occurred_at), 30 * 60 * 60_000 + 40 * 60_000);
+
+  const correctedDate = correctionClockOutDateAfterTimeEdit(original[0].occurred_at, original[3].occurred_at, "18:00", timezone);
+  assert.equal(correctedDate, "2026-12-05");
+  const correctedExit = localDateTimeCandidates(correctedDate, "18:00", timezone);
+  assert.equal(correctedExit.length, 1);
+  const corrected = original.map((event) => event.event_type === "clock_out" ? { ...event, occurred_at: correctedExit[0].iso } : { ...event });
+  const effectiveMinutes = correctionEffectiveMinutes(corrected);
+  assert.equal(effectiveMinutes, 480);
+
+  assert.equal(Math.max(0, effectiveMinutes - 480), 0, "an applicable 8-hour schedule has no excess");
+  assert.equal(Math.max(0, effectiveMinutes - 300), 180, "a 5-hour schedule retains 3 hours of detected excess");
+  assert.deepEqual(original, originalEvidence, "source evidence remains unchanged after preparing the replacement");
 });

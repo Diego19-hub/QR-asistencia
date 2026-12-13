@@ -76,7 +76,7 @@ export function effectiveMinutes(events: Array<{ event_type: string; occurred_at
     const b = item.ended_at ? Date.parse(item.ended_at) : Number.NaN;
     return item.counts_as_work || !Number.isFinite(a) || !Number.isFinite(b) || b <= a ? total : total + b - a;
   }, 0);
-  return Math.max(0, Math.round((to - from - nonWorkBreaks) / 60_000));
+  return Math.floor(Math.max(0, to - from - nonWorkBreaks) / 60_000);
 }
 
 export function durationLabel(minutes: number | null) {

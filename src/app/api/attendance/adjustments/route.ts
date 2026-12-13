@@ -162,6 +162,7 @@ export async function POST(request: Request) {
       p_request_id: parsed.data.requestId,
     });
     if (error?.code === "42501") return fail("adjustment_scope_forbidden", "El empleado, la sucursal o la fecha están fuera de tu alcance autorizado.", 403);
+    if (error?.message === "correction_proposal_no_effective_changes") return fail("adjustment_no_effective_change", "La propuesta no cambia los movimientos de la jornada vigente.", 409);
     if (["23505", "23P01", "23514", "40001"].includes(error?.code ?? "")) return fail("adjustment_conflict", "La jornada tiene registros, una solicitud pendiente o un conflicto que debe revisarse.", 409);
     if (error?.code === "22023") return fail("invalid_adjustment_request", "La secuencia, fecha u horario de los movimientos propuestos no es válida.", 400);
     if (error || !data || typeof data !== "object") return fail("adjustment_create_failed", "No fue posible registrar la solicitud.", 503);
@@ -194,6 +195,7 @@ export async function POST(request: Request) {
     client_request_id: requestId,
   }).select("id,status,impact_classification,impact_reasons,impact_rules_version,evidence_captured_at,created_at,proposal_version,proposal_hash,proposer_party,based_on_resolution_id").single();
   if (error?.code === "42501") return fail("adjustment_scope_forbidden", "La jornada está fuera de tu alcance autorizado.", 403);
+  if (error?.message === "correction_proposal_no_effective_changes") return fail("adjustment_no_effective_change", "La propuesta no cambia los movimientos de la jornada vigente.", 409);
   if (error?.code === "22023") return fail("invalid_adjustment_request", "El motivo o la propuesta no cumplen las reglas de corrección.", 400);
   if (error?.code === "23505") {
     const duplicate = await matchesRequest();

@@ -5,13 +5,14 @@ import { BrowserQRCodeReader, type IScannerControls } from "@zxing/browser";
 import { Camera, CameraOff, CheckCircle2, CircleAlert, Clock3, LoaderCircle, RotateCcw, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { isCurrentContextRequest } from "@/lib/http/request-origin";
+import { staleSessionClockOutConfirmation, type OpenSessionWarning } from "@/lib/attendance/open-session-confirmation";
 
 type Branch = { id: string; name: string; timezone: string };
 type Action = { type: "clock_in" | "break_start" | "break_end" | "clock_out"; label: string };
 type BreakRule = { id: string; code: string; name: string; countsAsWork: boolean };
 type Movement = { employeeName: string; eventType: Action["type"]; occurredAt: string };
 type Context = { companyId: string; companyName: string; supervisorName: string; actorRole: "owner" | "supervisor"; authorized: boolean; requireEmployeePin: boolean; branchId: string | null; branchName: string | null; timezone: string | null; branches: Branch[]; requestStatus: string; recentMovements: Movement[] };
-type Preview = { employeeName: string; allowedActions: Action[]; breakRules: BreakRule[]; openSessionWarning?: { workDate: string; scheduledEndAt: string | null; scheduleVerified: boolean } | null };
+type Preview = { employeeName: string; allowedActions: Action[]; breakRules: BreakRule[]; openSessionWarning?: OpenSessionWarning | null };
 type Success = { employeeName: string; eventType: Action["type"]; occurredAt: string; duplicate?: boolean };
 type ContextLoadState = "loading" | "loaded" | "error";
 const MAX_AUTOMATIC_CONTEXT_FAILURES = 3;
@@ -303,6 +304,8 @@ export function MobileScanner() {
   async function confirmMovement() {
     if (!context || !preview || !selectedAction) return;
     if (selectedAction === "break_start" && !breakRuleId) { setError("Selecciona la regla que corresponde a este descanso."); return; }
+    if (selectedAction === "clock_out" && preview.openSessionWarning
+      && !window.confirm(staleSessionClockOutConfirmation(preview.openSessionWarning))) return;
     if (!idempotencyRef.current) idempotencyRef.current = crypto.randomUUID();
     setBusy(true); setError("");
     try {

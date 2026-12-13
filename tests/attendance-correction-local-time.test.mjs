@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { calculateCorrectionClockOut, correctionBreakMinutes, correctionProposedBreakMinutes, localDateTimeAfterMinutes, localDateTimeCandidates, localDateTimeParts, mergeCorrectionBreaks, orderCorrectionEvents } from "../src/lib/attendance/correction-local-time.ts";
+import { calculateCorrectionClockOut, correctionBreakMinutes, correctionOriginalBreakMinutes, correctionProposedBreakMinutes, correctionTotalBreakMinutes, localDateTimeAfterMinutes, localDateTimeCandidates, localDateTimeParts, mergeCorrectionBreaks, orderCorrectionEvents } from "../src/lib/attendance/correction-local-time.ts";
 
 test("convierte la hora en la zona laboral y no en la zona del navegador", () => {
   const [candidate] = localDateTimeCandidates("2026-12-07", "09:25", "America/Mexico_City");
@@ -58,4 +58,19 @@ test("reordena cronológicamente la propuesta cuando se editan horas existentes"
   const outOfOrder = [events[3], events[1], events[0], events[2]];
   assert.deepEqual(orderCorrectionEvents(outOfOrder), events);
   assert.equal(correctionBreakMinutes(orderCorrectionEvents(outOfOrder)), 30);
+});
+
+test("acumula los segundos de descansos antes de truncar los minutos como PostgreSQL", () => {
+  const breaks = [
+    { started_at: "2026-12-12T10:00:00Z", ended_at: "2026-12-12T10:00:20Z", counts_as_work: false },
+    { started_at: "2026-12-12T11:00:00Z", ended_at: "2026-12-12T11:00:20Z", counts_as_work: false },
+  ];
+  assert.equal(correctionBreakMinutes([
+    { event_type: "break_start", occurred_at: breaks[0].started_at },
+    { event_type: "break_end", occurred_at: breaks[0].ended_at },
+    { event_type: "break_start", occurred_at: breaks[1].started_at },
+    { event_type: "break_end", occurred_at: breaks[1].ended_at },
+  ]), 0);
+  assert.equal(correctionTotalBreakMinutes(breaks), 0);
+  assert.equal(correctionOriginalBreakMinutes(breaks), 0);
 });

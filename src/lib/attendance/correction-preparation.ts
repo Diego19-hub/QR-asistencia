@@ -1,8 +1,22 @@
-import { correctionBreakMinutes, localDateTimeCandidates, orderCorrectionEvents, type CorrectionEvent } from "./correction-local-time.ts";
+import { correctionBreakMilliseconds, localDateTimeCandidates, localDateTimeParts, orderCorrectionEvents, type CorrectionEvent } from "./correction-local-time.ts";
 
 export type CorrectionPreparationMode = "usual_schedule" | "worked_hours" | "custom";
 export function switchCorrectionPreparationMode(events: CorrectionEvent[], mode: CorrectionPreparationMode) {
   return { mode, events };
+}
+
+/** Reanchors an edited clock-out time only when its current date leaves the shift over 24 hours. */
+export function correctionClockOutDateAfterTimeEdit(clockIn: string, clockOut: string, editedTime: string, timezone: string): string | null {
+  const start = Date.parse(clockIn);
+  const end = Date.parse(clockOut);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end - start <= 24 * 60 * 60_000 || !/^\d{2}:\d{2}$/.test(editedTime)) return null;
+  try {
+    const entry = localDateTimeParts(clockIn, timezone);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(entry.date) || !localDateTimeCandidates(entry.date, editedTime, timezone).length) return null;
+    return editedTime <= entry.time ? offsetDate(entry.date, 1) : entry.date;
+  } catch {
+    return null;
+  }
 }
 
 export type CorrectionScheduleBreak = { start: string; end: string; minutes: number; name: string; countsAsWork: boolean };
@@ -97,5 +111,5 @@ export function correctionEffectiveMinutes(events: CorrectionEvent[]): number | 
   if (!clockIn?.occurred_at || !clockOut?.occurred_at) return null;
   const elapsed = Date.parse(clockOut.occurred_at) - Date.parse(clockIn.occurred_at);
   if (!Number.isFinite(elapsed) || elapsed <= 0) return null;
-  return Math.max(0, Math.round(elapsed / 60_000) - correctionBreakMinutes(events));
+  return Math.floor(Math.max(0, elapsed - correctionBreakMilliseconds(events)) / 60_000);
 }

@@ -1,7 +1,7 @@
 -- Direct DML and effective-privilege checks. Run only through the isolated
 -- tests/qr004-auth-matrix.local.integration.mjs runner.
 BEGIN;
-SELECT plan(197);
+SELECT plan(199);
 
 -- Effective ACL matrix (application actors share PostgreSQL authenticated).
 SELECT ok(NOT has_table_privilege(r,t,p), format('%s lacks %s on %s',r,p,t))
@@ -215,17 +215,26 @@ WITH request AS (
   INSERT INTO public.attendance_adjustments(company_id,session_id,requested_by,reason,proposed_events,
     evidence_captured_at,impact_classification,impact_reasons,impact_rules_version,impact_evidence,impact_classified_at)
   VALUES ('a2100000-0000-4000-8000-000000000001',current_setting('test.impact_session_id')::uuid,(select auth.uid()),
-    'Synthetic neutral request',pg_temp.impact_proposal(current_setting('test.impact_session_id')::uuid,0,0),
+    'Synthetic neutral request',pg_temp.impact_proposal(current_setting('test.impact_session_id')::uuid,-1,-1),
     '2000-01-01T00:00:00Z','perjudicial','["forged"]','client-v99','{"forged":true}','2000-01-01T00:00:00Z')
   RETURNING id
 )
 SELECT set_config('test.impact_neutral_id',(SELECT id::text FROM request),true);
-SELECT is((SELECT impact_classification FROM public.attendance_adjustments WHERE id=current_setting('test.impact_neutral_id')::uuid),'neutral','identical complete event replacement is neutral');
+SELECT is((SELECT impact_classification FROM public.attendance_adjustments WHERE id=current_setting('test.impact_neutral_id')::uuid),'neutral','a changed event timeline with unchanged labor indicators is classified as neutral');
 SELECT ok((SELECT impact_rules_version='qr021-v1' AND impact_reasons<>'["forged"]'::jsonb AND evidence_captured_at>'2000-01-02'::timestamptz
   AND impact_evidence->'original'->>'authorized_overtime_minutes'='30'
   AND impact_evidence->'proposed'->>'authorized_overtime_minutes'='30'
   FROM public.attendance_adjustments WHERE id=current_setting('test.impact_neutral_id')::uuid),'classification, reasons, evidence time, and overtime evidence are server-derived');
 SELECT is((SELECT after_data->>'impact_classification' FROM public.audit_log WHERE entity_table='attendance_adjustments' AND entity_id=current_setting('test.impact_neutral_id')::uuid AND action='INSERT'),'neutral','classification is included in the protected request audit record');
+SELECT throws_ok(format('INSERT INTO public.attendance_adjustments(company_id,session_id,requested_by,reason,proposed_events,
+    evidence_captured_at,impact_classification,impact_reasons,impact_rules_version,impact_evidence,impact_classified_at)
+  VALUES (%L::uuid,current_setting(''test.impact_session_id'')::uuid,(select auth.uid()),%L,pg_temp.impact_proposal(current_setting(''test.impact_session_id'')::uuid,0,0),
+    %L::timestamptz,%L,%L::jsonb,%L,%L::jsonb,%L::timestamptz)',
+  'a2100000-0000-4000-8000-000000000001','Synthetic no-op request','2000-01-01T00:00:00Z','perjudicial','["forged"]','client-v99','{"forged":true}','2000-01-01T00:00:00Z'),
+  '23514','correction_proposal_no_effective_changes','an identical event replacement cannot create an agreement, and rejected input has no side effects');
+SELECT is((SELECT count(*)::integer FROM public.attendance_adjustments WHERE company_id='a2100000-0000-4000-8000-000000000001'
+  AND session_id=current_setting('test.impact_session_id')::uuid AND reason='Synthetic no-op request'),0,
+  'rejected no-op proposal creates no request row');
 WITH request AS (
   INSERT INTO public.attendance_adjustments(company_id,session_id,requested_by,reason,proposed_events)
   VALUES ('a2100000-0000-4000-8000-000000000001',current_setting('test.impact_session_id')::uuid,(select auth.uid()),

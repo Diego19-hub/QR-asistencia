@@ -1,6 +1,6 @@
 -- QR-065.4/.5 bilateral agreement, versioning and projections. Synthetic/local only.
 begin;
-select plan(109);
+select plan(112);
 
 select ok((select application_enabled=true from private.attendance_correction_feature_config where singleton), 'bilateral application is enabled by the QR-067.2 migration');
 select ok(not has_table_privilege('authenticated','private.attendance_correction_feature_config','INSERT,UPDATE,DELETE')
@@ -22,6 +22,13 @@ select ok(has_function_privilege('authenticated','public.respond_to_attendance_c
   and not has_function_privilege('anon','public.respond_to_attendance_correction(uuid,integer,text,text,text,uuid)','EXECUTE')
   and not has_function_privilege('service_role','public.respond_to_attendance_correction(uuid,integer,text,text,text,uuid)','EXECUTE'), 'only authenticated users can invoke the response RPC');
 select ok(not has_function_privilege('authenticated','private.apply_attendance_correction_agreement(uuid)','EXECUTE'), 'internal projection function is not callable by application users');
+select ok(not has_function_privilege('authenticated','private.attendance_correction_timeline_matches(jsonb,jsonb)','EXECUTE')
+  and not has_function_privilege('anon','private.attendance_correction_timeline_matches(jsonb,jsonb)','EXECUTE')
+  and not has_function_privilege('service_role','private.attendance_correction_timeline_matches(jsonb,jsonb)','EXECUTE')
+  and not exists(select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) acl
+    where p.oid='private.attendance_correction_timeline_matches(jsonb,jsonb)'::regprocedure
+      and acl.grantee=0 and acl.privilege_type='EXECUTE'),
+  'timeline comparison helper is not directly callable by authenticated, anon, service_role or PUBLIC');
 
 insert into public.companies(id,name,legal_name) values
  ('c2100000-0000-4000-8000-000000000001','Agreement A','Synthetic tenant A'),
@@ -81,6 +88,7 @@ select pg_temp.seed_final_session('c8200000-0000-4000-8000-000000000001','c21000
 select pg_temp.seed_final_session('c8200000-0000-4000-8000-000000000002','c2100000-0000-4000-8000-000000000001','c4100000-0000-4000-8000-000000000001','c3100000-0000-4000-8000-000000000001',current_date-1,'c8100000-0000-4000-8000-000000000003','c8100000-0000-4000-8000-000000000004',statement_timestamp()-interval '33 hours',statement_timestamp()-interval '25 hours');
 select pg_temp.seed_final_session('c8200000-0000-4000-8000-000000000003','c2100000-0000-4000-8000-000000000001','c4100000-0000-4000-8000-000000000001','c3100000-0000-4000-8000-000000000001',current_date-2,'c8100000-0000-4000-8000-000000000005','c8100000-0000-4000-8000-000000000006',statement_timestamp()-interval '57 hours',statement_timestamp()-interval '49 hours');
 select pg_temp.seed_final_session('c8200000-0000-4000-8000-000000000004','c2100000-0000-4000-8000-000000000002','c4100000-0000-4000-8000-000000000002','c3100000-0000-4000-8000-000000000002',current_date,'c8100000-0000-4000-8000-000000000007','c8100000-0000-4000-8000-000000000008',statement_timestamp()-interval '9 hours',statement_timestamp()-interval '1 hour');
+update public.attendance_sessions set scheduled_minutes=480 where id='c8200000-0000-4000-8000-000000000001';
 -- A pending-review journey and a separately scheduled journey with a missing break
 -- exercise the accepted correction paths without changing their source evidence.
 insert into public.attendance_sessions(id,company_id,employee_id,branch_id,local_work_date,timezone,status,started_at,scheduled_minutes)
@@ -155,6 +163,18 @@ select is((select count(*)::integer from public.attendance_notifications where a
   'application creates one distinct notification when the resolution is inserted');
 reset role;
 select is((select resolution_version from public.attendance_correction_resolutions where adjustment_id=current_setting('test.adjustment_one')::uuid),1,'first accepted agreement creates resolution version one');
+select ok((select presence_minutes=510 and effective_work_minutes=510 and scheduled_minutes=480
+    and schedule_delta_minutes=30 and detected_overtime_minutes=30
+  from public.attendance_session_totals where session_id='c8200000-0000-4000-8000-000000000001'),
+  'bilateral acceptance recalculates presence, effective work, schedule delta and legitimate overtime from the replacement timeline');
+set local role authenticated;
+select set_config('request.jwt.claim.role','authenticated',true);
+select set_config('request.jwt.claim.sub','c5100000-0000-4000-8000-000000000002',true);
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"c5100000-0000-4000-8000-000000000002"}',true);
+select throws_ok($$select public.submit_my_attendance_adjustment('c8200000-0000-4000-8000-000000000001','c9200000-0000-4000-8000-000000000099',
+  'No effective attendance change',(select effective_events from public.attendance_correction_resolutions where adjustment_id=current_setting('test.adjustment_one')::uuid))$$,
+  '23514','correction_proposal_no_effective_changes','an identical current timeline cannot be submitted for bilateral agreement');
+reset role;
 select is((select to_jsonb(s)::text from public.attendance_sessions s where s.id='c8200000-0000-4000-8000-000000000001'),current_setting('test.raw_session'),'application did not rewrite original session row');
 select is((select jsonb_agg(to_jsonb(e) order by e.sequence_no)::text from public.attendance_events e where e.session_id='c8200000-0000-4000-8000-000000000001'),
   (select jsonb_agg(src.event_row order by (src.event_row->>'sequence_no')::integer)::text from agreement_source_events src join public.attendance_events e on e.id=src.id where e.session_id='c8200000-0000-4000-8000-000000000001'),'application preserves every original event');

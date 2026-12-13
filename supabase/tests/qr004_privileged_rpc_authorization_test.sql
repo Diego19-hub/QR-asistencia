@@ -5,8 +5,8 @@ SELECT plan(27);
 -- current isolated schema, including the reviewed scanner auto-authorization RPC.
 -- Attendance and PIN RPCs are inspected here only.
 SELECT is((SELECT count(*)::integer FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
-  WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')),116,
-  'effective application catalog contains 116 SECURITY DEFINER functions including the private bilateral-application pending-reason helper');
+  WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')),117,
+  'effective application catalog contains 117 SECURITY DEFINER functions including the bilateral-application and no-op proposal guards');
 SELECT ok(NOT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE p.prosecdef AND p.prokind='f' AND n.nspname IN ('public','private')
     AND pg_get_userbyid(p.proowner)<>'postgres'),

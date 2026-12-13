@@ -102,12 +102,16 @@ WITH request AS (INSERT INTO public.attendance_adjustments(company_id,session_id
   VALUES ('b2100000-0000-4000-8000-000000000001','b8200000-0000-4000-8000-000000000001',(select auth.uid()),'Synthetic worker dispute correction','[]'::jsonb) RETURNING id)
 SELECT set_config('test.dispute_adjustment_id',(SELECT id::text FROM request),true);
 WITH request AS (INSERT INTO public.attendance_adjustments(company_id,session_id,requested_by,reason,proposed_events)
-  VALUES ('b2100000-0000-4000-8000-000000000001','b8200000-0000-4000-8000-000000000002',(select auth.uid()),'Synthetic other branch correction','[]'::jsonb) RETURNING id)
+  VALUES ('b2100000-0000-4000-8000-000000000001','b8200000-0000-4000-8000-000000000002',(select auth.uid()),'Synthetic other branch correction',
+    jsonb_build_array(jsonb_build_object('event_type','clock_in','occurred_at',to_char(clock_timestamp()-interval '8 hours','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')),
+      jsonb_build_object('event_type','clock_out','occurred_at',to_char(clock_timestamp(),'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))) ) RETURNING id)
 SELECT set_config('test.other_branch_adjustment_id',(SELECT id::text FROM request),true);
 SELECT set_config('request.jwt.claim.sub','b5100000-0000-4000-8000-000000000007',true);
 SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"b5100000-0000-4000-8000-000000000007"}',true);
 WITH request AS (INSERT INTO public.attendance_adjustments(company_id,session_id,requested_by,reason,proposed_events)
-  VALUES ('b2100000-0000-4000-8000-000000000002','b8200000-0000-4000-8000-000000000003',(select auth.uid()),'Synthetic foreign correction','[]'::jsonb) RETURNING id)
+  VALUES ('b2100000-0000-4000-8000-000000000002','b8200000-0000-4000-8000-000000000003',(select auth.uid()),'Synthetic foreign correction',
+    jsonb_build_array(jsonb_build_object('event_type','clock_in','occurred_at',to_char(clock_timestamp()-interval '8 hours','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')),
+      jsonb_build_object('event_type','clock_out','occurred_at',to_char(clock_timestamp(),'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))) ) RETURNING id)
 SELECT set_config('test.foreign_adjustment_id',(SELECT id::text FROM request),true);
 RESET ROLE;
 

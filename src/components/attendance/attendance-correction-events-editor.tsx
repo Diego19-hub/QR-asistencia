@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { calculateCorrectionClockOut, correctionBreakMinutes, correctionProposedBreakMinutes, correctionTotalBreakMinutes, laborOffsetLabel, localDateTimeCandidates, localDateTimeParts, orderCorrectionEvents, type LocalDateTimeCandidate } from "@/lib/attendance/correction-local-time";
 import { prepareCorrectionScenarioEvents, type CorrectionEvent, type CorrectionEventType, type CorrectionScenario } from "@/lib/attendance/correction-scenarios";
-import { correctionEffectiveMinutes, correctionScheduleEvents, mergeCorrectionScheduleReference, switchCorrectionPreparationMode, type CorrectionPreparationMode, type CorrectionScheduleReference } from "@/lib/attendance/correction-preparation";
+import { correctionClockOutDateAfterTimeEdit, correctionEffectiveMinutes, correctionScheduleEvents, mergeCorrectionScheduleReference, switchCorrectionPreparationMode, type CorrectionPreparationMode, type CorrectionScheduleReference } from "@/lib/attendance/correction-preparation";
 export type { CorrectionEvent, CorrectionEventType, CorrectionScenario } from "@/lib/attendance/correction-scenarios";
 
 const scenarioLabels: Record<CorrectionScenario, string> = {
@@ -17,8 +17,8 @@ const scenarioLabels: Record<CorrectionScenario, string> = {
 const eventLabels: Record<CorrectionEventType, string> = { clock_in: "Entrada", break_start: "Inicio del descanso", break_end: "Fin del descanso", clock_out: "Salida" };
 const field = "mt-1 h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-900 shadow-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100";
 const durationLabel = (minutes: number) => `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`;
-function CorrectionEventTimeFields({ event, index, timeZone, workDate, disabled, onChange, onCountsAsWork, onRemove }: {
-  event: CorrectionEvent; index: number; timeZone: string; workDate: string; disabled: boolean;
+function CorrectionEventTimeFields({ event, index, timeZone, workDate, clockInAt, disabled, onChange, onCountsAsWork, onRemove }: {
+  event: CorrectionEvent; index: number; timeZone: string; workDate: string; clockInAt?: string; disabled: boolean;
   onChange: (index: number, occurredAt: string) => void; onCountsAsWork: (index: number, countsAsWork: boolean) => void; onRemove: (index: number) => void;
 }) {
   const initial = (() => {
@@ -28,13 +28,24 @@ function CorrectionEventTimeFields({ event, index, timeZone, workDate, disabled,
   })();
   const [date, setDate] = useState(initial.date);
   const [time, setTime] = useState(initial.time);
+  const [dateEdited, setDateEdited] = useState(false);
+  const [dateAutoAdjusted, setDateAutoAdjusted] = useState(false);
   const [error, setError] = useState("");
   const [candidates, setCandidates] = useState<Array<{ iso: string; offsetMinutes: number }>>([]);
   const isBreak = event.event_type === "break_start" || event.event_type === "break_end";
+  const suggestedClockOutDate = event.event_type === "clock_out" && clockInAt && event.occurred_at
+    ? correctionClockOutDateAfterTimeEdit(clockInAt, event.occurred_at, time, timeZone)
+    : null;
+  const showClockOutDateWarning = dateAutoAdjusted || (!dateEdited && suggestedClockOutDate && suggestedClockOutDate !== date);
 
   function update(fieldName: "date" | "time", value: string) {
-    const nextDate = fieldName === "date" ? value : date;
+    const correctedDate = fieldName === "time" && !dateEdited && event.event_type === "clock_out" && clockInAt && event.occurred_at
+      ? correctionClockOutDateAfterTimeEdit(clockInAt, event.occurred_at, value, timeZone)
+      : null;
+    const nextDate = fieldName === "date" ? value : correctedDate ?? date;
     const nextTime = fieldName === "time" ? value : time;
+    if (fieldName === "date") { setDateEdited(true); setDateAutoAdjusted(false); }
+    else if (correctedDate && correctedDate !== date) setDateAutoAdjusted(true);
     setDate(nextDate); setTime(nextTime); setError(""); setCandidates([]);
     if (!nextDate || !nextTime) { onChange(index, ""); return; }
     const possible = localDateTimeCandidates(nextDate, nextTime, timeZone);
@@ -47,6 +58,7 @@ function CorrectionEventTimeFields({ event, index, timeZone, workDate, disabled,
     <div className="mb-2 flex items-center justify-between gap-2"><span className="text-sm font-bold text-slate-800">{eventLabels[event.event_type]}</span>{isBreak ? <button type="button" disabled={disabled} aria-label={`Quitar ${eventLabels[event.event_type]}`} onClick={() => onRemove(index)} className="inline-flex min-h-10 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-rose-700 disabled:opacity-50"><Trash2 size={14} />Quitar</button> : <span className="text-[11px] text-slate-500">Fecha y hora laboral</span>}</div>
     <div className="grid grid-cols-2 gap-2"><label className="text-xs font-medium text-slate-600">Fecha<input disabled={disabled} aria-label={`Fecha de ${eventLabels[event.event_type]}`} type="date" value={date} onChange={(change) => update("date", change.target.value)} className={field} /></label><label className="text-xs font-medium text-slate-600">Hora<input disabled={disabled} aria-label={`Hora de ${eventLabels[event.event_type]}`} type="time" step="60" value={time} onChange={(change) => update("time", change.target.value)} className={field} /></label></div>
     {event.event_type === "break_start" ? <label className="mt-3 flex min-h-10 items-center gap-2 text-xs font-medium text-slate-700"><input type="checkbox" checked={event.counts_as_work ?? false} disabled={disabled} onChange={(change) => onCountsAsWork(index, change.target.checked)} className="h-4 w-4 accent-blue-800" />Este descanso cuenta como tiempo trabajado</label> : null}
+    {showClockOutDateWarning ? <p role="status" className="mt-2 text-xs leading-5 text-amber-900">La fecha anterior extiende la jornada a más de 24 horas. La fecha sugerida se calcula desde la entrada y la hora de salida; revísala. Puedes cambiarla si la jornada realmente continuó otro día.</p> : null}
     {error ? <p role="alert" className="mt-2 text-xs text-rose-700">{error}</p> : null}
     {candidates.length > 1 ? <label className="mt-2 block text-xs font-medium text-amber-900">La hora se repite por el cambio horario<select aria-label={`Elegir ocurrencia de ${eventLabels[event.event_type]}`} value="" onChange={(change) => { const candidate = candidates.find((item) => item.iso === change.target.value); if (candidate) { setCandidates([]); onChange(index, candidate.iso); } }} className={field}><option value="">Elige la hora correspondiente</option>{candidates.map((candidate) => <option key={candidate.iso} value={candidate.iso}>{laborOffsetLabel(candidate.offsetMinutes)}</option>)}</select></label> : null}
   </div>;
@@ -206,7 +218,7 @@ function CorrectionEventsEditorContent({
     </section> : null}
     {enablePreparationModes && activePreparationMode === "usual_schedule" && previewError ? <p role="alert" className="text-xs text-rose-700">{previewError}</p> : null}
     {activePreparationMode === "worked_hours" || activePreparationMode === "custom" || !enablePreparationModes ? <div className="grid gap-3 sm:grid-cols-2">
-      {visibleEvents.map((event) => { const index = events.indexOf(event); return <CorrectionEventTimeFields key={`${idPrefix}-${resetKey}-${timeEditorRevision}-${index}-${event.event_type}`} event={event} index={index} timeZone={timeZone} workDate={workDate} disabled={disabled} onChange={(changedIndex, occurred_at) => updateEvents(events.map((item, itemIndex) => itemIndex === changedIndex ? { ...item, occurred_at } : item))} onCountsAsWork={(changedIndex, countsAsWork) => updateEvents(events.map((item, itemIndex) => itemIndex === changedIndex || (item.event_type === "break_end" && itemIndex > changedIndex && events.slice(changedIndex + 1, itemIndex).every((between) => between.event_type !== "break_start")) ? { ...item, counts_as_work: countsAsWork } : item))} onRemove={(removedIndex) => updateEvents(events.filter((_, itemIndex) => itemIndex !== removedIndex))} />; })}
+      {visibleEvents.map((event) => { const index = events.indexOf(event); return <CorrectionEventTimeFields key={`${idPrefix}-${resetKey}-${timeEditorRevision}-${index}-${event.event_type}`} event={event} index={index} timeZone={timeZone} workDate={workDate} clockInAt={clockIn?.occurred_at} disabled={disabled} onChange={(changedIndex, occurred_at) => updateEvents(events.map((item, itemIndex) => itemIndex === changedIndex ? { ...item, occurred_at } : item))} onCountsAsWork={(changedIndex, countsAsWork) => updateEvents(events.map((item, itemIndex) => itemIndex === changedIndex || (item.event_type === "break_end" && itemIndex > changedIndex && events.slice(changedIndex + 1, itemIndex).every((between) => between.event_type !== "break_start")) ? { ...item, counts_as_work: countsAsWork } : item))} onRemove={(removedIndex) => updateEvents(events.filter((_, itemIndex) => itemIndex !== removedIndex))} />; })}
     </div> : null}
     {activePreparationMode === "worked_hours" || !enablePreparationModes ? <div className="rounded-xl border border-blue-100 bg-blue-50/40 p-3 sm:p-4">
       <h3 className="text-sm font-bold text-slate-900">Calcular por tiempo trabajado</h3><p className="mt-1 text-xs text-slate-600">Indica cuánto tiempo trabajaste. La salida se actualiza automáticamente y suma los descansos no laborados.</p>

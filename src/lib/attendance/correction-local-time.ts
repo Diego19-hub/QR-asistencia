@@ -29,15 +29,16 @@ export function mergeCorrectionBreaks(events: CorrectionEvent[], breaks: Correct
   return orderCorrectionEvents([...attendanceEvents, ...breakEvents]);
 }
 
-export function correctionBreakMinutes(events: CorrectionEvent[]): number {
+/** Preserve sub-minute precision until the final total, as attendance_session_totals does. */
+export function correctionBreakMilliseconds(events: CorrectionEvent[], unpaidOnly = true): number {
   let startedAt: { instant: number; countsAsWork: boolean } | null = null;
   let total = 0;
   for (const event of events) {
     if (event.event_type === "break_start") startedAt = { instant: Date.parse(event.occurred_at), countsAsWork: event.counts_as_work ?? false };
     if (event.event_type === "break_end" && startedAt !== null) {
       const endedAt = Date.parse(event.occurred_at);
-      if (!startedAt.countsAsWork && Number.isFinite(startedAt.instant) && Number.isFinite(endedAt)) {
-        total += Math.max(0, Math.round((endedAt - startedAt.instant) / 60_000));
+      if ((!unpaidOnly || !startedAt.countsAsWork) && Number.isFinite(startedAt.instant) && Number.isFinite(endedAt)) {
+        total += Math.max(0, endedAt - startedAt.instant);
       }
       startedAt = null;
     }
@@ -45,30 +46,29 @@ export function correctionBreakMinutes(events: CorrectionEvent[]): number {
   return total;
 }
 
+export function correctionBreakMinutes(events: CorrectionEvent[]): number {
+  return Math.floor(correctionBreakMilliseconds(events) / 60_000);
+}
+
+function breakRowsMinutes(breaks: CorrectionBreak[], unpaidOnly: boolean): number {
+  const milliseconds = breaks.reduce((total, item) => {
+    if (!item.ended_at || (unpaidOnly && item.counts_as_work)) return total;
+    const duration = Date.parse(item.ended_at) - Date.parse(item.started_at);
+    return Number.isFinite(duration) ? total + Math.max(0, duration) : total;
+  }, 0);
+  return Math.floor(milliseconds / 60_000);
+}
+
 export function correctionTotalBreakMinutes(breaks: CorrectionBreak[]): number {
-  return breaks.reduce((total, item) => item.ended_at
-    ? total + Math.max(0, Math.round((Date.parse(item.ended_at) - Date.parse(item.started_at)) / 60_000))
-    : total, 0);
+  return breakRowsMinutes(breaks, false);
 }
 
 export function correctionProposedBreakMinutes(events: CorrectionEvent[]): number {
-  let startedAt: number | null = null;
-  let total = 0;
-  for (const event of events) {
-    if (event.event_type === "break_start") startedAt = Date.parse(event.occurred_at);
-    if (event.event_type === "break_end" && startedAt !== null) {
-      const endedAt = Date.parse(event.occurred_at);
-      if (Number.isFinite(startedAt) && Number.isFinite(endedAt)) total += Math.max(0, Math.round((endedAt - startedAt) / 60_000));
-      startedAt = null;
-    }
-  }
-  return total;
+  return Math.floor(correctionBreakMilliseconds(events, false) / 60_000);
 }
 
 export function correctionOriginalBreakMinutes(breaks: CorrectionBreak[]): number {
-  return breaks.reduce((total, item) => item.ended_at
-    ? total + Math.max(0, Math.round((Date.parse(item.ended_at) - Date.parse(item.started_at)) / 60_000))
-    : total, 0);
+  return breakRowsMinutes(breaks, false);
 }
 
 export function calculateCorrectionClockOut(startedAt: string, workedMinutes: number, breakMinutes: number, timeZone: string) {

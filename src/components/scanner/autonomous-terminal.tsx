@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { BrowserQRCodeReader, type IScannerControls } from "@zxing/browser";
 import { Camera, CameraOff, CheckCircle2, CircleAlert, LoaderCircle, QrCode, ShieldCheck, Wifi, WifiOff } from "lucide-react";
+import { staleSessionClockOutConfirmation, type OpenSessionWarning } from "@/lib/attendance/open-session-confirmation";
 import {
   hashEmployeeQr,
   offlineClockIsCertain,
@@ -23,7 +24,7 @@ import {
 type EventType = "clock_in" | "break_start" | "break_end" | "clock_out";
 type Action = { type: EventType; label: string };
 type BreakRule = { id: string; code: string; name: string; countsAsWork: boolean };
-type Preview = { employeeName: string; allowedActions: Action[]; breakRules: BreakRule[]; openSessionWarning?: { workDate: string; scheduledEndAt: string | null; scheduleVerified: boolean } | null };
+type Preview = { employeeName: string; allowedActions: Action[]; breakRules: BreakRule[]; openSessionWarning?: OpenSessionWarning | null };
 type Terminal = { label: string; branchName: string; timezone: string; requireEmployeePin: boolean };
 type Status = "loading" | "pairing" | "active" | "revoked" | "error";
 type OfflineState = "unavailable" | "loading" | "ready" | "expired" | "invalid" | "time_uncertain" | "pin_disabled" | "storage_full";
@@ -468,6 +469,8 @@ export function AutonomousTerminal() {
   async function confirmMovement() {
     if (!employeeQr || !preview || !selectedEvent || busy || operationBusyRef.current) return;
     if (selectedEvent === "break_start" && !breakRuleId) { setError("Selecciona la regla correspondiente al descanso."); return; }
+    if (selectedEvent === "clock_out" && preview.openSessionWarning
+      && !window.confirm(staleSessionClockOutConfirmation(preview.openSessionWarning))) return;
     operationBusyRef.current = true; scanHandledRef.current = true; setBusy(true); setError("");
     idempotencyRef.current ||= crypto.randomUUID();
     try {

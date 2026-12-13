@@ -99,6 +99,7 @@ export async function POST(request: Request) {
       p_request_id: parsed.data.requestId,
     });
     if (error?.code === "42501") return failure("adjustment_unavailable", "El empleado o la jornada no están disponibles para esta cuenta.", 403);
+    if (error?.message === "correction_proposal_no_effective_changes") return failure("adjustment_no_effective_change", "La propuesta no cambia los movimientos de la jornada vigente.", 409);
     if (["23505", "23P01", "23514", "40001"].includes(error?.code ?? "")) return failure("adjustment_conflict", "La jornada tiene registros, una solicitud pendiente o un conflicto que debe revisarse.", 409);
     if (error?.code === "22023") return failure("invalid_adjustment_request", "La secuencia, fecha u horario de los movimientos propuestos no es válida.", 400);
     if (error || !data || typeof data !== "object") return failure("adjustment_create_failed", "No fue posible registrar la solicitud.", 503);
@@ -119,6 +120,7 @@ export async function POST(request: Request) {
     p_proposed_events: parsed.data.proposedEvents,
   });
   if (error?.code === "42501") return failure("adjustment_unavailable", "La jornada no está disponible para esta cuenta.", 403);
+  if (error?.message === "correction_proposal_no_effective_changes") return failure("adjustment_no_effective_change", "La propuesta no cambia los movimientos de la jornada vigente.", 409);
   if (error?.code === "23505") return failure("adjustment_already_pending", "Ya existe una solicitud pendiente para esta jornada.", 409);
   if (error?.code === "22023") return failure("invalid_adjustment_request", "El motivo o los movimientos no cumplen las reglas de solicitud.", 400);
   if (error || !data || typeof data !== "object") return failure("adjustment_create_failed", "No fue posible registrar la solicitud.", 503);
