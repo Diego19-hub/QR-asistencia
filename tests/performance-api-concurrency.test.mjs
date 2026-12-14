@@ -30,13 +30,14 @@ test("dashboard batches independent attendance detail reads after deriving bound
 
 test("notification destination and adjustment-state reads do not wait on each other", () => {
   const source = read("../src/app/api/attendance/notifications/route.ts");
-  const parallelStart = source.indexOf("const [directSessions, [responses, resolutions, supersededEvents]] = await Promise.all([");
+  const parallelStart = source.indexOf("const [directSessions, [responses, resolutions, supersededEvents], overtimeRecords] = await Promise.all([");
   assert.ok(parallelStart >= 0);
   const parallelBlock = source.slice(parallelStart, source.indexOf("if (directSessions.error", parallelStart));
   assert.match(parallelBlock, /attendance_sessions/);
   assert.match(parallelBlock, /attendance_correction_responses/);
   assert.match(parallelBlock, /attendance_correction_resolutions/);
   assert.match(parallelBlock, /proposal_superseded/);
+  assert.match(parallelBlock, /overtime_pre_authorizations/);
   assert.match(source, /in\("id", directSessionIds\)/);
   assert.match(source, /in\("adjustment_id", adjustmentIds\)/);
 });

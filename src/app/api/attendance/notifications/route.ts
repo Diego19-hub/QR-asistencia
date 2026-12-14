@@ -20,7 +20,7 @@ export async function GET(request: Request) {
 
   const start = (page.data - 1) * pageSize.data;
   let query = supabase.from("attendance_notifications")
-    .select("id,company_id,branch_id,employee_id,adjustment_id,session_id,source_table,event_type,required_permission,created_at,read_at", { count: "exact" })
+    .select("id,company_id,branch_id,employee_id,adjustment_id,session_id,source_table,source_id,event_type,required_permission,created_at,read_at", { count: "exact" })
     .order("created_at", { ascending: false }).order("id", { ascending: false })
     .range(start, start + pageSize.data - 1);
   if (filter === "unread") query = query.is("read_at", null);
@@ -32,9 +32,10 @@ export async function GET(request: Request) {
   if (result.error || unreadResult.error || memberships.error) return error("notifications_unavailable", "No fue posible cargar notificaciones autorizadas.", 503);
   const rows = dedupeAttendanceNotifications(result.data ?? []);
   const adjustmentIds = [...new Set(rows.flatMap((item) => typeof item.adjustment_id === "string" ? [item.adjustment_id] : []))];
+  const overtimeIds = [...new Set(rows.filter((item) => item.source_table === "overtime_pre_authorizations").map((item) => item.source_id))];
   const directSessionIds = [...new Set(rows.flatMap((item) => item.source_table === "attendance_owner_direct_entries" || item.source_table === "attendance_owner_direct_acknowledgements"
     ? typeof item.session_id === "string" ? [item.session_id] : [] : []))];
-  const [directSessions, [responses, resolutions, supersededEvents]] = await Promise.all([
+  const [directSessions, [responses, resolutions, supersededEvents], overtimeRecords] = await Promise.all([
     directSessionIds.length
       ? supabase.from("attendance_sessions").select("id,local_work_date").in("id", directSessionIds)
       : Promise.resolve({ data: [], error: null }),
@@ -46,9 +47,13 @@ export async function GET(request: Request) {
     ]) : Promise.resolve([
       { data: [], error: null }, { data: [], error: null }, { data: [], error: null },
     ] as const),
+    overtimeIds.length ? supabase.from("overtime_pre_authorizations").select("id,local_work_date,authorized_minutes,status")
+      .in("id", overtimeIds) : Promise.resolve({ data: [], error: null }),
   ]);
-  if (directSessions.error || (directSessions.data ?? []).length !== directSessionIds.length) return error("notifications_unavailable", "No fue posible cargar el destino autorizado de una notificación.", 503);
+  if (directSessions.error || (directSessions.data ?? []).length !== directSessionIds.length || overtimeRecords.error
+    || (overtimeRecords.data ?? []).length !== overtimeIds.length) return error("notifications_unavailable", "No fue posible cargar el destino autorizado de una notificación.", 503);
   const workDateBySession = new Map((directSessions.data ?? []).map((session) => [session.id, session.local_work_date]));
+  const overtimeById = new Map((overtimeRecords.data ?? []).map((item) => [item.id, item]));
   if (responses.error || resolutions.error || supersededEvents.error) return error("notifications_unavailable", "No fue posible cargar el estado autorizado de las propuestas.", 503);
   const supersededIds = new Set((supersededEvents.data ?? []).map((event) => event.adjustment_id));
   const roleByCompany = new Map((memberships.data ?? []).map((membership) => [membership.company_id, membership.role]));
@@ -85,7 +90,7 @@ export async function GET(request: Request) {
     responseByAdjustment.set(response.adjustment_id, current);
   }
   const appliedIds = new Set((resolutions.data ?? []).map((resolution) => resolution.adjustment_id));
-  const items = rows.map(({ required_permission, ...item }) => {
+  const items = rows.map(({ required_permission, source_id, ...item }) => {
     const role = roleByCompany.get(item.company_id);
     const event = item.event_type as Parameters<typeof presentAttendanceNotification>[0]["event"];
     const adjustmentId = typeof item.adjustment_id === "string" ? item.adjustment_id : null;
@@ -95,7 +100,9 @@ export async function GET(request: Request) {
       applied: adjustmentId ? appliedIds.has(adjustmentId) : false,
       superseded: item.event_type === "proposal_superseded" || (adjustmentId ? supersededIds.has(adjustmentId) : false),
     });
+    const overtime = item.source_table === "overtime_pre_authorizations" ? overtimeById.get(source_id) : null;
     return { ...item, ...presentation,
+    detail: overtime ? `${overtime.local_work_date} · ${Math.floor(overtime.authorized_minutes / 60)} h ${String(overtime.authorized_minutes % 60).padStart(2, "0")} min autorizados` : null,
     href: getAttendanceNotificationHref({ employee: required_permission === "employee.self", companyId: item.company_id,
       adjustmentId: item.adjustment_id, sessionId: item.session_id, branchId: item.branch_id, employeeId: item.employee_id,
       localWorkDate: typeof item.session_id === "string" ? workDateBySession.get(item.session_id) : undefined }),

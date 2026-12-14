@@ -1,7 +1,7 @@
 export type AttendanceNotificationEvent =
   | "request_created" | "request_reviewed" | "dispute_opened" | "dispute_statement_added"
   | "agreement_accepted" | "agreement_rejected" | "correction_applied" | "proposal_superseded"
-  | "owner_direct_recorded" | "owner_direct_acknowledged";
+  | "owner_direct_recorded" | "owner_direct_acknowledged" | "overtime_authorized" | "overtime_reviewed";
 export type NotificationViewerRole = "owner" | "admin" | "supervisor" | "employee" | "unknown";
 export type NotificationResponse = { party: "owner" | "employee"; decision: "accepted" | "rejected" };
 
@@ -19,6 +19,8 @@ export function presentAttendanceNotification(input: {
   let status: string;
   if (input.event === "owner_direct_recorded") status = input.role === "employee" ? "Pendiente de tu conformidad" : "Registro directo informado";
   else if (input.event === "owner_direct_acknowledged") status = "Employee confirmó la asistencia";
+  else if (input.event === "overtime_authorized") status = "Horas extra autorizadas por anticipado";
+  else if (input.event === "overtime_reviewed") status = "Tiempo trabajado revisado";
   else if (input.event === "proposal_superseded" || input.superseded) status = "Versión sustituida";
   else if (input.applied || input.event === "correction_applied") status = "Corrección aplicada";
   else if (hasRejection || input.event === "agreement_rejected") status = "Propuesta rechazada";
@@ -44,6 +46,8 @@ export function presentAttendanceNotification(input: {
     proposal_superseded: "Una propuesta posterior sustituyó esta versión",
     owner_direct_recorded: "Nueva asistencia registrada por Owner",
     owner_direct_acknowledged: "Employee confirmó la asistencia",
+    overtime_authorized: "Horas extra autorizadas",
+    overtime_reviewed: "Revisión de horas extra completada",
   };
   return {
     title: title[input.event], status, actionRequired,

@@ -38,6 +38,17 @@ test("Owner direct attendance notifications are actionable for Employee and info
   assert.equal(getAttendanceNotificationHref({ employee: false, companyId: "company", employeeId: "employee", branchId: "branch", localWorkDate: "2026-12-12", sessionId: "session" }), "/admin/asistencias?companyId=company&from=2026-12-12&to=2026-12-12&branchId=branch&employeeId=employee");
 });
 
+test("overtime authorization and post-work review notify the Employee without implying legal classification or consent", () => {
+  const authorized = presentAttendanceNotification({ event: "overtime_authorized", role: "employee", responses: [], applied: false, superseded: false });
+  assert.equal(authorized.title, "Horas extra autorizadas");
+  assert.equal(authorized.status, "Horas extra autorizadas por anticipado");
+  assert.equal(authorized.actionRequired, false);
+  const reviewed = presentAttendanceNotification({ event: "overtime_reviewed", role: "employee", responses: [], applied: false, superseded: false });
+  assert.equal(reviewed.title, "Revisión de horas extra completada");
+  assert.equal(reviewed.actionRequired, false);
+  assert.equal(getAttendanceNotificationHref({ employee: true, companyId: "company" }), "/mi-qr?tab=historial");
+});
+
 test("duplicate notification payload IDs are rendered once", () => {
   assert.deepEqual(dedupeAttendanceNotifications([{ id: "one" }, { id: "one" }, { id: "two" }]), [{ id: "one" }, { id: "two" }]);
 });

@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+test("overtime workflow uses effective permission, atomic authorization and closed-session review", () => {
+  const migration = read("../supabase/migrations/20261214180000_qr07319_overtime_pre_authorizations.sql");
+  const listRoute = read("../src/app/api/schedules/overtime/route.ts");
+  const reviewRoute = read("../src/app/api/schedules/overtime/[id]/review/route.ts");
+  const notificationRoute = read("../src/app/api/attendance/notifications/route.ts");
+  const reportData = read("../src/lib/reports/data.ts");
+  assert.match(listRoute, /checkAdminCompanyPermission\(scope, "overtime\.manage"\)/);
+  assert.match(listRoute, /create_overtime_pre_authorizations/);
+  assert.match(reviewRoute, /review_overtime_pre_authorization/);
+  assert.match(migration, /private\.has_company_permission\(p_company_id, 'overtime\.manage'\)/);
+  assert.match(migration, /schedule_assignments/);
+  assert.match(migration, /attendance already exists or is open/);
+  assert.match(migration, /idempotency key reused with different payload/);
+  assert.match(migration, /pg_advisory_xact_lock/);
+  assert.match(migration, /order by ids\.employee_id/);
+  assert.match(migration, /attendance_session_totals/);
+  assert.match(migration, /attendance review is still pending/);
+  assert.match(migration, /an existing overtime authorization prevents duplicate review/);
+  assert.match(migration, /guard_overtime_authorization_pre_authorization_conflict/);
+  assert.match(migration, /overtime session already has a reviewed preauthorization/);
+  assert.match(migration, /for update/);
+  assert.match(migration, /'approved'/);
+  assert.match(migration, /schedule_excess_minutes|effective_work_minutes/);
+  assert.match(migration, /audit_overtime_pre_authorizations/);
+  assert.match(migration, /overtime_pre_authorizations_employee_read/);
+  assert.match(migration, /attendance_notifications/);
+  assert.match(migration, /set search_path = ''/);
+  assert.match(migration, /create unique index overtime_pre_authorizations_one_active_day/);
+  assert.match(migration, /work date is in the past for employee timezone/);
+  assert.doesNotMatch(migration, /insert into public\.attendance_events/);
+  assert.doesNotMatch(migration, /update public\.attendance_events/);
+  const createRpc = migration.match(/create or replace function public\.create_overtime_pre_authorizations\([\s\S]*?\$\$;/)?.[0] ?? "";
+  assert.doesNotMatch(createRpc, /overtime_authorizations/);
+  assert.match(migration, /create or replace function public\.review_overtime_pre_authorization/);
+  assert.match(reportData, /overtime_authorizations/);
+  assert.match(notificationRoute, /overtime_pre_authorizations/);
+  assert.match(notificationRoute, /source_id, \.\.\.item/);
+  assert.match(notificationRoute, /min autorizados/);
+});
+
+test("overtime page is mobile-first and labels every time measure separately", () => {
+  const component = read("../src/components/attendance/overtime-management.tsx");
+  assert.match(component, /Autorizar horas extra/);
+  assert.match(component, /Pendientes/);
+  assert.match(component, /Autorizadas/);
+  assert.match(component, /Historial/);
+  assert.match(component, /employeeIds: selectedIds/);
+  assert.match(component, /Revisar tiempo trabajado/);
+  assert.match(component, /Horas extraordinarias legales de la semana/);
+  assert.match(component, /min-w-0/);
+  assert.match(component, /event\.key === "Escape"/);
+  assert.match(component, /El tiempo efectivo, el excedente programado/);
+  assert.match(component, /No crea registros de entrada o salida/);
+});

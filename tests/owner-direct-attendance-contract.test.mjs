@@ -106,7 +106,7 @@ test("direct attendance and exact Employee acknowledgements reuse the authorized
   assert.match(route, /session_id,source_table/);
   assert.match(route, /attendance_owner_direct_entries/);
   assert.match(route, /localWorkDate/);
-  assert.match(authorizationAudit, /contains 123 SECURITY DEFINER functions/);
+  assert.match(authorizationAudit, /contains 127 SECURITY DEFINER functions/);
   assert.match(authorizationAudit, /private\.notify_owner_direct_attendance\(\)/);
   assert.match(authorizationAudit, /direct Owner capture creates one actionable Employee inbox record/);
   assert.match(authorizationAudit, /Employee acknowledgement notifies the authorized Owner/);
