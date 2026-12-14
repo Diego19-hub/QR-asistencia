@@ -10,6 +10,9 @@ const dataSource = await readFile(new URL("../src/lib/reports/data.ts", import.m
 const pagination = await readFile(new URL("../src/lib/reports/pagination.ts", import.meta.url), "utf8");
 const dashboard = await readFile(new URL("../src/components/reports/reports-dashboard.tsx", import.meta.url), "utf8");
 const exportRoute = await readFile(new URL("../src/app/api/reports/export/route.ts", import.meta.url), "utf8");
+const snapshotMigration = await readFile(new URL("../supabase/migrations/20261128200000_attendance_export_snapshot.sql", import.meta.url), "utf8");
+const correctionSnapshotMigration = await readFile(new URL("../supabase/migrations/20261206001000_attendance_correction_agreement_projection.sql", import.meta.url), "utf8");
+const unrecordedSnapshotMigration = await readFile(new URL("../supabase/migrations/20261206170139_attendance_correction_unrecorded_days.sql", import.meta.url), "utf8");
 const snapshotMapper = await readFile(new URL("../src/lib/reports/snapshot.ts", import.meta.url), "utf8");
 const laborWeeksSource = await readFile(new URL("../src/lib/reports/labor-weeks.ts", import.meta.url), "utf8");
 const attendanceManagement = await readFile(new URL("../src/components/attendance/attendance-management.tsx", import.meta.url), "utf8");
@@ -38,6 +41,12 @@ test("exports require a successful current result, matching visible filters, and
   assert.equal(canExportReport(success, "query-key", false), false);
   assert.equal(canExportReport({ ...success, data: { truncated: true } }, "query-key", true), false);
   assert.match(dashboard, /disabled=\{exporting \|\| !exportEnabled\}/);
+});
+
+test("disabled JSON dossier export explains its employee selection requirement accessibly", () => {
+  assert.match(dashboard, /id="dossier-json-help"[\s\S]*?selecciona un empleado[\s\S]*?pulsa «Consultar»/i);
+  assert.match(dashboard, /aria-describedby=\{!applied\.employeeId \? "dossier-json-help" : undefined\}/);
+  assert.match(dashboard, /disabled=\{exporting \|\| !exportEnabled \|\| !applied\.employeeId\}/);
 });
 
 test("cursor pagination returns every employee beyond 1,000 rows and verifies the final count", async () => {
@@ -104,6 +113,42 @@ test("oversized exports fail closed before allocating partial files", () => {
   assert.match(exportRoute, /apiError\("report_too_large"[\s\S]*?, 413/);
   assert.ok(exportRoute.indexOf("snapshot.status !== \"complete\"") < exportRoute.indexOf("await createReportWorkbook"));
   assert.ok(exportRoute.indexOf("snapshot.status !== \"complete\"") < exportRoute.indexOf("await createReportPdf"));
+});
+
+test("authorized snapshot failures retain a sanitized RPC code and stage for diagnosis", () => {
+  const snapshotCall = exportRoute.indexOf('rpc("attendance_export_snapshot"');
+  const failureBranch = exportRoute.indexOf('if (snapshotError)', snapshotCall);
+  const returnedMessage = exportRoute.indexOf("No fue posible crear la instantánea autorizada del reporte.", failureBranch);
+  assert.ok(snapshotCall >= 0 && failureBranch > snapshotCall && returnedMessage > failureBranch);
+  const diagnosticBranch = exportRoute.slice(failureBranch, returnedMessage);
+  assert.match(diagnosticBranch, /logExportFailure\("snapshot_rpc", snapshotError, requestId, format,[\s\S]*?Math\.round\(performance\.now\(\) - snapshotStartedAt\)\)/);
+  assert.doesNotMatch(diagnosticBranch, /snapshotError\.(message|details|hint)|snapshotError\.stack/);
+  assert.match(exportRoute, /errorCode = typeof candidate\.code === "string" && \/\^\[A-Za-z0-9_-\]\{1,20\}\$\//);
+  assert.doesNotMatch(exportRoute, /console\.(error|info)\([\s\S]{0,500}(?:snapshotError\.message|snapshotError\.details|snapshotError\.hint)/);
+});
+
+test("authorized snapshot schema retains invoker permissions and wraps the applied correction projection", () => {
+  assert.match(snapshotMigration, /create or replace function public\.attendance_export_snapshot\([\s\S]*?\) returns jsonb\s+language plpgsql stable security invoker set search_path = ''/);
+  assert.match(snapshotMigration, /private\.has_company_permission\(p_company_id,'reports\.read'\)/);
+  assert.match(snapshotMigration, /private\.has_company_permission\(p_company_id,'attendance\.read'\)/);
+  assert.match(snapshotMigration, /employee outside export scope/);
+  assert.match(snapshotMigration, /branch outside export scope/);
+  assert.match(snapshotMigration, /revoke all on function public\.attendance_export_snapshot\(uuid,date,date,uuid,uuid,text,text,boolean\) from public,anon,service_role/);
+  assert.match(snapshotMigration, /grant execute on function public\.attendance_export_snapshot\(uuid,date,date,uuid,uuid,text,text,boolean\) to authenticated/);
+  assert.match(correctionSnapshotMigration, /rename to attendance_export_snapshot_qr0654_base/);
+  assert.match(unrecordedSnapshotMigration, /result:=public\.attendance_export_snapshot_qr0654_base\(p_company_id,p_from,p_to,p_branch_id,p_employee_id,p_employee_status,p_status,p_own\)/);
+  assert.match(unrecordedSnapshotMigration, /security invoker set search_path = ''/);
+  assert.match(unrecordedSnapshotMigration, /grant execute on function public\.attendance_export_snapshot\(uuid,date,date,uuid,uuid,text,text,boolean\) to authenticated/);
+  assert.match(exportRoute, /p_permission:\s*"attendance\.read"/);
+});
+
+test("report acknowledgements and labor weeks are fetched concurrently after the same authorized totals", () => {
+  const reportSupplement = dataSource.slice(dataSource.indexOf("if (attendanceStatusAvailable) {", dataSource.indexOf("const directSessionIds")), dataSource.indexOf("const [breakResult"));
+  assert.match(reportSupplement, /const \[acknowledgementResult, laborResult\] = await Promise\.all\(/);
+  assert.match(reportSupplement, /loadOwnerDirectAcknowledgementStatuses\(scope\.supabase, scope\.company\.companyId, directSessionIds\)/);
+  assert.match(reportSupplement, /loadReportLaborWeeks\(scope\.supabase, scope\.company\.companyId/);
+  assert.match(exportRoute, /const \[acknowledgementResult, laborResult\] = await Promise\.all\(/);
+  assert.match(exportRoute, /stage = "report_supplemental_data"/);
 });
 
 test("report access distinguishes unavailable authorized overtime from zero and avoids querying restricted rows", () => {

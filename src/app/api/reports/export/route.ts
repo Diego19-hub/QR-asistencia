@@ -13,12 +13,13 @@ function safeFilePart(value: string) { return value.normalize("NFD").replace(/[\
 function apiError(code: string, message: string, status: number, headers: HeadersInit = {}) {
   return Response.json({ error: { code, message } }, { status, headers: { "Cache-Control": "no-store", ...headers } });
 }
-function logExportFailure(stage: string, error: unknown, requestId: string, requestedFormat: string | null) {
+function logExportFailure(stage: string, error: unknown, requestId: string, requestedFormat: string | null, durationMs?: number) {
   const candidate = error && typeof error === "object" ? error as { name?: unknown; code?: unknown } : {};
   const errorName = typeof candidate.name === "string" && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(candidate.name) ? candidate.name : "UnknownError";
   const errorCode = typeof candidate.code === "string" && /^[A-Za-z0-9_-]{1,20}$/.test(candidate.code) ? candidate.code : undefined;
   const format = requestedFormat === "xlsx" || requestedFormat === "pdf" || requestedFormat === "json" ? requestedFormat : "invalid";
-  console.error(JSON.stringify({ event: "report_export_failure", requestId, format, stage, errorName, ...(errorCode ? { errorCode } : {}) }));
+  console.error(JSON.stringify({ event: "report_export_failure", requestId, format, stage, errorName,
+    ...(errorCode ? { errorCode } : {}), ...(durationMs !== undefined ? { durationMs } : {}) }));
 }
 function calendarDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -85,11 +86,17 @@ async function handleExport(request: Request, requestId: string) {
       return apiError("invalid_report_filters", "Los filtros del reporte no son válidos.", 400);
     }
     stage = "snapshot";
+    const snapshotStartedAt = performance.now();
     const { data: rawSnapshot, error: snapshotError } = await admin.scope.supabase.rpc("attendance_export_snapshot", {
       p_company_id: admin.scope.company.companyId, p_from: from || null, p_to: to, p_branch_id: branchId,
       p_employee_id: employeeId, p_employee_status: employeeStatus, p_status: status, p_own: false,
     });
     if (snapshotError) {
+      // RPC errors take an early return, so the outer catch cannot identify this
+      // stage. Log only the sanitized PostgREST/SQL code and duration; never the
+      // error message, filters, tenant identifiers, or snapshot contents.
+      logExportFailure("snapshot_rpc", snapshotError, requestId, format,
+        Math.round(performance.now() - snapshotStartedAt));
       if (snapshotError.code === "42501") return apiError("export_forbidden", "No tienes permiso para exportar este alcance.", 403);
       return apiError("export_snapshot_failed", "No fue posible crear la instantánea autorizada del reporte.", 503);
     }
@@ -111,18 +118,20 @@ async function handleExport(request: Request, requestId: string) {
     let laborWeeks: Awaited<ReturnType<typeof loadReportLaborWeeks>>["rows"] = [];
     if (attendanceStatusAvailable) {
       const directSessionIds = rows.filter((row) => row.originKind === "owner_direct").map((row) => row.sessionId);
-      const acknowledgementResult = await loadOwnerDirectAcknowledgementStatuses(admin.scope.supabase, admin.scope.company.companyId, directSessionIds);
+      const employeeWeekPairs = [...new Map(rows.map((row) => ({ employeeId: row.employeeId, weekStart: weekStartForDate(row.workDate) }))
+        .map((pair) => [`${pair.employeeId}:${pair.weekStart}`, pair])).values()];
+      stage = "report_supplemental_data";
+      const [acknowledgementResult, laborResult] = await Promise.all([
+        loadOwnerDirectAcknowledgementStatuses(admin.scope.supabase, admin.scope.company.companyId, directSessionIds),
+        loadReportLaborWeeks(admin.scope.supabase, admin.scope.company.companyId, employeeNames,
+          employeeWeekPairs, authorizedOvertimeIncluded),
+      ]);
       if (acknowledgementResult.error || directSessionIds.some((id) => !acknowledgementResult.statuses.has(id))) return apiError("attendance_acknowledgements_unavailable", "No fue posible verificar la conformidad vigente de los registros directos.", 503);
       for (const row of rows) {
         if (row.originKind !== "owner_direct") continue;
         row.employeeAcknowledgementStatus = acknowledgementResult.statuses.get(row.sessionId) ?? null;
         row.employeeAcknowledgementAvailable = true;
       }
-      const employeeWeekPairs = [...new Map(rows.map((row) => ({ employeeId: row.employeeId, weekStart: weekStartForDate(row.workDate) }))
-        .map((pair) => [`${pair.employeeId}:${pair.weekStart}`, pair])).values()];
-      stage = "labor_weeks";
-      const laborResult = await loadReportLaborWeeks(admin.scope.supabase, admin.scope.company.companyId, employeeNames,
-        employeeWeekPairs, authorizedOvertimeIncluded);
       if (laborResult.error) return apiError("labor_week_report_unavailable", "No fue posible consultar la clasificación laboral semanal vigente.", 503);
       laborWeeks = laborResult.rows;
     } else {

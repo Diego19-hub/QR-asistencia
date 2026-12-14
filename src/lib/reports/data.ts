@@ -194,23 +194,27 @@ export async function loadReport(request: Request): Promise<ReportResult> {
   const acknowledgementStatuses = new Map<string, "pending" | "confirmed">();
   let laborWeeks: ReportLaborWeek[] = [];
   if (attendanceStatusAvailable) {
-    const acknowledgementResult = await loadOwnerDirectAcknowledgementStatuses(scope.supabase, scope.company.companyId, directSessionIds);
+    const [acknowledgementResult, laborResult] = await Promise.all([
+      loadOwnerDirectAcknowledgementStatuses(scope.supabase, scope.company.companyId, directSessionIds),
+      (async () => {
+        const selectedEmployees = new Set(totals.map((total) => String(total.employee_id)));
+        const employeeNameById = new Map(employeeRows.filter((employee) => selectedEmployees.has(employee.id))
+          .map((employee) => [employee.id, `${employee.first_name} ${employee.last_name}`]));
+        const employeeWeekPairs = [...new Map(totals.map((total) => {
+          const employeeId = String(total.employee_id);
+          const weekStart = weekStartForDate(String(total.local_work_date));
+          return [`${employeeId}:${weekStart}`, { employeeId, weekStart }];
+        })).values()];
+        return loadReportLaborWeeks(scope.supabase, scope.company.companyId, employeeNameById,
+          employeeWeekPairs, authorizedOvertimeIncluded);
+      })(),
+    ]);
     if (acknowledgementResult.error) return fail(503, "attendance_acknowledgements_unavailable", "No fue posible verificar la conformidad de los registros directos.");
     for (const sessionId of directSessionIds) {
       const status = acknowledgementResult.statuses.get(sessionId);
       if (!status) return fail(503, "attendance_acknowledgement_missing", "No fue posible verificar la conformidad vigente de un registro directo.");
       acknowledgementStatuses.set(sessionId, status);
     }
-    const selectedEmployees = new Set(totals.map((total) => String(total.employee_id)));
-    const employeeNameById = new Map(employeeRows.filter((employee) => selectedEmployees.has(employee.id))
-      .map((employee) => [employee.id, `${employee.first_name} ${employee.last_name}`]));
-    const employeeWeekPairs = [...new Map(totals.map((total) => {
-      const employeeId = String(total.employee_id);
-      const weekStart = weekStartForDate(String(total.local_work_date));
-      return [`${employeeId}:${weekStart}`, { employeeId, weekStart }];
-    })).values()];
-    const laborResult = await loadReportLaborWeeks(scope.supabase, scope.company.companyId, employeeNameById,
-      employeeWeekPairs, authorizedOvertimeIncluded);
     if (laborResult.error) return fail(503, "labor_week_report_unavailable", "No fue posible consultar la clasificación laboral semanal vigente.");
     laborWeeks = laborResult.rows;
   }
