@@ -1,4 +1,5 @@
 import { resolveAdminScope, scopeError } from "@/lib/admin/scope";
+import { classifyCompanyPermissionCheck } from "@/lib/access/user-management";
 import { createReportPdf, createReportWorkbook } from "@/lib/reports/export-files";
 import { acquireDistributedExportLease } from "@/lib/reports/export-lease";
 import { reportFromSnapshot, type AttendanceExportSnapshot } from "@/lib/reports/snapshot";
@@ -22,6 +23,13 @@ async function handleExport(request: Request) {
 
   const admin = await resolveAdminScope(request);
   if (!admin.ok) return scopeError(admin);
+  const overtimePermissionResult = await admin.scope.supabase.rpc("current_user_has_company_permission", {
+    p_company_id: admin.scope.company.companyId,
+    p_permission: "overtime.manage",
+  });
+  const overtimePermission = classifyCompanyPermissionCheck(overtimePermissionResult.data, overtimePermissionResult.error);
+  if (!overtimePermission.allowed && overtimePermission.reason === "unavailable") return apiError("overtime_permission_unavailable", "No fue posible validar el permiso para consultar horas extra autorizadas.", 503);
+  const authorizedOvertimeIncluded = overtimePermission.allowed;
 
   // Claim the cross-instance, cross-company slot before quota accounting or any
   // report query. A concurrency rejection therefore does not consume quota.
@@ -73,13 +81,14 @@ async function handleExport(request: Request) {
     }
     const snapshot = rawSnapshot as AttendanceExportSnapshot;
     if (snapshot.status !== "complete") return apiError("report_too_large", snapshot.message ?? "El alcance supera los límites; reduce periodo o filtros. No se generó un archivo parcial.", 413);
-    const coverageFrom = snapshot.coverage?.from ?? (from || to);
-    const rows = reportFromSnapshot(snapshot);
-    const generatedAt = new Date(snapshot.generated_at ?? Date.now());
+    const exportSnapshot = authorizedOvertimeIncluded ? snapshot : withoutAuthorizedOvertime(snapshot);
+    const coverageFrom = exportSnapshot.coverage?.from ?? (from || to);
+    const rows = reportFromSnapshot(exportSnapshot, authorizedOvertimeIncluded);
+    const generatedAt = new Date(exportSnapshot.generated_at ?? Date.now());
     const filters = [`Periodo (${period}): ${coverageFrom} a ${to}`, branchId ? `Sucursal: ${branchId}` : "Todas las sucursales", employeeId ? `Empleado: ${employeeId}` : `Todos los empleados (${employeeStatus})`, `Estado: ${status}`, "Cálculos y movimientos capturados en una instantánea PostgreSQL"];
     const file = format === "xlsx"
-      ? await createReportWorkbook(admin.scope.company.companyName, generatedAt, filters, rows, snapshot)
-      : await createReportPdf(admin.scope.company.companyName, generatedAt, filters, rows, snapshot);
+      ? await createReportWorkbook(admin.scope.company.companyName, generatedAt, filters, rows, exportSnapshot, authorizedOvertimeIncluded)
+      : await createReportPdf(admin.scope.company.companyName, generatedAt, filters, rows, exportSnapshot, authorizedOvertimeIncluded);
 
     // If the lease expired or renewal failed while generating, do not serve a
     // file whose generation no longer owns the global slot.
@@ -100,6 +109,28 @@ async function handleExport(request: Request) {
   } finally {
     if (!responseOwnsLease) await lease.release();
   }
+}
+
+function withoutAuthorizedOvertime(snapshot: AttendanceExportSnapshot): AttendanceExportSnapshot {
+  const summary = snapshot.summary ?? {};
+  const metrics = (summary.metrics ?? {}) as Record<string, unknown>;
+  const unavailable = (summary.unavailable_indicators ?? {}) as Record<string, unknown>;
+  const scrubSeries = (value: unknown) => {
+    if (!value || typeof value !== "object") return value;
+    const series = value as { items?: Array<Record<string, unknown>> };
+    return { ...series, items: series.items?.map((item) => ({ ...item, authorized_overtime_minutes: null })) };
+  };
+  return {
+    ...snapshot,
+    approved_overtime: [],
+    summary: {
+      ...summary,
+      metrics: { ...metrics, authorized_overtime_minutes: null },
+      unavailable_indicators: { ...unavailable, authorized_overtime_minutes: "Requiere el permiso overtime.manage." },
+      series: scrubSeries(summary.series),
+      labor_series: scrubSeries(summary.labor_series),
+    },
+  };
 }
 
 export async function GET(request: Request) {

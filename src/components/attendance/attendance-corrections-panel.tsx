@@ -9,6 +9,7 @@ import { AttendanceCorrectionAgreementView } from "@/components/attendance/atten
 import { mergeCorrectionBreaks } from "@/lib/attendance/correction-local-time";
 import { isCurrentAgreementSnapshot } from "@/lib/attendance/notification-presentation";
 import { agreementOutcomeMessage } from "@/lib/attendance/correction-agreement-presentation";
+import { useVisibleRefresh } from "@/lib/attendance/use-visible-refresh";
 import type { CorrectionScheduleReference } from "@/lib/attendance/correction-preparation";
 
 type Branch = { id: string; name: string; timezone: string };
@@ -33,7 +34,7 @@ type Item = {
 type ListPayload = { items: Item[]; page: number; pageSize: number; total: number; pages: number; error?: { message?: string } };
 type SessionBreak = { started_at: string; ended_at: string | null; counts_as_work: boolean; is_incomplete?: boolean };
 type SessionDetail = { session?: { local_work_date: string; timezone: string; status: string }; totals?: { effective_work_minutes: number | null; presence_minutes: number | null; scheduled_minutes: number | null; effective_events: CorrectionEvent[]; effective_breaks: SessionBreak[] }; events: Array<{ event_type: string; occurred_at: string }>; breaks?: SessionBreak[]; effectiveEvents?: CorrectionEvent[]; effectiveBreaks?: SessionBreak[]; error?: { message?: string } };
-type Props = { companyId: string; branches: Branch[]; sessions: SessionOption[] };
+type Props = { companyId: string; branches: Branch[]; sessions: SessionOption[]; onApplied?: () => void };
 
 const field = "min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-sm focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100";
 const impactLabels: Record<string, string> = { favorable: "Favorable", neutral: "Neutral", perjudicial: "Perjudicial", indeterminada: "Indeterminada" };
@@ -42,7 +43,7 @@ const eventLabels: Record<string, string> = { clock_in: "Entrada", break_start: 
 const safeImpact = (value: string) => impactLabels[value] ?? "Indeterminada";
 function when(value: string) { return new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)); }
 
-export function AttendanceCorrectionsPanel({ companyId, branches, sessions }: Props) {
+export function AttendanceCorrectionsPanel({ companyId, branches, sessions, onApplied }: Props) {
   const searchParams = useSearchParams();
   const notificationAdjustment = searchParams.get("notificationAdjustment");
   const [page, setPage] = useState(1);
@@ -88,6 +89,7 @@ export function AttendanceCorrectionsPanel({ companyId, branches, sessions }: Pr
   const [proposalError, setProposalError] = useState("");
   const [notice, setNotice] = useState("");
   const [actingOnId, setActingOnId] = useState("");
+  useVisibleRefresh(() => setRefresh((value) => value + 1));
   const listCompanyId = notificationAdjustment ? searchParams.get("companyId") || companyId : companyId;
   const selectedSessionOption = sessions.find((item) => item.session_id === selectedSession)
     ?? (counterSessionOption?.session_id === selectedSession ? counterSessionOption : undefined);
@@ -240,6 +242,7 @@ export function AttendanceCorrectionsPanel({ companyId, branches, sessions }: Pr
     if (!response.ok) { setError(body.error?.message ?? "No fue posible registrar el acuerdo."); return; }
     setNotice(agreementOutcomeMessage(decision, body));
     setRefresh((value) => value + 1);
+    if (body.applied === true) onApplied?.();
   }
 
   function prepareAnother(item: Item) {

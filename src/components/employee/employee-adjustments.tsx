@@ -6,8 +6,9 @@ import { LoaderCircle, MessageSquareWarning, RefreshCw, Send } from "lucide-reac
 import { AttendanceCorrectionAgreementView } from "@/components/attendance/attendance-correction-agreement-view";
 import { agreementOutcomeMessage } from "@/lib/attendance/correction-agreement-presentation";
 import { isCurrentAgreementSnapshot } from "@/lib/attendance/notification-presentation";
+import { useVisibleRefresh } from "@/lib/attendance/use-visible-refresh";
 
-type Props = { companyId: string; targetAdjustmentId?: string | null };
+type Props = { companyId: string; targetAdjustmentId?: string | null; onApplied?: () => void };
 type Statement = { id: string; kind: string; statement: string; createdAt: string };
 type Adjustment = {
   adjustmentId: string; branchName?: string | null; reviewStatus: string; correctionApplied: false; reason: string; reasonTruncated: boolean;
@@ -32,7 +33,7 @@ const eventNames: Record<string, string> = { clock_in: "Entrada", break_start: "
 const impactNames: Record<string, string> = { favorable: "Favorable", neutral: "Neutral", perjudicial: "Perjudicial", indeterminada: "Indeterminada" };
 function timestamp(value: string) { return new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)); }
 
-export function EmployeeAdjustments({ companyId, targetAdjustmentId }: Props) {
+export function EmployeeAdjustments({ companyId, targetAdjustmentId, onApplied }: Props) {
   const router = useRouter();
   const [payload, setPayload] = useState<Payload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -45,6 +46,7 @@ export function EmployeeAdjustments({ companyId, targetAdjustmentId }: Props) {
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
   const [staleIds, setStaleIds] = useState<Set<string>>(() => new Set());
+  useVisibleRefresh(() => setRefresh((value) => value + 1));
 
   const reload = useCallback(async (signal?: AbortSignal) => {
     setLoading(true); setError("");
@@ -149,6 +151,7 @@ export function EmployeeAdjustments({ companyId, targetAdjustmentId }: Props) {
       }
       setNotice(agreementOutcomeMessage(decision, result));
       setRefresh((value) => value + 1);
+      if (result.applied === true) onApplied?.();
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : "No fue posible registrar tu respuesta.");
     } finally { setBusy(false); }

@@ -5,6 +5,7 @@ import { AttendanceCalendar } from "@/components/attendance/attendance-calendar"
 import { EmployeeSessionCorrectionForm } from "@/components/employee/employee-session-correction-form";
 import { EmployeeUnrecordedCorrectionForm } from "@/components/employee/employee-unrecorded-correction-form";
 import { attendanceHistoryRange, suggestAttendanceHistoryGrouping, type AttendanceHistoryFilters, type AttendanceHistoryPeriod } from "@/lib/attendance/history-period";
+import { useVisibleRefresh } from "@/lib/attendance/use-visible-refresh";
 
 type HistoryEvent = { id: string; event_type: string; sequence_no: number; occurred_at: string };
 type HistoryItem = {
@@ -42,6 +43,8 @@ export function EmployeeLaborHistory({ timezone }: { timezone: string }) {
   const [pageSize, setPageSize] = useState(50);
   const [summary, setSummary] = useState<{ key: string; data?: Summary; error?: string } | null>(null);
   const [history, setHistory] = useState<{ key: string; data?: HistoryResponse; error?: string } | null>(null);
+  const [refresh, setRefresh] = useState(0);
+  useVisibleRefresh(() => setRefresh((value) => value + 1));
   const range = useMemo(() => ({ from: filters.from, to: filters.to || today }), [filters.from, filters.to, today]);
   const groupBy = suggestAttendanceHistoryGrouping({ period: filters.period, from: range.from || "2000-01-01", to: range.to });
   const summaryParams = useMemo(() => {
@@ -70,7 +73,7 @@ export function EmployeeLaborHistory({ timezone }: { timezone: string }) {
       if (!controller.signal.aborted) setSummary({ key: summaryUrl, data: body });
     }).catch((reason: unknown) => { if (!controller.signal.aborted) setSummary({ key: summaryUrl, error: reason instanceof Error ? reason.message : "No fue posible calcular el resumen." }); });
     return () => controller.abort();
-  }, [summaryUrl]);
+  }, [summaryUrl, refresh]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -80,7 +83,7 @@ export function EmployeeLaborHistory({ timezone }: { timezone: string }) {
       if (!controller.signal.aborted) setHistory({ key: historyUrl, data: body });
     }).catch((reason: unknown) => { if (!controller.signal.aborted) setHistory({ key: historyUrl, error: reason instanceof Error ? reason.message : "No fue posible cargar tus jornadas." }); });
     return () => controller.abort();
-  }, [historyUrl]);
+  }, [historyUrl, refresh]);
 
   function updateFilters(next: Partial<AttendanceHistoryFilters>) {
     setCursor(null);

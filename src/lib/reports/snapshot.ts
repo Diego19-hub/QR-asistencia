@@ -28,7 +28,7 @@ export type AttendanceExportSnapshot = {
   message?: string;
 };
 
-export function reportFromSnapshot(snapshot: AttendanceExportSnapshot): ReportRow[] {
+export function reportFromSnapshot(snapshot: AttendanceExportSnapshot, authorizedOvertimeIncluded = true): ReportRow[] {
   if (snapshot.status !== "complete") return [];
   const events = group(snapshot.events ?? []);
   const breaks = group(snapshot.breaks ?? []);
@@ -43,7 +43,7 @@ export function reportFromSnapshot(snapshot: AttendanceExportSnapshot): ReportRo
     const sourceBreaks = breaks.get(sessionId) ?? [];
     const pendingReview = s.pending_review === true;
     const incomplete = s.status === "open" || pendingReview || s.has_incomplete_breaks === true || sessionBreaks.some((item) => item.is_incomplete);
-    const approved = (overtime.get(sessionId) ?? []).reduce((sum, item) => sum + Number(item.minutes), 0);
+    const approved = authorizedOvertimeIncluded ? (overtime.get(sessionId) ?? []).reduce((sum, item) => sum + Number(item.minutes), 0) : null;
     const incidents: string[] = [];
     if (pendingReview) incidents.push("Jornada pendiente de revisión");
     else if (incomplete) incidents.push(pendingReview ? "Pendiente de revisión" : s.status === "open" ? "Jornada en curso" : "Descanso incompleto");
@@ -61,8 +61,8 @@ export function reportFromSnapshot(snapshot: AttendanceExportSnapshot): ReportRo
       originalClockIn: rawSessionEvents.find((event) => event.event_type === "clock_in")?.occurred_at ?? null,
       originalMealStart: sourceBreaks[0]?.started_at ?? null, originalMealEnd: sourceBreaks[0]?.ended_at ?? null,
       originalClockOut: rawSessionEvents.find((event) => event.event_type === "clock_out")?.occurred_at ?? null,
-      paidBreakMinutes: sessionBreaks.filter((item) => item.counts_as_work).reduce((sum, item) => sum + minutes(item.started_at, item.ended_at), 0),
-      unpaidBreakMinutes: sessionBreaks.filter((item) => !item.counts_as_work).reduce((sum, item) => sum + minutes(item.started_at, item.ended_at), 0),
+      paidBreakMinutes: Math.max(0, Number(s.all_break_minutes ?? 0) - Number(s.non_work_break_minutes ?? 0)),
+      unpaidBreakMinutes: Number(s.non_work_break_minutes ?? 0),
       allBreakMinutes: Number(s.all_break_minutes ?? 0), effectiveMinutes: Number(s.effective_work_minutes ?? 0),
       latenessMinutes: s.lateness_minutes as number | null, earlyDepartureMinutes: s.early_departure_minutes as number | null,
       detectedOvertimeMinutes: s.detected_overtime_minutes as number | null, approvedOvertimeMinutes: approved,
@@ -80,7 +80,4 @@ function group<T extends { session_id: string }>(items: T[]) {
   const result = new Map<string, T[]>();
   for (const item of items) result.set(item.session_id, [...(result.get(item.session_id) ?? []), item]);
   return result;
-}
-function minutes(start: string | null, end: string | null) {
-  return start && end ? Math.max(0, Math.round((Date.parse(end) - Date.parse(start)) / 60_000)) : 0;
 }

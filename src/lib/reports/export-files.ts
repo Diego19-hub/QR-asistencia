@@ -5,7 +5,7 @@ import type { AttendanceExportSnapshot } from "./snapshot";
 
 const COLORS = { navy: "14264A", blue: "2563EB", pale: "F1F5F9", stripe: "F7F9FC", border: "D7DFEA", text: "243247", muted: "64748B", white: "FFFFFF" };
 
-export async function createReportWorkbook(company: string, generatedAt: Date, filters: string[], rows: ReportRow[], snapshot?: AttendanceExportSnapshot) {
+export async function createReportWorkbook(company: string, generatedAt: Date, filters: string[], rows: ReportRow[], snapshot?: AttendanceExportSnapshot, authorizedOvertimeIncluded = true) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "QR-asistencia";
   workbook.created = generatedAt;
@@ -20,10 +20,10 @@ export async function createReportWorkbook(company: string, generatedAt: Date, f
   summary.mergeCells("A3:G3"); summary.getCell("A3").value = `Generado: ${formatDateTime(generatedAt)}${snapshot?.coverage ? `   ·   Cobertura: ${snapshot.coverage.from} a ${snapshot.coverage.to}` : ""}`;
   summary.mergeCells("A4:G4"); summary.getCell("A4").value = `Filtros: ${safeText(filters.join(" · ") || "Sin filtros adicionales")}`;
   summary.getRow(1).height = 30; summary.getRow(2).height = 25; summary.getRow(3).height = 22; summary.getRow(4).height = 30;
-  const totals = reportTotals(rows);
+  const totals = reportTotals(rows, authorizedOvertimeIncluded);
   summary.addRow([]);
   summary.addRow(["Indicador", "Valor", "Unidad", "", "Indicador", "Valor", "Unidad"]);
-  const executiveMetrics: [string, number, string][] = [
+  const executiveMetrics: [string, number | null, string][] = [
     ["Empleados con jornadas", totals.employees, "empleados"], ["Jornadas registradas", rows.length, "jornadas"],
     ["Presencia", totals.presence, "minutos"], ["Trabajo confirmado (cerradas completas)", totals.effective, "minutos"],
     ["Descansos computables", totals.paidBreak, "minutos"], ["Descansos no computables", totals.unpaidBreak, "minutos"],
@@ -35,7 +35,7 @@ export async function createReportWorkbook(company: string, generatedAt: Date, f
     const rowNumber = 7 + Math.floor(index / 2);
     const startColumn = index % 2 === 0 ? 1 : 5;
     summary.getCell(rowNumber, startColumn).value = metric[0];
-    summary.getCell(rowNumber, startColumn + 1).value = metric[1];
+    summary.getCell(rowNumber, startColumn + 1).value = metric[1] === null ? "No disponible" : metric[1];
     summary.getCell(rowNumber, startColumn + 2).value = metric[2] === "minutos" ? human(metric[1]) : metric[2];
   });
   const serverMetrics = snapshot?.summary?.metrics as Record<string, unknown> | undefined;
@@ -101,7 +101,7 @@ export async function createReportWorkbook(company: string, generatedAt: Date, f
         schedule: row.scheduledMinutes === null ? "Sin horario histórico" : `${time(row.scheduledStartAt, row.timezone)}–${time(row.scheduledEndAt, row.timezone)} (${row.scheduledMinutes} min)`,
         in: dateTime(row.clockIn, row.timezone), mealStart: dateTime(row.mealStart, row.timezone), mealEnd: dateTime(row.mealEnd, row.timezone), out: dateTime(row.clockOut, row.timezone),
         presence: row.presenceMinutes, presenceHours: row.presenceMinutes / 1440, paid: row.paidBreakMinutes, paidHours: row.paidBreakMinutes / 1440, unpaid: row.unpaidBreakMinutes, unpaidHours: row.unpaidBreakMinutes / 1440,
-        effective: row.incomplete ? "No disponible" : row.effectiveMinutes, effectiveHours: row.incomplete ? "No disponible" : row.effectiveMinutes / 1440, late: row.latenessMinutes, early: row.earlyDepartureMinutes, detected: row.detectedOvertimeMinutes, approved: row.approvedOvertimeMinutes,
+        effective: row.incomplete ? "No disponible" : row.effectiveMinutes, effectiveHours: row.incomplete ? "No disponible" : row.effectiveMinutes / 1440, late: row.latenessMinutes, early: row.earlyDepartureMinutes, detected: row.detectedOvertimeMinutes, approved: row.approvedOvertimeMinutes ?? "No disponible",
         correction: row.correctionApplied ? `Aplicada · v${row.resolutionVersion ?? "?"}` : "Sin aplicar",
         status: row.pendingReview ? "Pendiente de revisión" : row.incomplete ? (row.status === "open" ? "En curso" : "Incompleta") : row.unscheduled ? "Sin horario" : "Cerrada", incidents: safeText(row.incidents.join(", ")) });
     }
@@ -119,7 +119,8 @@ export async function createReportWorkbook(company: string, generatedAt: Date, f
 
   const overtime = workbook.addWorksheet("Horas extra", { views: [{ state: "frozen", ySplit: 1 }] });
   overtime.columns = [{ header: "Empleado", width: 34 }, { header: "Sucursal", width: 30 }, { header: "Fecha laboral", width: 16 }, { header: "Excedente detectado (min)", width: 28 }, { header: "Horas extra autorizadas (min)", width: 30 }, { header: "Jornada", width: 18 }];
-  for (const row of rows.filter((item) => (item.detectedOvertimeMinutes ?? 0) > 0 || item.approvedOvertimeMinutes > 0)) overtime.addRow([safeText(row.employeeName), safeText(row.branchName), excelDate(row.workDate), row.detectedOvertimeMinutes, row.approvedOvertimeMinutes, row.incomplete ? "Incompleta" : row.unscheduled ? "Sin horario" : "Cerrada"]);
+  for (const row of rows.filter((item) => (item.detectedOvertimeMinutes ?? 0) > 0 || (item.approvedOvertimeMinutes ?? 0) > 0 || !authorizedOvertimeIncluded)) overtime.addRow([safeText(row.employeeName), safeText(row.branchName), excelDate(row.workDate), row.detectedOvertimeMinutes, row.approvedOvertimeMinutes ?? "No disponible", row.incomplete ? "Incompleta" : row.unscheduled ? "Sin horario" : "Cerrada"]);
+  if (!authorizedOvertimeIncluded && overtime.rowCount === 1) overtime.addRow(["Horas extra autorizadas: No disponible"]);
   styleDataSheet(overtime, COLORS.navy, COLORS.blue); if (overtime.rowCount > 1) overtime.autoFilter = `A1:F${overtime.rowCount}`;
   for (const row of overtime.getRows(2, Math.max(0, overtime.rowCount - 1)) ?? []) { row.getCell(3).numFmt = "dd/mm/yyyy"; row.getCell(4).numFmt = "#,##0;[Red]-#,##0;–"; row.getCell(5).numFmt = "#,##0;[Red]-#,##0;–"; row.height = estimateRowHeight([row.getCell(1).text, row.getCell(2).text], [34, 30]); }
   configurePrint(overtime, "landscape", "1:1");
@@ -182,7 +183,7 @@ type EmployeeSummary = ReturnType<typeof buildEmployeeSummary>[number];
 function addEmployeeSummarySheet(workbook: ExcelJS.Workbook, employees: EmployeeSummary[]) {
   const sheet = workbook.addWorksheet("Resumen por empleado", { views: [{ state: "frozen", ySplit: 1 }], properties: { tabColor: { argb: `FF${COLORS.blue}` } } });
   sheet.columns = [{ header: "Empleado", width: 38 }, { header: "Número", width: 18 }, { header: "Jornadas", width: 14 }, { header: "Presencia (h:mm)", width: 19 }, { header: "Efectivo (h:mm)", width: 19 }, { header: "Descanso (h:mm)", width: 19 }, { header: "Retardo (h:mm)", width: 18 }, { header: "Extra detectada (h:mm)", width: 23 }, { header: "Extra autorizada (h:mm)", width: 23 }, { header: "Incompletas", width: 15 }, { header: "Incidencias", width: 45 }];
-  for (const employee of employees) sheet.addRow([safeText(employee.name), safeText(employee.number), employee.sessions, employee.presence / 1440, employee.effective / 1440, employee.breaks / 1440, employee.lateness / 1440, employee.detected / 1440, employee.approved / 1440, employee.incomplete, safeText(employee.incidents)]);
+  for (const employee of employees) sheet.addRow([safeText(employee.name), safeText(employee.number), employee.sessions, employee.presence / 1440, employee.effective / 1440, employee.breaks / 1440, employee.lateness / 1440, employee.detected / 1440, employee.approved === null ? "No disponible" : employee.approved / 1440, employee.incomplete, safeText(employee.incidents)]);
   styleDataSheet(sheet, COLORS.navy, COLORS.blue); if (sheet.rowCount > 1) sheet.autoFilter = `A1:K${sheet.rowCount}`;
   for (const row of sheet.getRows(2, Math.max(0, sheet.rowCount - 1)) ?? []) { for (const column of [4, 5, 6, 7, 8, 9]) row.getCell(column).numFmt = "[h]:mm"; row.height = estimateRowHeight([row.getCell(1).text, row.getCell(11).text], [38, 45]); }
   configurePrint(sheet, "landscape", "1:1");
@@ -227,7 +228,7 @@ function configurePrint(sheet: ExcelJS.Worksheet, orientation: "landscape" | "po
   sheet.headerFooter.oddFooter = "QR-asistencia · &A · Página &P de &N";
 }
 
-export async function createReportPdf(company: string, generatedAt: Date, filters: string[], rows: ReportRow[], snapshot?: AttendanceExportSnapshot) {
+export async function createReportPdf(company: string, generatedAt: Date, filters: string[], rows: ReportRow[], snapshot?: AttendanceExportSnapshot, authorizedOvertimeIncluded = true) {
   const doc = new PDFDocument({ size: "LETTER", layout: "landscape", margins: { top: 30, bottom: 36, left: 30, right: 30 }, bufferPages: true, info: { Title: `Reporte de asistencia - ${company}`, Author: "QR-asistencia", Subject: "Jornadas laborales" } });
   const chunks: Buffer[] = [];
   const complete = new Promise<Buffer>((resolve, reject) => { doc.on("data", (chunk: Buffer) => chunks.push(chunk)); doc.on("end", () => resolve(Buffer.concat(chunks))); doc.on("error", reject); });
@@ -238,7 +239,7 @@ export async function createReportPdf(company: string, generatedAt: Date, filter
   doc.y = 101;
   paragraph(doc, `Generado: ${formatDateTime(generatedAt)}${snapshot?.coverage ? `   ·   Cobertura: ${snapshot.coverage.from} a ${snapshot.coverage.to}` : ""}`, left, width, { size: 8, color: COLORS.muted });
   paragraph(doc, `Filtros: ${filters.join(" · ") || "Sin filtros adicionales"}`, left, width, { size: 8, color: COLORS.muted });
-  drawKpis(doc, reportTotals(rows), left, width);
+  drawKpis(doc, reportTotals(rows, authorizedOvertimeIncluded), left, width);
   const laborMetrics = snapshot?.summary?.metrics as Record<string, unknown> | undefined;
   if (snapshot && laborMetrics) drawServerMetrics(doc, snapshot, laborMetrics, left, width);
   if (snapshot?.limitations?.length) drawNotes(doc, "Alcance y limitaciones", snapshot.limitations, left, width, bottom);
@@ -374,21 +375,21 @@ function paragraph(doc: PDFKit.PDFDocument, text: string, x: number, width: numb
 }
 
 function buildEmployeeSummary(rows: ReportRow[]) {
-  const grouped = new Map<string, { name: string; number: string; sessions: number; presence: number; effective: number; breaks: number; lateness: number; detected: number; approved: number; incomplete: number; incidents: Set<string> }>();
+  const grouped = new Map<string, { name: string; number: string; sessions: number; presence: number; effective: number; breaks: number; lateness: number; detected: number; approved: number | null; incomplete: number; incidents: Set<string> }>();
   for (const row of rows) {
-    const value = grouped.get(row.employeeId) ?? { name: row.employeeName, number: row.employeeNumber, sessions: 0, presence: 0, effective: 0, breaks: 0, lateness: 0, detected: 0, approved: 0, incomplete: 0, incidents: new Set<string>() };
-    value.sessions += 1; value.presence += row.presenceMinutes; value.effective += row.effectiveMinutes; value.breaks += row.allBreakMinutes; value.lateness += row.latenessMinutes ?? 0; value.detected += row.detectedOvertimeMinutes ?? 0; value.approved += row.approvedOvertimeMinutes; value.incomplete += row.incomplete ? 1 : 0;
+    const value = grouped.get(row.employeeId) ?? { name: row.employeeName, number: row.employeeNumber, sessions: 0, presence: 0, effective: 0, breaks: 0, lateness: 0, detected: 0, approved: row.approvedOvertimeMinutes === null ? null : 0, incomplete: 0, incidents: new Set<string>() };
+    value.sessions += 1; value.presence += row.presenceMinutes; value.effective += row.effectiveMinutes; value.breaks += row.allBreakMinutes; value.lateness += row.latenessMinutes ?? 0; value.detected += row.detectedOvertimeMinutes ?? 0; if (value.approved !== null) value.approved = row.approvedOvertimeMinutes === null ? null : value.approved + row.approvedOvertimeMinutes; value.incomplete += row.incomplete ? 1 : 0;
     row.incidents.forEach((incident) => value.incidents.add(incident)); grouped.set(row.employeeId, value);
   }
   return [...grouped.values()].sort((a, b) => a.name.localeCompare(b.name, "es")).map((item) => ({ ...item, incidents: [...item.incidents].join(", ") }));
 }
-function reportTotals(rows: ReportRow[]) {
+function reportTotals(rows: ReportRow[], authorizedOvertimeIncluded = true) {
   return {
     employees: new Set(rows.map((row) => row.employeeId)).size, sessions: rows.length,
     presence: rows.reduce((sum, row) => sum + row.presenceMinutes, 0), effective: rows.reduce((sum, row) => sum + row.effectiveMinutes, 0),
     paidBreak: rows.reduce((sum, row) => sum + row.paidBreakMinutes, 0), unpaidBreak: rows.reduce((sum, row) => sum + row.unpaidBreakMinutes, 0), breaks: rows.reduce((sum, row) => sum + row.allBreakMinutes, 0),
     lateness: rows.reduce((sum, row) => sum + (row.latenessMinutes ?? 0), 0), early: rows.reduce((sum, row) => sum + (row.earlyDepartureMinutes ?? 0), 0),
-    detected: rows.reduce((sum, row) => sum + (row.detectedOvertimeMinutes ?? 0), 0), approved: rows.reduce((sum, row) => sum + row.approvedOvertimeMinutes, 0),
+    detected: rows.reduce((sum, row) => sum + (row.detectedOvertimeMinutes ?? 0), 0), approved: authorizedOvertimeIncluded ? rows.reduce((sum, row) => sum + (row.approvedOvertimeMinutes ?? 0), 0) : null,
     incomplete: rows.filter((row) => row.incomplete).length, open: rows.filter((row) => row.status === "open" && !row.pendingReview).length, pendingReview: rows.filter((row) => row.pendingReview).length,
   };
 }
@@ -399,7 +400,7 @@ function time(value: string | null, timezone: string) { return value ? new Intl.
 function dateTime(value: string | null, timezone: string) { if (!value) return null; const parts = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(new Date(value)); const field = (name: string) => Number(parts.find((part) => part.type === name)?.value ?? 0); return new Date(Date.UTC(field("year"), field("month") - 1, field("day"), field("hour"), field("minute"), field("second"))); }
 function excelDate(value: string) { const [year, month, day] = value.split("-").map(Number); return new Date(Date.UTC(year, month - 1, day)); }
 function formatDateTime(value: Date) { return value.toLocaleString("es-MX", { timeZone: "America/Mexico_City", dateStyle: "medium", timeStyle: "short" }); }
-function human(minutes: number) { return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`; }
+function human(minutes: number | null) { return minutes === null ? "No disponible" : `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`; }
 function show(value: unknown) { return value == null ? "No disponible" : String(value); }
 function columnLetter(number: number) { let result = ""; while (number > 0) { const remainder = (number - 1) % 26; result = String.fromCharCode(65 + remainder) + result; number = Math.floor((number - 1) / 26); } return result; }
 function estimateRowHeight(values: string[], widths: number[]) { const lines = values.reduce((max, value, index) => Math.max(max, Math.ceil(Math.max(1, value.length) / Math.max(8, Math.floor(widths[index] * 1.08)))), 1); return Math.min(120, Math.max(24, lines * 14 + 8)); }

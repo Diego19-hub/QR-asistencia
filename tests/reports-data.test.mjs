@@ -9,6 +9,11 @@ const dataSource = await readFile(new URL("../src/lib/reports/data.ts", import.m
 const pagination = await readFile(new URL("../src/lib/reports/pagination.ts", import.meta.url), "utf8");
 const dashboard = await readFile(new URL("../src/components/reports/reports-dashboard.tsx", import.meta.url), "utf8");
 const exportRoute = await readFile(new URL("../src/app/api/reports/export/route.ts", import.meta.url), "utf8");
+const snapshotMapper = await readFile(new URL("../src/lib/reports/snapshot.ts", import.meta.url), "utf8");
+const attendanceManagement = await readFile(new URL("../src/components/attendance/attendance-management.tsx", import.meta.url), "utf8");
+const employeePortal = await readFile(new URL("../src/components/employee/employee-portal.tsx", import.meta.url), "utf8");
+const employeeAdjustments = await readFile(new URL("../src/components/employee/employee-adjustments.tsx", import.meta.url), "utf8");
+const visibleRefresh = await readFile(new URL("../src/lib/attendance/use-visible-refresh.ts", import.meta.url), "utf8");
 
 const reportFilters = { from: "2026-10-01", to: "2026-10-31", branchId: "", employeeId: "", status: "all" };
 
@@ -97,4 +102,25 @@ test("oversized exports fail closed before allocating partial files", () => {
   assert.match(exportRoute, /apiError\("report_too_large"[\s\S]*?, 413/);
   assert.ok(exportRoute.indexOf("snapshot.status !== \"complete\"") < exportRoute.indexOf("await createReportWorkbook"));
   assert.ok(exportRoute.indexOf("snapshot.status !== \"complete\"") < exportRoute.indexOf("await createReportPdf"));
+});
+
+test("report access distinguishes unavailable authorized overtime from zero and avoids querying restricted rows", () => {
+  assert.match(dataSource, /p_permission:\s*"overtime\.manage"/);
+  assert.match(dataSource, /authorizedOvertimeIncluded\s*\?\s*fetchBatched\(scope, "overtime_authorizations"/);
+  assert.match(dataSource, /approvedOvertimeMinutes:\s*authorizedOvertimeIncluded\s*\?/);
+  assert.match(exportRoute, /function withoutAuthorizedOvertime/);
+  assert.match(exportRoute, /approved_overtime:\s*\[\]/);
+  assert.match(dashboard, /summary\?\.approvedOvertimeMinutes === null \? "No disponible"/);
+  assert.match(dashboard, /approved:\s*summary\?\.approvedOvertimeMinutes/);
+  assert.match(snapshotMapper, /authorizedOvertimeIncluded \? \(overtime\.get\(sessionId\)/);
+});
+
+test("Owner and Employee refresh current attendance projections while visible and on focus", () => {
+  assert.match(visibleRefresh, /setInterval\(refreshWhenVisible, ATTENDANCE_REFRESH_INTERVAL_MS\)/);
+  assert.match(visibleRefresh, /addEventListener\("visibilitychange"/);
+  assert.match(attendanceManagement, /useVisibleRefresh\(refreshAppliedProjection\)/);
+  assert.match(attendanceManagement, /onApplied=\{refreshAppliedProjection\}/);
+  assert.match(employeePortal, /useVisibleRefresh\(\(\) => \{ void load\(page, undefined, true\); \}/);
+  assert.match(employeePortal, /onApplied=\{\(\) => \{ void load\(page, undefined, true\); \}\}/);
+  assert.match(employeeAdjustments, /if \(result\.applied === true\) onApplied\?\.\(\)/);
 });

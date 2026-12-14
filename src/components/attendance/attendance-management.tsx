@@ -12,6 +12,7 @@ import { AttendanceCorrectionsPanel } from "@/components/attendance/attendance-c
 import { dateInTimeZone, formatInTimeZone } from "@/lib/datetime";
 import { attendanceHistoryRange, initialAttendanceHistoryFilters, suggestAttendanceHistoryGrouping, type AttendanceHistoryFilters, type AttendanceHistoryGrouping, type AttendanceHistoryPeriod } from "@/lib/attendance/history-period";
 import { getAttendanceStatus } from "@/lib/attendance/presentation";
+import { useVisibleRefresh } from "@/lib/attendance/use-visible-refresh";
 
 type Branch = { id: string; name: string; timezone: string };
 type EmployeeOption = { id: string; employeeNumber: string; name: string; branchId: string | null; active?: boolean };
@@ -98,6 +99,11 @@ export function AttendanceManagement() {
   const [dossierTab, setDossierTab] = useState<DossierTab>("summary");
   const [dossierRequest, setDossierRequest] = useState<{ key: string; item?: EmployeeDossier; error?: string } | null>(null);
   const [dossierRetry, setDossierRetry] = useState(0);
+  const refreshAppliedProjection = () => {
+    setRetry((value) => value + 1);
+    setSummaryRetry((value) => value + 1);
+  };
+  useVisibleRefresh(refreshAppliedProjection);
 
   const params = useMemo(() => {
     const value = new URLSearchParams({ companyId: company.companyId, period: applied.period, status: applied.status, employeeStatus: applied.employeeStatus, pageSize: "50", includeEmployees: "false" });
@@ -359,6 +365,7 @@ export function AttendanceManagement() {
       companyId={company.companyId}
       branches={data?.branches ?? []}
       sessions={data?.items ?? []}
+      onApplied={refreshAppliedProjection}
     /> : null}
 
     {error && (!dossierEmployeeId || dossierTab === "history" || dossierTab === "events") ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"><span>{error}</span><button type="button" onClick={() => { setRequest({ key: requestUrl, status: "loading" }); setRetry((value) => value + 1); }} className="inline-flex h-10 items-center gap-2 rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold"><RefreshCw size={14} />Reintentar</button></div> : null}

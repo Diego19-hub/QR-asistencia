@@ -151,3 +151,54 @@ test("applied corrections are distinct from original movements in PDF and XLSX e
   assert.ok(pdf.length > 1000);
   assert.equal(pdf.subarray(0, 8).toString("ascii"), "%PDF-1.3");
 });
+
+test("snapshot break totals reuse SQL flooring instead of rounding every interval", () => {
+  const snapshot = {
+    status: "complete",
+    breaks: [
+      { id: "break-a", session_id: sample.sessionId, counts_as_work: false, started_at: "2026-10-06T17:00:00.000Z", ended_at: "2026-10-06T17:00:20.000Z", is_incomplete: false },
+      { id: "break-b", session_id: sample.sessionId, counts_as_work: false, started_at: "2026-10-06T18:00:00.000Z", ended_at: "2026-10-06T18:00:40.000Z", is_incomplete: false },
+    ],
+    sessions: [{ session: { session_id: sample.sessionId, local_work_date: sample.workDate, timezone: sample.timezone, status: "closed", presence_minutes: 60, all_break_minutes: 1, non_work_break_minutes: 1, effective_work_minutes: 59, scheduled_minutes: 60 }, employee: { id: sample.employeeId, number: "E-1", name: "Persona" }, branch: { id: sample.branchId, name: "Sucursal" } }],
+  };
+  const [row] = reportFromSnapshot(snapshot);
+  assert.equal(row.allBreakMinutes, 1);
+  assert.equal(row.unpaidBreakMinutes, 1);
+  assert.equal(row.paidBreakMinutes, 0);
+});
+
+test("pending proposals do not replace report movements before an applied resolution exists", () => {
+  const snapshot = {
+    status: "complete",
+    events: [{ id: "original-in", session_id: sample.sessionId, event_type: "clock_in", sequence_no: 1, occurred_at: sample.clockIn }],
+    sessions: [{ session: { session_id: sample.sessionId, local_work_date: sample.workDate, timezone: sample.timezone, status: "closed", started_at: sample.clockIn, presence_minutes: 480, all_break_minutes: 0, non_work_break_minutes: 0, effective_work_minutes: 480, scheduled_minutes: 480, applied_resolution_id: null, effective_events: [{ event_type: "clock_in", occurred_at: "2026-10-06T16:00:00.000Z" }] }, employee: { id: sample.employeeId, number: "E-1", name: "Persona" }, branch: { id: sample.branchId, name: "Sucursal" } }],
+  };
+  const [row] = reportFromSnapshot(snapshot);
+  assert.equal(row.clockIn, sample.clockIn);
+  assert.equal(row.correctionApplied, false);
+});
+
+test("unauthorized overtime stays unavailable in snapshot rows and PDF/XLSX exports", async () => {
+  const snapshot = { status: "complete", approved_overtime: [{ session_id: sample.sessionId, minutes: 30, status: "approved" }], sessions: [{ session: { session_id: sample.sessionId, local_work_date: sample.workDate, timezone: sample.timezone, status: "closed", presence_minutes: 480, all_break_minutes: 60, non_work_break_minutes: 0, effective_work_minutes: 480, scheduled_minutes: 480, detected_overtime_minutes: 60 }, employee: { id: sample.employeeId, number: sample.employeeNumber, name: sample.employeeName }, branch: { id: sample.branchId, name: sample.branchName } }] };
+  const [row] = reportFromSnapshot(snapshot, false);
+  assert.equal(row.approvedOvertimeMinutes, null);
+
+  const hidden = { ...sample, approvedOvertimeMinutes: null };
+  const workbookBytes = await createReportWorkbook("Empresa", new Date("2026-10-11T12:00:00Z"), [], [hidden], undefined, false);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(workbookBytes);
+  assert.equal(workbook.getWorksheet("Resumen").getCell("F11").value, "No disponible");
+  assert.equal(workbook.getWorksheet("Asistencias").getRow(2).getCell(23).value, "No disponible");
+  assert.equal(workbook.getWorksheet("Horas extra").getRow(2).getCell(5).value, "No disponible");
+  assert.equal(workbook.getWorksheet("Resumen por empleado").getRow(2).getCell(9).value, "No disponible");
+
+  const pdf = await createReportPdf("Empresa", new Date("2026-10-11T12:00:00Z"), [], [hidden], undefined, false);
+  assert.ok(extractPdfText(pdf).includes("No disponible"));
+  const emptyPdf = await createReportPdf("Empresa", new Date("2026-10-11T12:00:00Z"), [], [], undefined, false);
+  assert.ok(extractPdfText(emptyPdf).includes("No disponible"));
+  const emptyWorkbookBytes = await createReportWorkbook("Empresa", new Date("2026-10-11T12:00:00Z"), [], [], undefined, false);
+  const emptyWorkbook = new ExcelJS.Workbook();
+  await emptyWorkbook.xlsx.load(emptyWorkbookBytes);
+  assert.equal(emptyWorkbook.getWorksheet("Resumen").getCell("F11").value, "No disponible");
+  assert.equal(emptyWorkbook.getWorksheet("Horas extra").getRow(2).getCell(1).value, "Horas extra autorizadas: No disponible");
+});

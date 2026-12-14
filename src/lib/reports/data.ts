@@ -47,7 +47,7 @@ export type ReportRow = {
   latenessMinutes: number | null;
   earlyDepartureMinutes: number | null;
   detectedOvertimeMinutes: number | null;
-  approvedOvertimeMinutes: number;
+  approvedOvertimeMinutes: number | null;
   status: "open" | "closed";
   pendingReview: boolean;
   correctionApplied: boolean;
@@ -63,7 +63,7 @@ export type ReportRow = {
 export type ReportSummary = {
   employees: number; sessions: number; presenceMinutes: number; effectiveMinutes: number;
   paidBreakMinutes: number; unpaidBreakMinutes: number; latenessMinutes: number;
-  earlyDepartureMinutes: number; detectedOvertimeMinutes: number; approvedOvertimeMinutes: number;
+  earlyDepartureMinutes: number; detectedOvertimeMinutes: number; approvedOvertimeMinutes: number | null;
   incomplete: number; open: number; pendingReview: number; incidents: number;
 };
 
@@ -105,6 +105,13 @@ export async function loadReport(request: Request): Promise<ReportResult> {
       ? fail(503, "report_permission_unavailable", "No fue posible validar tus permisos para consultar reportes.")
       : fail(403, "reports_forbidden", "No tienes permiso para consultar reportes en esta empresa.");
   }
+  const overtimePermissionResult = await scope.supabase.rpc("current_user_has_company_permission", {
+    p_company_id: scope.company.companyId,
+    p_permission: "overtime.manage",
+  });
+  const overtimePermission = classifyCompanyPermissionCheck(overtimePermissionResult.data, overtimePermissionResult.error);
+  if (!overtimePermission.allowed && overtimePermission.reason === "unavailable") return fail(503, "overtime_permission_unavailable", "No fue posible validar el permiso para consultar horas extra autorizadas.");
+  const authorizedOvertimeIncluded = overtimePermission.allowed;
   const params = new URL(request.url).searchParams;
   const from = params.get("from") ?? "";
   const to = params.get("to") ?? "";
@@ -159,13 +166,13 @@ export async function loadReport(request: Request): Promise<ReportResult> {
     ok: true, scope, filters, rows: [], totalRows: 0, truncated: false,
     branches: branchRows.map((item) => ({ id: item.id, name: item.name })),
     employees: employeeRows.map((item) => ({ id: item.id, employeeNumber: item.employee_number, name: `${item.first_name} ${item.last_name}`, branchId: item.branch_id })),
-    summary: emptySummary(), analytics: { byDay: [], byEmployee: [], byBranch: [] }, payPeriodRule,
+    summary: emptySummary(authorizedOvertimeIncluded), analytics: { byDay: [], byEmployee: [], byBranch: [] }, payPeriodRule,
   };
 
   const [breakResult, eventResult, authorizationResult, rulesResult] = await Promise.all([
     fetchBatched(scope, "attendance_breaks", "session_id,is_incomplete,counts_as_work,started_at,ended_at,break_rule_id", sessionIds),
     fetchBatched(scope, "attendance_events", "session_id,event_type,occurred_at", sessionIds),
-    fetchBatched(scope, "overtime_authorizations", "session_id,minutes,status", sessionIds),
+    authorizedOvertimeIncluded ? fetchBatched(scope, "overtime_authorizations", "session_id,minutes,status", sessionIds) : Promise.resolve({ data: [], error: null }),
     scope.supabase.from("break_rules").select("id,name,code").eq("company_id", scope.company.companyId),
   ]);
   if (breakResult.error || eventResult.error || authorizationResult.error || rulesResult.error) return fail(503, "report_details_failed", "No fue posible cargar eventos, descansos o autorizaciones.");
@@ -203,7 +210,7 @@ export async function loadReport(request: Request): Promise<ReportResult> {
     const mealBreak = withRules.find((item) => /meal|comida/i.test(`${item.rule?.code ?? ""} ${item.rule?.name ?? ""}`)) ?? withRules[0];
     const pendingReview = total.pending_review === true;
     const incomplete = total.status === "open" || pendingReview || withRules.some((item) => item.is_incomplete || (item.started_at && !item.ended_at));
-    const approved = (authBySession.get(id) ?? []).filter((item) => item.status === "approved").reduce((sum, item) => sum + Number(item.minutes), 0);
+    const approved = authorizedOvertimeIncluded ? (authBySession.get(id) ?? []).filter((item) => item.status === "approved").reduce((sum, item) => sum + Number(item.minutes), 0) : null;
     const incidents: string[] = [];
     if (pendingReview) incidents.push("Jornada pendiente de revisión");
     else if (incomplete) incidents.push(pendingReview ? "Pendiente de revisión" : total.status === "open" ? "Jornada en curso" : "Descanso incompleto");
@@ -254,7 +261,7 @@ export async function loadReport(request: Request): Promise<ReportResult> {
     presenceMinutes: sum(mapped, (item) => item.presenceMinutes), effectiveMinutes: sum(mapped, (item) => item.effectiveMinutes),
     paidBreakMinutes: sum(mapped, (item) => item.paidBreakMinutes), unpaidBreakMinutes: sum(mapped, (item) => item.unpaidBreakMinutes),
     latenessMinutes: sum(mapped, (item) => item.latenessMinutes ?? 0), earlyDepartureMinutes: sum(mapped, (item) => item.earlyDepartureMinutes ?? 0),
-    detectedOvertimeMinutes: sum(mapped, (item) => item.detectedOvertimeMinutes ?? 0), approvedOvertimeMinutes: sum(mapped, (item) => item.approvedOvertimeMinutes),
+    detectedOvertimeMinutes: sum(mapped, (item) => item.detectedOvertimeMinutes ?? 0), approvedOvertimeMinutes: authorizedOvertimeIncluded ? sum(mapped, (item) => item.approvedOvertimeMinutes ?? 0) : null,
     incomplete: mapped.filter((item) => item.incomplete).length, open: mapped.filter((item) => item.status === "open" && !item.pendingReview).length,
     pendingReview: mapped.filter((item) => item.pendingReview).length,
     incidents: mapped.filter((item) => item.incidents.length > 0).length,
@@ -313,8 +320,8 @@ function sum(items: ReportRow[], value: (item: ReportRow) => number) {
   return items.reduce((total, item) => total + value(item), 0);
 }
 
-function emptySummary(): ReportSummary {
-  return { employees: 0, sessions: 0, presenceMinutes: 0, effectiveMinutes: 0, paidBreakMinutes: 0, unpaidBreakMinutes: 0, latenessMinutes: 0, earlyDepartureMinutes: 0, detectedOvertimeMinutes: 0, approvedOvertimeMinutes: 0, incomplete: 0, open: 0, pendingReview: 0, incidents: 0 };
+function emptySummary(authorizedOvertimeIncluded: boolean): ReportSummary {
+  return { employees: 0, sessions: 0, presenceMinutes: 0, effectiveMinutes: 0, paidBreakMinutes: 0, unpaidBreakMinutes: 0, latenessMinutes: 0, earlyDepartureMinutes: 0, detectedOvertimeMinutes: 0, approvedOvertimeMinutes: authorizedOvertimeIncluded ? 0 : null, incomplete: 0, open: 0, pendingReview: 0, incidents: 0 };
 }
 
 export function reportResponseError(result: Extract<ReportResult, { ok: false }>) {
