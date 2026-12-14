@@ -13,13 +13,20 @@ function safeFilePart(value: string) { return value.normalize("NFD").replace(/[\
 function apiError(code: string, message: string, status: number, headers: HeadersInit = {}) {
   return Response.json({ error: { code, message } }, { status, headers: { "Cache-Control": "no-store", ...headers } });
 }
+function logExportFailure(stage: string, error: unknown, requestId: string, requestedFormat: string | null) {
+  const candidate = error && typeof error === "object" ? error as { name?: unknown; code?: unknown } : {};
+  const errorName = typeof candidate.name === "string" && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(candidate.name) ? candidate.name : "UnknownError";
+  const errorCode = typeof candidate.code === "string" && /^[A-Za-z0-9_-]{1,20}$/.test(candidate.code) ? candidate.code : undefined;
+  const format = requestedFormat === "xlsx" || requestedFormat === "pdf" || requestedFormat === "json" ? requestedFormat : "invalid";
+  console.error(JSON.stringify({ event: "report_export_failure", requestId, format, stage, errorName, ...(errorCode ? { errorCode } : {}) }));
+}
 function calendarDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
   return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
 }
 
-async function handleExport(request: Request) {
+async function handleExport(request: Request, requestId: string) {
   const url = new URL(request.url);
   const format = url.searchParams.get("format");
   if (format !== "xlsx" && format !== "pdf" && format !== "json") return apiError("invalid_format", "Elige Excel, PDF o expediente estructurado.", 400);
@@ -48,6 +55,7 @@ async function handleExport(request: Request) {
 
   const lease = claim.lease;
   let responseOwnsLease = false;
+  let stage = "quota";
   try {
     const { data: quota, error: quotaError } = await admin.scope.supabase.rpc("consume_report_export_quota", {
       p_company_id: admin.scope.company.companyId,
@@ -76,6 +84,7 @@ async function handleExport(request: Request) {
       || (includeDossier && !employeeId)) {
       return apiError("invalid_report_filters", "Los filtros del reporte no son válidos.", 400);
     }
+    stage = "snapshot";
     const { data: rawSnapshot, error: snapshotError } = await admin.scope.supabase.rpc("attendance_export_snapshot", {
       p_company_id: admin.scope.company.companyId, p_from: from || null, p_to: to, p_branch_id: branchId,
       p_employee_id: employeeId, p_employee_status: employeeStatus, p_status: status, p_own: false,
@@ -88,7 +97,9 @@ async function handleExport(request: Request) {
     if (snapshot.status !== "complete") return apiError("report_too_large", snapshot.message ?? "El alcance supera los límites; reduce periodo o filtros. No se generó un archivo parcial.", 413);
     const exportSnapshot = authorizedOvertimeIncluded ? snapshot : withoutAuthorizedOvertime(snapshot);
     const coverageFrom = exportSnapshot.coverage?.from ?? (from || to);
+    stage = "report_rows";
     const rows = reportFromSnapshot(exportSnapshot, authorizedOvertimeIncluded);
+    stage = "attendance_permission";
     const attendancePermissionResult = await admin.scope.supabase.rpc("current_user_has_company_permission", {
       p_company_id: admin.scope.company.companyId, p_permission: "attendance.read",
     });
@@ -109,6 +120,7 @@ async function handleExport(request: Request) {
       }
       const employeeWeekPairs = [...new Map(rows.map((row) => ({ employeeId: row.employeeId, weekStart: weekStartForDate(row.workDate) }))
         .map((pair) => [`${pair.employeeId}:${pair.weekStart}`, pair])).values()];
+      stage = "labor_weeks";
       const laborResult = await loadReportLaborWeeks(admin.scope.supabase, admin.scope.company.companyId, employeeNames,
         employeeWeekPairs, authorizedOvertimeIncluded);
       if (laborResult.error) return apiError("labor_week_report_unavailable", "No fue posible consultar la clasificación laboral semanal vigente.", 503);
@@ -120,6 +132,7 @@ async function handleExport(request: Request) {
     const filters = [`Periodo (${period}): ${coverageFrom} a ${to}`, branchId ? `Sucursal: ${branchId}` : "Todas las sucursales", employeeId ? `Empleado: ${employeeId}` : `Todos los empleados (${employeeStatus})`, `Estado: ${status}`, "Cálculos y movimientos capturados en una instantánea PostgreSQL"];
     let dossier: EmployeeAttendanceDossier | undefined;
     if (includeDossier) {
+      stage = "dossier_permissions";
       const [auditPermissionResult, companyReadResult, correctionReviewResult] = await Promise.all([
         admin.scope.supabase.rpc("current_user_has_company_permission", { p_company_id: admin.scope.company.companyId, p_permission: "company.manage" }),
         admin.scope.supabase.rpc("current_user_has_company_permission", { p_company_id: admin.scope.company.companyId, p_permission: "company.read" }),
@@ -132,6 +145,7 @@ async function handleExport(request: Request) {
       if ((!companyReadPermission.allowed && companyReadPermission.reason === "unavailable")
         || (!correctionReviewPermission.allowed && correctionReviewPermission.reason === "unavailable")) return apiError("correction_history_permission_unavailable", "No fue posible validar el acceso al historial de correcciones.", 503);
       if (!companyReadPermission.allowed && !correctionReviewPermission.allowed) return apiError("correction_history_forbidden", "No tienes permiso para consultar el historial completo de correcciones de este empleado.", 403);
+      stage = "dossier_sources";
       dossier = await loadEmployeeAttendanceDossier({
         supabase: admin.scope.supabase,
         company: { id: admin.scope.company.companyId, name: admin.scope.company.companyName },
@@ -141,6 +155,7 @@ async function handleExport(request: Request) {
         canReadAuthorizedOvertime: authorizedOvertimeIncluded,
       });
     }
+    stage = "dossier_serialization";
     const dossierBody = dossier ? JSON.stringify(dossier) : null;
     if (dossierBody && Buffer.byteLength(dossierBody, "utf8") > 20 * 1024 * 1024) return apiError("dossier_too_large", "El expediente supera el límite de descarga; reduce el periodo.", 413);
     if (format === "json" && dossier) {
@@ -153,6 +168,7 @@ async function handleExport(request: Request) {
       responseOwnsLease = true;
       return response;
     }
+    stage = format === "xlsx" ? "xlsx_generation" : "pdf_generation";
     const file = format === "xlsx"
       ? await createReportWorkbook(admin.scope.company.companyName, generatedAt, filters, rows, exportSnapshot, authorizedOvertimeIncluded, laborWeeks, attendanceStatusAvailable, dossier)
       : await createReportPdf(admin.scope.company.companyName, generatedAt, filters, rows, exportSnapshot, authorizedOvertimeIncluded, laborWeeks, attendanceStatusAvailable, dossier);
@@ -171,7 +187,8 @@ async function handleExport(request: Request) {
     } });
     responseOwnsLease = true;
     return response;
-  } catch {
+  } catch (error) {
+    logExportFailure(stage, error, requestId, format);
     return apiError("export_generation_failed", "No fue posible generar el reporte. Intenta nuevamente.", 500);
   } finally {
     if (!responseOwnsLease) await lease.release();
@@ -207,10 +224,11 @@ export async function GET(request: Request) {
   let status = 500;
 
   try {
-    const response = await handleExport(request);
+    const response = await handleExport(request, requestId);
     status = response.status;
     return response;
-  } catch {
+  } catch (error) {
+    logExportFailure("export_setup", error, requestId, requestedFormat);
     return apiError("export_generation_failed", "No fue posible generar el reporte. Intenta nuevamente.", 500);
   } finally {
     // Deliberately omit URLs, query filters, tenant/user IDs, cookies, and report data.

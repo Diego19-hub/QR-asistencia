@@ -35,6 +35,24 @@ test("dossier fingerprint is deterministic, verifiable from its content, and cha
   assert.notEqual(digest, createDossierDigest({ ...dossier, originalEvents: [] }));
 });
 
+test("JSON dossier serialization preserves the complete synthetic evidence and matching integrity hash", () => {
+  const payload = { ...dossier, integrity: { algorithm: "SHA-256", digest: createDossierDigest(dossier),
+    scope: "downloaded-file-content", canonicalization: "JSON UTF-8 compacto; llaves ordenadas", note: "No es firma certificada." } };
+  const decoded = JSON.parse(JSON.stringify(payload));
+  assert.equal(decoded.integrity.digest, createDossierDigest(Object.fromEntries(Object.entries(decoded).filter(([key]) => key !== "integrity"))));
+  assert.deepEqual(decoded.sessions, dossier.sessions);
+  assert.deepEqual(decoded.originalEvents, dossier.originalEvents);
+  assert.deepEqual(decoded.originalBreaks, dossier.originalBreaks);
+  assert.deepEqual(decoded.ownerDirectEntries, dossier.ownerDirectEntries);
+  assert.deepEqual(decoded.ownerDirectAcknowledgements, dossier.ownerDirectAcknowledgements);
+  assert.deepEqual(decoded.corrections, dossier.corrections);
+  assert.deepEqual(decoded.correctionResponses, dossier.correctionResponses);
+  assert.deepEqual(decoded.disputes, dossier.disputes);
+  assert.deepEqual(decoded.disputeStatements, dossier.disputeStatements);
+  assert.equal(decoded.captureAuditAvailable, dossier.captureAuditAvailable);
+  assert.equal(decoded.captureAuditComplete, dossier.captureAuditComplete);
+});
+
 test("restricted overtime values are removed recursively while unavailable status remains explicit", () => {
   const value = stripAuthorizedOvertime({ laborIndicators: { authorizedOvertimeAvailable: false }, original_values: { authorized_overtime: { minutes: 90 }, totals: { approved_overtime_minutes: 60, presence_minutes: 400 } } });
   assert.deepEqual(value, { laborIndicators: { authorizedOvertimeAvailable: false }, original_values: { totals: { presence_minutes: 400 } } });
@@ -83,5 +101,19 @@ test("dossier route is employee-filtered, uses the authenticated scope client, a
   assert.match(source, /Dossier source is incomplete/);
   assert.match(source, /stripAuthorizedOvertime/);
   assert.match(route, /correction_history_forbidden/);
+  assert.match(route, /format === "json" \|\| url\.searchParams\.get\("dossier"\) === "true"/);
+  assert.match(route, /"Content-Type": "application\/json; charset=utf-8"/);
+  assert.match(route, /new Response\(dossierBody/);
+  assert.match(route, /stage = "dossier_serialization"/);
+  assert.match(route, /event: "report_export_failure"/);
+  assert.doesNotMatch(route, /error\.message|error\.stack|request\.url\s*,/);
   assert.doesNotMatch(source, /service_role/i);
+});
+
+test("dossier history sources are queried together once their correction identifiers are known", async () => {
+  const source = await readFile(new URL("../src/lib/reports/employee-dossier.ts", import.meta.url), "utf8");
+  const relatedQueries = source.slice(source.indexOf("const [correctionResponses"), source.indexOf("const disputeIds"));
+  assert.match(relatedQueries, /const \[correctionResponses, correctionResolutions, disputes\] = await Promise\.all\(/);
+  assert.match(relatedQueries, /"attendance_disputes"/);
+  assert.match(source, /const disputeStatements = await selectByIds/);
 });

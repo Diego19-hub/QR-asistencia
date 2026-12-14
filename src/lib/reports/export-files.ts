@@ -106,7 +106,7 @@ export async function createReportWorkbook(company: string, generatedAt: Date, f
         effective: row.incomplete ? "No disponible" : row.effectiveMinutes, effectiveHours: row.incomplete ? "No disponible" : row.effectiveMinutes / 1440, late: row.latenessMinutes, early: row.earlyDepartureMinutes, detected: row.detectedOvertimeMinutes, approved: row.approvedOvertimeMinutes ?? "No disponible",
         correction: row.correctionApplied ? `Aplicada · v${row.resolutionVersion ?? "?"}` : "Sin aplicar",
         status: row.pendingReview ? "Pendiente de revisión" : row.incomplete ? (row.status === "open" ? "En curso" : "Incompleta") : row.unscheduled ? "Sin horario" : "Cerrada", incidents: safeText(row.incidents.join(", ")),
-        legalCalendar: safeText([row.legalCalendar.mandatoryRestDay, row.legalCalendar.electoralRestDayStatus === "indeterminate_without_official_calendar" ? "Festivo electoral no verificado" : null, row.legalCalendar.sundayAttendanceRegistered ? "Registro dominical; no se calcula prima" : null, row.legalCalendar.weeklyRestReview === "possible_consecutive_seven_workdays" ? "Revisar posible descanso insuficiente: registros en siete fechas consecutivas" : null, row.legalCalendar.scheduleReference === "unavailable" ? "Horario histórico no disponible" : null].filter(Boolean).join(" · ") || "Sin señal legal en los registros disponibles"),
+        legalCalendar: safeText([row.legalCalendar.mandatoryRestDay, row.legalCalendar.sundayAttendanceRegistered ? "Registro dominical; no se calcula prima" : null, row.legalCalendar.weeklyRestReview === "possible_consecutive_seven_workdays" ? "Revisar posible descanso insuficiente: registros en siete fechas consecutivas" : null, row.legalCalendar.scheduleReference === "unavailable" ? "Horario histórico no disponible" : null].filter(Boolean).join(" · ") || "Sin señal legal en los registros disponibles"),
         acknowledgement: row.originKind !== "owner_direct" ? "No aplica" : row.employeeAcknowledgementAvailable === false ? "No disponible" : row.employeeAcknowledgementStatus === "confirmed" ? "Confirmada" : row.employeeAcknowledgementStatus === "pending" ? "Pendiente de Employee" : "No disponible" });
     }
     styleDataSheet(sheet, COLORS.navy, COLORS.blue);
@@ -319,7 +319,7 @@ export async function createReportPdf(company: string, generatedAt: Date, filter
   doc.font("Helvetica").fontSize(12).text(pdfText(company), left, 48, { width: width - 20, height: 30 });
   doc.y = 101;
   paragraph(doc, `Generado: ${formatDateTime(generatedAt)}${snapshot?.coverage ? `   ·   Cobertura: ${snapshot.coverage.from} a ${snapshot.coverage.to}` : ""}`, left, width, { size: 8, color: COLORS.muted });
-  paragraph(doc, `Filtros: ${filters.join(" · ") || "Sin filtros adicionales"}${rows.some((row) => row.legalCalendar.electoralRestDayStatus === "indeterminate_without_official_calendar") ? " · Festivos electorales no verificados (calendario oficial no integrado)" : ""}`, left, width, { size: 8, color: COLORS.muted });
+  paragraph(doc, `Filtros: ${filters.join(" · ") || "Sin filtros adicionales"}`, left, width, { size: 8, color: COLORS.muted });
   drawKpis(doc, reportTotals(rows, authorizedOvertimeIncluded), left, width);
   const laborMetrics = snapshot?.summary?.metrics as Record<string, unknown> | undefined;
   if (snapshot && laborMetrics) drawServerMetrics(doc, snapshot, laborMetrics, left, width);

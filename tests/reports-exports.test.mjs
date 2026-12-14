@@ -241,13 +241,13 @@ test("unauthorized overtime stays unavailable in snapshot rows and PDF/XLSX expo
   await workbook.xlsx.load(workbookBytes);
   assert.equal(workbook.getWorksheet("Resumen").getCell("F11").value, "No disponible");
   assert.equal(workbook.getWorksheet("Asistencias").getRow(2).getCell(23).value, "No disponible");
-  assert.match(workbook.getWorksheet("Asistencias").getRow(2).getCell(27).value, /Festivo electoral no verificado/u);
+  assert.doesNotMatch(workbook.getWorksheet("Asistencias").getRow(2).getCell(27).value, /Festivo electoral no verificado/u);
   assert.equal(workbook.getWorksheet("Horas extra").getRow(2).getCell(5).value, "No disponible");
   assert.equal(workbook.getWorksheet("Resumen por empleado").getRow(2).getCell(9).value, "No disponible");
 
   const pdf = await createReportPdf("Empresa", new Date("2026-10-11T12:00:00Z"), [], [hidden], undefined, false);
   assert.ok(extractPdfText(pdf).includes("No disponible"));
-  assert.ok(extractPdfText(pdf).includes("Festivos electorales no verificados"));
+  assert.doesNotMatch(extractPdfText(pdf), /Festivos electorales no verificados/u);
   const emptyPdf = await createReportPdf("Empresa", new Date("2026-10-11T12:00:00Z"), [], [], undefined, false);
   assert.ok(extractPdfText(emptyPdf).includes("No disponible"));
   const emptyWorkbookBytes = await createReportWorkbook("Empresa", new Date("2026-10-11T12:00:00Z"), [], [], undefined, false);

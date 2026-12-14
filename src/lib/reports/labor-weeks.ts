@@ -25,6 +25,7 @@ export function weekStartForDate(value: string) {
 }
 
 type RawLaborWeek = Record<string, unknown> & { employee_id: string; week_start: string; week_end: string };
+const QUERY_CONCURRENCY = 4;
 
 export function reportLaborWeek(row: RawLaborWeek, employeeName: string): ReportLaborWeek {
   return {
@@ -67,24 +68,46 @@ export async function loadReportLaborWeeks(
   const rows: RawLaborWeek[] = [];
   const columns = "employee_id,week_start,week_end,timezone,effective_work_minutes,scheduled_minutes,schedule_excess_minutes,daily_overtime_minutes,weekly_overtime_minutes,legal_overtime_minutes,daily_workday_classifications,possible_noncompliance_flags,classification_status"
     + (authorizedOvertimeIncluded ? ",authorized_overtime_minutes" : "");
-  for (const [weekStart, employeeSet] of employeesByWeek) {
+  const queries = [...employeesByWeek].flatMap(([weekStart, employeeSet]) => {
     const employeeIds = [...employeeSet];
+    const chunks: { weekStart: string; employeeIds: string[] }[] = [];
     for (let offset = 0; offset < employeeIds.length; offset += 200) {
-      const employeeChunk = employeeIds.slice(offset, offset + 200);
+      chunks.push({ weekStart, employeeIds: employeeIds.slice(offset, offset + 200) });
+    }
+    return chunks;
+  });
+  let nextQuery = 0;
+  let queryError: Error | null = null;
+  const workers = Array.from({ length: Math.min(QUERY_CONCURRENCY, queries.length) }, async () => {
+    while (nextQuery < queries.length && !queryError) {
+      const query = queries[nextQuery++];
+      const { weekStart, employeeIds } = query;
       const { data, error } = await supabase.from("attendance_labor_week_totals")
         .select(columns)
-        .eq("company_id", companyId).in("employee_id", employeeChunk)
+        .eq("company_id", companyId).in("employee_id", employeeIds)
         .eq("week_start", weekStart)
         .order("employee_id", { ascending: true });
-      if (error) return { rows: [], error };
+      if (error) {
+        queryError = error;
+        return;
+      }
       const page = (data ?? []) as unknown as RawLaborWeek[];
-      if (page.length > employeeChunk.length || page.some((row) => row.week_start !== weekStart || !employeeChunk.includes(row.employee_id))) {
-        return { rows: [], error: new Error("Weekly labor report returned duplicate or out-of-scope rows.") };
+      if (page.length > employeeIds.length || page.some((row) => row.week_start !== weekStart || !employeeIds.includes(row.employee_id))) {
+        queryError = new Error("Weekly labor report returned duplicate or out-of-scope rows.");
+        return;
       }
       rows.push(...page);
-      if (rows.length > 5_001) return { rows: [], error: new Error("Weekly labor report exceeds its bounded result size.") };
+      if (rows.length > 5_001) {
+        queryError = new Error("Weekly labor report exceeds its bounded result size.");
+        return;
+      }
     }
-  }
+  });
+  await Promise.all(workers);
+  if (queryError) return { rows: [], error: queryError };
+  const pairOrder = new Map([...requestedPairs].map((pair, index) => [pair, index]));
+  rows.sort((left, right) => (pairOrder.get(`${left.employee_id}:${left.week_start}`) ?? 0)
+    - (pairOrder.get(`${right.employee_id}:${right.week_start}`) ?? 0));
   const mapped = rows.flatMap((row) => {
     const employeeName = employeeNames.get(row.employee_id);
     if (!employeeName) return [];

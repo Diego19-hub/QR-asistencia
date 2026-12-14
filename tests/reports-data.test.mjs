@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { fetchAllCursorPages } from "../src/lib/reports/pagination.ts";
 import { canExportReport, getExportFailureMessage, getReportView, reportFiltersMatch } from "../src/lib/reports/request-state.ts";
-import { reportLaborWeek, weekStartForDate } from "../src/lib/reports/labor-weeks.ts";
+import { loadReportLaborWeeks, reportLaborWeek, weekStartForDate } from "../src/lib/reports/labor-weeks.ts";
 
 const dataSource = await readFile(new URL("../src/lib/reports/data.ts", import.meta.url), "utf8");
 const pagination = await readFile(new URL("../src/lib/reports/pagination.ts", import.meta.url), "utf8");
@@ -136,6 +136,53 @@ test("weekly report mapping preserves legal unknowns, authorized zero, and week 
   assert.match(exportRoute, /loadReportLaborWeeks/);
   assert.match(dashboard, /Clasificación laboral semanal/);
   assert.match(dashboard, /Pendiente de Employee/);
+});
+
+test("weekly export queries overlap with a bounded fan-out and preserve company, employee, and week scope", async () => {
+  const pairs = [
+    { employeeId: "employee-1", weekStart: "2026-12-07" },
+    { employeeId: "employee-2", weekStart: "2026-12-07" },
+    { employeeId: "employee-1", weekStart: "2026-12-14" },
+    { employeeId: "employee-2", weekStart: "2026-12-21" },
+    { employeeId: "employee-3", weekStart: "2026-12-28" },
+  ];
+  const names = new Map([["employee-1", "Persona 1"], ["employee-2", "Persona 2"], ["employee-3", "Persona 3"]]);
+  const queryCalls = [];
+  let active = 0;
+  let maxActive = 0;
+  const client = {
+    from(table) {
+      const filters = {};
+      const query = {
+        select(columns) { queryCalls.push({ table, columns }); return this; },
+        eq(key, value) { filters[key] = value; return this; },
+        in(key, values) { filters[key] = values; return this; },
+        order() { return this; },
+        then(resolve, reject) {
+          active += 1;
+          maxActive = Math.max(maxActive, active);
+          return new Promise((done) => setTimeout(() => {
+            active -= 1;
+            done({ data: (filters.employee_id ?? []).map((employeeId) => ({ employee_id: employeeId, week_start: filters.week_start,
+              week_end: "2026-12-13", timezone: "America/Mexico_City", effective_work_minutes: 480,
+              scheduled_minutes: 480, schedule_excess_minutes: 0, daily_overtime_minutes: 0, weekly_overtime_minutes: 0,
+              legal_overtime_minutes: 0, daily_workday_classifications: ["diurna"], possible_noncompliance_flags: [], classification_status: "complete" })), error: null });
+          }, 15)).then(resolve, reject);
+        },
+      };
+      return query;
+    },
+  };
+
+  const result = await loadReportLaborWeeks(client, "company-authorized", names, pairs, false);
+  assert.equal(result.error, null);
+  assert.equal(result.rows.length, pairs.length);
+  assert.equal(new Set(result.rows.map((row) => `${row.employeeId}:${row.weekStart}`)).size, pairs.length);
+  assert.deepEqual(result.rows.map((row) => `${row.employeeId}:${row.weekStart}`), pairs.map((pair) => `${pair.employeeId}:${pair.weekStart}`));
+  assert.ok(maxActive > 1, "independent weeks are fetched concurrently");
+  assert.ok(maxActive <= 4, "parallel database requests stay within the fixed bound");
+  assert.equal(queryCalls.length, 4, "one query per unique week, not one query per employee-week pair");
+  assert.ok(queryCalls.every(({ table, columns }) => table === "attendance_labor_week_totals" && !columns.includes("authorized_overtime_minutes")));
 });
 
 test("Owner and Employee refresh current attendance projections while visible and on focus", () => {

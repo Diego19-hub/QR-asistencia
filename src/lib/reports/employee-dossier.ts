@@ -79,11 +79,11 @@ export async function loadEmployeeAttendanceDossier(input: {
   });
   const corrections = [...sessionCorrections, ...unrecordedCorrections];
   const adjustmentIds = corrections.map((row) => String(row.id));
-  const [correctionResponses, correctionResolutions] = await Promise.all([
+  const [correctionResponses, correctionResolutions, disputes] = await Promise.all([
     selectByIds(input.supabase, "attendance_correction_responses", "id,company_id,adjustment_id,proposal_version,proposal_hash,party,actor_user_id,decision,reason,created_at", input.company.id, "adjustment_id", adjustmentIds, "created_at,id"),
     selectBySessionIds(input.supabase, "attendance_correction_resolutions", "id,company_id,session_id,resolution_version,adjustment_id,proposal_version,proposal_hash,base_resolution_id,effective_events,effective_breaks,impact_classification,impact_reasons,employee_acceptance_id,owner_acceptance_id,applied_by,applied_at,source_kind", input.company.id, sessionIds, "resolution_version,id"),
+    selectByIds(input.supabase, "attendance_disputes", "id,company_id,branch_id,employee_id,adjustment_id,evidence_snapshot,status,created_at", input.company.id, "adjustment_id", adjustmentIds, "created_at,id"),
   ]);
-  const disputes = await selectByIds(input.supabase, "attendance_disputes", "id,company_id,branch_id,employee_id,adjustment_id,evidence_snapshot,status,created_at", input.company.id, "adjustment_id", adjustmentIds, "created_at,id");
   const disputeIds = disputes.map((row) => String(row.id));
   const disputeStatements = await selectByIds(input.supabase, "attendance_dispute_statements", "id,company_id,dispute_id,employee_id,actor_user_id,statement_kind,statement,created_at", input.company.id, "dispute_id", disputeIds, "created_at,id");
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { classifyAttendanceCalendarRows, datesWithPossibleInsufficientWeeklyRest, isMexicanSunday, mexicanMandatoryRestDay } from "../src/lib/attendance/mexican-labor-calendar.ts";
@@ -26,6 +27,19 @@ test("Sunday work is separate from the assigned weekly rest day", () => {
   assert.equal(sunday.legalCalendar.sundayAttendanceRegistered, true);
   assert.equal(sunday.legalCalendar.scheduleReference, "historical_schedule_available");
   assert.equal(sunday.legalCalendar.weeklyRestReview, "not_indicated_by_available_records");
+});
+
+test("electoral uncertainty remains internal without rendering its incident label", () => {
+  const [day] = classifyAttendanceCalendarRows([{ employeeId: "e1", workDate: "2026-12-13", scheduledMinutes: 480 }]);
+  assert.equal(day.legalCalendar.electoralRestDayStatus, "indeterminate_without_official_calendar");
+  for (const path of [
+    "../src/components/schedules/schedule-management.tsx",
+    "../src/components/reports/reports-dashboard.tsx",
+    "../src/lib/reports/export-files.ts",
+  ]) {
+    const source = readFileSync(new URL(path, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /Festivo electoral no verificado|Festivos electorales no verificados/u);
+  }
 });
 
 test("only actual attendance on seven consecutive dates raises a weekly-rest review", () => {
