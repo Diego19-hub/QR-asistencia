@@ -21,7 +21,7 @@ type HistoryItem = {
   effectiveBreaks: Array<{ break_rule_id?: string | null; counts_as_work: boolean; started_at: string; ended_at: string | null; is_incomplete?: boolean }>;
   overtime: Array<{ id: string; minutes: number; status: string; reason: string | null; requested_at: string; decided_at: string | null }>;
 };
-type HistoryResponse = { from: string; to: string; items: HistoryItem[]; pagination: { hasMore: boolean; nextCursor: string | null; pageSize: number }; snapshot: string; error?: { message?: string } };
+type HistoryResponse = { from: string; to: string; timezone: string; items: HistoryItem[]; pagination: { hasMore: boolean; nextCursor: string | null; pageSize: number }; snapshot: string; error?: { message?: string } };
 type Summary = {
   status: "complete" | "resource_limit"; computed_at?: string; coverage?: { from: string | null; to: string | null; sessions: number };
   metrics?: Record<string, number | null | { percentage: number | null; on_time: number; late: number; denominator: number; excluded: number; exclusions?: Record<string, number> } | { numerator: number; denominator: number; excluded_justified_or_nonworking: number; unreliable_due_days: number }>;
@@ -37,19 +37,34 @@ const card = "rounded-2xl border border-slate-200 bg-white shadow-sm";
 const duration = (minutes: number | null | undefined) => minutes == null ? "No disponible" : `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`;
 const dateLabel = (value: string) => new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${value}T12:00:00Z`));
 const timestamp = (value: string, timezone: string) => new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeStyle: "short", timeZone: timezone }).format(new Date(value));
+function readTargetSessionId() {
+  if (typeof window === "undefined") return "";
+  return window.location.hash.match(/^#attendance-session-([0-9a-f-]{36})$/i)?.[1] ?? "";
+}
 
-export function EmployeeLaborHistory({ timezone }: { timezone: string }) {
-  const today = useMemo(() => new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()), [timezone]);
-  const [filters, setFilters] = useState<AttendanceHistoryFilters>({ period: "historical", from: "", to: today, branchId: "", employeeId: "", employeeStatus: "active", status: "all" });
+export function EmployeeLaborHistory({ timezone, refreshKey = 0 }: { timezone?: string; refreshKey?: number }) {
+  const [scopeTimezone, setScopeTimezone] = useState(timezone ?? "");
+  const effectiveTimezone = timezone || scopeTimezone || "America/Mexico_City";
+  const today = useMemo(() => new Intl.DateTimeFormat("en-CA", { timeZone: effectiveTimezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()), [effectiveTimezone]);
+  const [filters, setFilters] = useState<AttendanceHistoryFilters>(() => ({ period: "historical", from: "", to: timezone ? today : "", branchId: "", employeeId: "", employeeStatus: "active", status: "all" }));
   const [cursor, setCursor] = useState<string | null>(null);
   const [pageSize, setPageSize] = useState(50);
   const [summary, setSummary] = useState<{ key: string; data?: Summary; error?: string } | null>(null);
   const [history, setHistory] = useState<{ key: string; data?: HistoryResponse; error?: string } | null>(null);
+  const [historyReadyKey, setHistoryReadyKey] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [summaryRetry, setSummaryRetry] = useState(0);
+  const [historyRetry, setHistoryRetry] = useState(0);
+  const [targetSessionId, setTargetSessionId] = useState(readTargetSessionId);
   const [acknowledgingSessionId, setAcknowledgingSessionId] = useState("");
   const [acknowledgementError, setAcknowledgementError] = useState("");
   const [acknowledgementErrorSessionId, setAcknowledgementErrorSessionId] = useState("");
   useVisibleRefresh(() => setRefresh((value) => value + 1));
+  useEffect(() => {
+    const updateTarget = () => setTargetSessionId(readTargetSessionId());
+    window.addEventListener("hashchange", updateTarget);
+    return () => window.removeEventListener("hashchange", updateTarget);
+  }, []);
   const range = useMemo(() => ({ from: filters.from, to: filters.to || today }), [filters.from, filters.to, today]);
   const groupBy = suggestAttendanceHistoryGrouping({ period: filters.period, from: range.from || "2000-01-01", to: range.to });
   const summaryParams = useMemo(() => {
@@ -59,16 +74,19 @@ export function EmployeeLaborHistory({ timezone }: { timezone: string }) {
   }, [filters.period, filters.status, groupBy, range.from, range.to]);
   const summaryUrl = `/api/employee/history/summary?${summaryParams}`;
   const pageParams = useMemo(() => {
-    const params = new URLSearchParams({ period: filters.period, status: filters.status, to: range.to, pageSize: String(pageSize) });
+    const params = new URLSearchParams({ period: filters.period, status: filters.status, pageSize: String(pageSize) });
+    if (filters.to) params.set("to", filters.to);
     if (range.from) params.set("from", range.from);
     if (cursor) params.set("cursor", cursor);
+    if (targetSessionId) params.set("sessionId", targetSessionId);
     return params.toString();
-  }, [filters.period, filters.status, range.from, range.to, cursor, pageSize]);
+  }, [filters.period, filters.status, filters.to, range.from, cursor, pageSize, targetSessionId]);
   const historyUrl = `/api/employee/history?${pageParams}`;
   const currentSummary = summary?.key === summaryUrl ? summary.data : undefined;
   const currentSummaryError = summary?.key === summaryUrl ? summary.error : undefined;
   const currentHistory = history?.key === historyUrl ? history.data : undefined;
   const currentHistoryError = history?.key === historyUrl ? history.error : undefined;
+  const historyReady = historyReadyKey === historyUrl;
 
   useEffect(() => {
     const target = window.location.hash.match(/^#attendance-session-([0-9a-f-]{36})$/i)?.[1];
@@ -77,6 +95,7 @@ export function EmployeeLaborHistory({ timezone }: { timezone: string }) {
   }, [currentHistory]);
 
   useEffect(() => {
+    if (!historyReady) return;
     const controller = new AbortController();
     void fetch(summaryUrl, { cache: "no-store", signal: controller.signal }).then(async (response) => {
       const body = await response.json() as Summary;
@@ -84,17 +103,20 @@ export function EmployeeLaborHistory({ timezone }: { timezone: string }) {
       if (!controller.signal.aborted) setSummary({ key: summaryUrl, data: body });
     }).catch((reason: unknown) => { if (!controller.signal.aborted) setSummary({ key: summaryUrl, error: reason instanceof Error ? reason.message : "No fue posible calcular el resumen." }); });
     return () => controller.abort();
-  }, [summaryUrl, refresh]);
+  }, [summaryUrl, refresh, summaryRetry, refreshKey, historyReady]);
 
   useEffect(() => {
     const controller = new AbortController();
     void fetch(historyUrl, { cache: "no-store", signal: controller.signal }).then(async (response) => {
       const body = await response.json() as HistoryResponse;
       if (!response.ok) throw new Error(body.error?.message ?? "No fue posible cargar tus jornadas.");
-      if (!controller.signal.aborted) setHistory({ key: historyUrl, data: body });
-    }).catch((reason: unknown) => { if (!controller.signal.aborted) setHistory({ key: historyUrl, error: reason instanceof Error ? reason.message : "No fue posible cargar tus jornadas." }); });
+      if (!controller.signal.aborted) {
+        if (body.timezone) setScopeTimezone(body.timezone);
+        setHistory({ key: historyUrl, data: body }); setHistoryReadyKey(historyUrl);
+      }
+    }).catch((reason: unknown) => { if (!controller.signal.aborted) { setHistory({ key: historyUrl, error: reason instanceof Error ? reason.message : "No fue posible cargar tus jornadas." }); setHistoryReadyKey(""); } });
     return () => controller.abort();
-  }, [historyUrl, refresh]);
+  }, [historyUrl, refresh, historyRetry, refreshKey]);
 
   function updateFilters(next: Partial<AttendanceHistoryFilters>) {
     setCursor(null);
@@ -159,7 +181,7 @@ export function EmployeeLaborHistory({ timezone }: { timezone: string }) {
   const calendarFilters = { ...filters, from: range.from, to: range.to };
 
   return <div className="space-y-5">
-    <EmployeeUnrecordedCorrectionForm today={today} timezone={timezone} />
+    <EmployeeUnrecordedCorrectionForm today={today} timezone={effectiveTimezone} />
     <section className={`${card} p-4 sm:p-5`} aria-label="Filtros del historial personal">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="text-xs font-semibold text-slate-600">Periodo<select aria-label="Periodo del historial" value={filters.period} onChange={(event) => changePeriod(event.target.value as AttendanceHistoryPeriod)} className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm">{periods.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
@@ -171,14 +193,14 @@ export function EmployeeLaborHistory({ timezone }: { timezone: string }) {
       <div className="mt-3 flex flex-wrap gap-2" aria-label="Exportar mi historial laboral"><a href={exportLink("pdf")} className="inline-flex min-h-10 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-blue-800 hover:bg-slate-50">Descargar PDF</a><a href={exportLink("xlsx")} className="inline-flex min-h-10 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-blue-800 hover:bg-slate-50">Descargar Excel</a></div>
     </section>
 
-    {currentSummaryError ? <div role="alert" className={`${card} border-amber-200 bg-amber-50 p-4 text-sm text-amber-900`}>{currentSummaryError}</div> : currentSummary ? currentSummary.status === "resource_limit" ? <div role="status" className={`${card} border-amber-200 bg-amber-50 p-4 text-sm text-amber-900`}>El periodo supera el límite del resumen. No se muestran cifras parciales; selecciona un periodo menor.</div> : <>
+    {currentSummaryError ? <div role="alert" className={`${card} flex flex-wrap items-center justify-between gap-3 border-amber-200 bg-amber-50 p-4 text-sm text-amber-900`}><span>{currentSummaryError}</span><button type="button" onClick={() => setSummaryRetry((value) => value + 1)} className="min-h-10 rounded-lg border border-amber-300 bg-white px-3 font-semibold">Reintentar indicadores</button></div> : currentSummary ? currentSummary.status === "resource_limit" ? <div role="status" className={`${card} border-amber-200 bg-amber-50 p-4 text-sm text-amber-900`}>El periodo supera el límite del resumen. No se muestran cifras parciales; selecciona un periodo menor.</div> : <>
       <section aria-label="Indicadores personales de todo el periodo" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{metricCards.map(([label, result]) => <article key={label} className={`${card} p-4`}><p className="text-xs text-slate-500">{label}</p><p className="mt-2 text-lg font-bold text-slate-900">{result}</p></article>)}</section>
-      <section className={`${card} p-4 sm:p-5`}><h3 className="font-semibold">Porcentaje de asistencia registrada</h3><p className="mt-1 text-2xl font-bold">{percentage == null ? "No disponible" : `${percentage}%`}</p><p className="mt-1 text-xs text-slate-600">Numerador {value(percentageDetail?.numerator)} de {value(percentageDetail?.denominator)} jornadas exigibles; exclusiones justificadas/no laborables: {value(percentageDetail?.excluded_justified_or_nonworking)}{percentageDetail?.unreliable_due_days ? `; ${percentageDetail.unreliable_due_days} con evidencia insuficiente o contradictoria` : ""}.</p>{percentage == null && currentSummary.unavailable_indicators?.attendance_percentage ? <p className="mt-1 text-xs text-amber-800">{currentSummary.unavailable_indicators.attendance_percentage}</p> : null}{currentSummary.coverage ? <p className="mt-2 text-xs text-slate-500">Cobertura verificada: {currentSummary.coverage.from ? dateLabel(currentSummary.coverage.from) : "sin inicio verificable"} – {currentSummary.coverage.to ? dateLabel(currentSummary.coverage.to) : "sin fin verificable"}. Calculado {currentSummary.computed_at ? timestamp(currentSummary.computed_at, timezone) : ""}.</p> : null}</section>
+      <section className={`${card} p-4 sm:p-5`}><h3 className="font-semibold">Porcentaje de asistencia registrada</h3><p className="mt-1 text-2xl font-bold">{percentage == null ? "No disponible" : `${percentage}%`}</p><p className="mt-1 text-xs text-slate-600">Numerador {value(percentageDetail?.numerator)} de {value(percentageDetail?.denominator)} jornadas exigibles; exclusiones justificadas/no laborables: {value(percentageDetail?.excluded_justified_or_nonworking)}{percentageDetail?.unreliable_due_days ? `; ${percentageDetail.unreliable_due_days} con evidencia insuficiente o contradictoria` : ""}.</p>{percentage == null && currentSummary.unavailable_indicators?.attendance_percentage ? <p className="mt-1 text-xs text-amber-800">{currentSummary.unavailable_indicators.attendance_percentage}</p> : null}{currentSummary.coverage ? <p className="mt-2 text-xs text-slate-500">Cobertura verificada: {currentSummary.coverage.from ? dateLabel(currentSummary.coverage.from) : "sin inicio verificable"} – {currentSummary.coverage.to ? dateLabel(currentSummary.coverage.to) : "sin fin verificable"}. Calculado {currentSummary.computed_at ? timestamp(currentSummary.computed_at, effectiveTimezone) : ""}.</p> : null}</section>
       <AttendanceCalendar companyId="" selfScoped filters={calendarFilters} today={today} sharedSummaryUrl="" sharedSummary={null} sharedSummaryError="" sharedSummaryLoading={false} sharedSummaryResourceLimit={false} onSelectDate={selectDate} />
     </> : <div role="status" aria-busy="true" className={`${card} p-5 text-sm text-slate-500`}>Cargando indicadores históricos completos…</div>}
 
-    <section className={`${card} overflow-hidden`} aria-labelledby="employee-history-list-title"><div className="border-b border-slate-100 p-4 sm:p-5"><h3 id="employee-history-list-title" className="font-semibold">Mis jornadas</h3><p className="mt-1 text-xs text-slate-500">Página de hasta {currentHistory?.pagination.pageSize ?? 50} registros; las métricas anteriores abarcan el periodo completo.</p></div>
-      {currentHistoryError ? <div role="alert" className="p-5 text-sm text-rose-700">{currentHistoryError}</div> : !currentHistory ? <div role="status" aria-busy="true" className="p-5 text-sm text-slate-500">Cargando tus jornadas…</div> : currentHistory.items.length ? <div className="divide-y divide-slate-100">{currentHistory.items.map((session) => <article id={`attendance-session-${session.id}`} key={session.id} data-session-id={session.id} className="scroll-mt-24 min-w-0 p-4 sm:p-5">
+    <section className={`${card} overflow-hidden`} aria-labelledby="employee-history-list-title"><div className="border-b border-slate-100 p-4 sm:p-5"><h3 id="employee-history-list-title" className="font-semibold">Mis jornadas</h3><p className="mt-1 text-xs text-slate-500">{targetSessionId ? "Jornada vinculada a la notificación." : `Página de hasta ${currentHistory?.pagination.pageSize ?? 50} registros; las métricas anteriores abarcan el periodo completo.`}</p></div>
+      {currentHistoryError ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 p-5 text-sm text-rose-700"><span>{currentHistoryError}</span><button type="button" onClick={() => setHistoryRetry((value) => value + 1)} className="min-h-10 rounded-lg border border-rose-300 bg-white px-3 font-semibold text-rose-900">Reintentar jornadas</button></div> : !currentHistory ? <div role="status" aria-busy="true" className="p-5 text-sm text-slate-500">Cargando tus jornadas…</div> : currentHistory.items.length ? <div className="divide-y divide-slate-100">{currentHistory.items.map((session) => <article id={`attendance-session-${session.id}`} key={session.id} data-session-id={session.id} className="scroll-mt-24 min-w-0 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-semibold">{dateLabel(session.local_work_date)}</h4><span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs">{session.status === "pending_review" ? "Pendiente de revisión" : session.status === "open" ? "En curso" : session.totals?.has_incomplete_breaks ? "Incompleta" : "Cerrada"}</span>{session.sourceKind === "agreed_correction" ? <span className="rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 text-xs font-semibold text-violet-900">Jornada incorporada por corrección acordada · sin evidencia original</span> : null}{session.correctionApplied ? <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-900">Corrección aplicada · proyección vigente</span> : null}</div>
         {session.sourceKind === "owner_direct" && session.directAttendance ? <section aria-label="Conformidad de registro directo" className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-3 sm:p-4"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm font-bold text-blue-950">Registro directo por Owner</p><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${session.directAttendance.status === "confirmed" ? "bg-emerald-100 text-emerald-900" : "bg-amber-100 text-amber-950"}`}>{session.directAttendance.status === "confirmed" ? "Conformidad registrada" : "Pendiente de tu revisión"}</span></div><p className="mt-2 break-words text-xs leading-5 text-slate-700">Sucursal: {session.directAttendance.branchName} · Responsable: {session.directAttendance.responsible} · Capturada {timestamp(session.directAttendance.capturedAt, session.timezone)} · Versión {session.directAttendance.recordVersion}</p><p className="mt-2 text-xs leading-5 text-slate-700">Revisa las horas y descansos que aparecen abajo. No responder no significa aceptar. La falta de conformidad no elimina tiempo trabajado ni implica renunciar a derechos laborales.</p>{session.directAttendance.status === "pending" ? <div className="mt-3 flex flex-col gap-2 sm:flex-row"><button type="button" disabled={Boolean(acknowledgingSessionId)} onClick={() => void acknowledge(session)} className="inline-flex min-h-11 items-center justify-center rounded-xl bg-blue-950 px-4 text-sm font-semibold text-white disabled:opacity-50">{acknowledgingSessionId === session.id ? "Guardando conformidad…" : "Confirmo este registro"}</button><a href={`#employee-correction-${session.id}`} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-blue-900 bg-white px-4 text-sm font-semibold text-blue-950">Solicitar revisión</a></div> : null}{acknowledgementErrorSessionId === session.id && acknowledgementError ? <p role="alert" className="mt-3 text-sm text-rose-900">{acknowledgementError}</p> : null}</section> : null}
         <p className="mt-2 text-xs text-slate-500">Entrada {timestamp(session.effectiveStartedAt, session.timezone)} · Salida {session.effectiveEndedAt ? timestamp(session.effectiveEndedAt, session.timezone) : "pendiente"}</p><div className="mt-3 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4"><Detail label="Tiempo efectivo" value={session.status === "pending_review" ? "No confirmado · pendiente de revisión" : session.status === "open" ? "Pendiente de cierre" : session.totals?.has_incomplete_breaks ? "No disponible · descanso incompleto" : duration(session.totals?.effective_work_minutes)} /><Detail label="Descansos" value={duration(session.totals?.all_break_minutes)} /><Detail label="Retardo verificable" value={session.totals?.lateness_minutes == null ? "No disponible" : duration(session.totals.lateness_minutes)} /><Detail label="Extra detectado" value={duration(session.totals?.detected_overtime_minutes)} /></div>

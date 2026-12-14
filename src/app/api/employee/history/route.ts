@@ -27,27 +27,31 @@ export async function GET(request: Request) {
   const pageSize = Math.min(parsedSize, pageSizeMax);
   const to = params.get("to") || dateInTimeZone(new Date(), scope.timezone);
   const requestedFrom = params.get("from") || null;
+  const requestedSessionId = params.get("sessionId") || null;
+  if (requestedSessionId && !z.string().uuid().safeParse(requestedSessionId).success) return error("invalid_attendance_session", "La jornada solicitada no es válida.", 400);
   if (!dateSchema.safeParse(to).success || (requestedFrom && !dateSchema.safeParse(requestedFrom).success)) return error("invalid_attendance_range", "El periodo contiene fechas no válidas.", 400);
   let from = requestedFrom;
-  if (!from) {
+  if (!from && !requestedSessionId) {
     const { data, error: firstDateError } = await scope.supabase.rpc("attendance_history_first_date", {
       p_company_id: scope.companyId, p_branch_id: null, p_employee_id: scope.employeeId, p_employee_status: "active",
     });
     if (firstDateError) return error("attendance_history_scope_failed", "No fue posible determinar la cobertura histórica.", 503);
     from = typeof data === "string" && data <= to ? data : to;
   }
-  if (from > to) return error("invalid_attendance_range", "El inicio debe ser anterior al final.", 400);
-  const context = { companyId: scope.companyId, from, to, branchId: null, employeeId: scope.employeeId, employeeStatus: "active" as const, period, status, pageSize };
+  if (from && from > to) return error("invalid_attendance_range", "El inicio debe ser anterior al final.", 400);
+  const context = { companyId: scope.companyId, from: from ?? to, to, branchId: null, employeeId: scope.employeeId, employeeStatus: "active" as const, period, status, pageSize };
   const cursorToken = params.get("cursor");
   const cursor = cursorToken ? decodeAttendanceHistoryCursor(cursorToken, context) : null;
   if (cursorToken && !cursor) return error("invalid_attendance_cursor", "El cursor no corresponde a tu consulta actual.", 400);
-  if (cursor && (cursor.localWorkDate < from || cursor.localWorkDate > to)) return error("invalid_attendance_cursor", "El cursor queda fuera del periodo autorizado.", 400);
+  if (cursor && ((from !== null && cursor.localWorkDate < from) || cursor.localWorkDate > to)) return error("invalid_attendance_cursor", "El cursor queda fuera del periodo autorizado.", 400);
 
   let query = scope.supabase.from("attendance_session_totals")
     .select("session_id,company_id,employee_id,branch_id,local_work_date,timezone,status,started_at,ended_at,scheduled_start_at,scheduled_end_at,scheduled_minutes,presence_minutes,all_break_minutes,non_work_break_minutes,effective_work_minutes,schedule_delta_minutes,lateness_minutes,early_departure_minutes,detected_overtime_minutes,has_incomplete_breaks,pending_review,applied_resolution_id,effective_events,effective_breaks,resolution_version,resolution_applied_at,resolution_impact,origin_kind")
     .eq("company_id", scope.companyId).eq("employee_id", scope.employeeId)
-    .gte("local_work_date", from).lte("local_work_date", to)
+    .lte("local_work_date", to)
     .order("local_work_date", { ascending: false }).order("session_id", { ascending: false }).limit(pageSize + 1);
+  if (from) query = query.gte("local_work_date", from);
+  if (requestedSessionId) query = query.eq("session_id", requestedSessionId);
   if (cursor) query = query.or(`local_work_date.lt.${cursor.localWorkDate},and(local_work_date.eq.${cursor.localWorkDate},session_id.lt.${cursor.id})`);
   if (status === "open") query = query.in("status", ["open", "pending_review"]);
   else if (status === "closed") query = query.eq("status", "closed");
@@ -109,7 +113,7 @@ export async function GET(request: Request) {
       overtime: overtimeBySession.get(session.id) ?? [],
     }];
   }).filter((session) => matchesStatus(session, status));
-  return Response.json({ from, to, period, items, pagination: { pageSize, hasMore, nextCursor }, filters: { status }, snapshot: "Las páginas son consultas independientes; inserciones concurrentes pueden cambiar las páginas siguientes." }, { headers: { "Cache-Control": "no-store, private", Vary: "Cookie" } });
+  return Response.json({ from: from ?? to, to, timezone: scope.timezone, period, items, pagination: { pageSize, hasMore, nextCursor }, filters: { status }, snapshot: "Las páginas son consultas independientes; inserciones concurrentes pueden cambiar las páginas siguientes." }, { headers: { "Cache-Control": "no-store, private", Vary: "Cookie" } });
 }
 
 function groupBySession<T extends { session_id: string }>(rows: T[]) {

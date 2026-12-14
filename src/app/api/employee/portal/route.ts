@@ -58,23 +58,24 @@ export async function GET(request: Request) {
     ...linkedEmployees.flatMap((item) => item.branch_id ? [item.branch_id] : []),
     ...assignmentRows.map((item) => item.branch_id),
   ])];
-  const { data: branches, error: branchesError } = branchIds.length
-    ? await supabase.from("branches").select("id,company_id,name,timezone,active").in("company_id", companyIds).in("id", branchIds)
-    : { data: [], error: null };
-  if (branchesError) return apiError("portal_branches_failed", "No fue posible cargar tus sucursales.", 503);
   const templateIds = [...new Set(assignmentRows.flatMap((item) => item.template_id ? [item.template_id] : []))];
-  const templateResult = templateIds.length
-    ? await supabase.from("schedule_templates").select("id,company_id,name,kind,workday_type,entry_tolerance_minutes,effective_from,effective_to")
-      .in("company_id", companyIds).in("id", templateIds)
-    : { data: [], error: null };
+  const [{ data: branches, error: branchesError }, templateResult, templateDayRows] = await Promise.all([
+    branchIds.length
+      ? supabase.from("branches").select("id,company_id,name,timezone,active").in("company_id", companyIds).in("id", branchIds)
+      : Promise.resolve({ data: [], error: null }),
+    templateIds.length
+      ? supabase.from("schedule_templates").select("id,company_id,name,kind,workday_type,entry_tolerance_minutes,effective_from,effective_to")
+        .in("company_id", companyIds).in("id", templateIds)
+      : Promise.resolve({ data: [], error: null }),
+    templateIds.length
+      ? supabase.from("schedule_template_days").select("id,company_id,template_id,iso_weekday,start_local,end_local,scheduled_minutes")
+        .in("company_id", companyIds).in("template_id", templateIds).order("iso_weekday")
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (branchesError) return apiError("portal_branches_failed", "No fue posible cargar tus sucursales.", 503);
   const { data: templates, error: templatesError } = templateResult;
   const totals = sessions;
   if (templatesError) return apiError("portal_calculation_failed", "No fue posible cargar horarios o cálculos.", 503);
-
-  const templateDayRows = templateIds.length
-    ? await supabase.from("schedule_template_days").select("id,company_id,template_id,iso_weekday,start_local,end_local,scheduled_minutes")
-      .in("company_id", companyIds).in("template_id", templateIds).order("iso_weekday")
-    : { data: [], error: null };
   if (templateDayRows.error) return apiError("portal_schedule_days_failed", "No fue posible cargar el detalle de tu horario.", 503);
   const templateDayIds = (templateDayRows.data ?? []).map((item) => item.id);
   const templateBreakRows = templateDayIds.length

@@ -43,6 +43,10 @@ export async function GET(request: Request) {
     return apiError("invalid_attendance_range", "Selecciona fechas laborales válidas.", 400);
   }
   let from = requestedFrom;
+  const overtimePermissionPromise = scope.supabase.rpc("current_user_has_company_permission", {
+    p_company_id: scope.company.companyId,
+    p_permission: "overtime.manage",
+  });
   if (!from) {
     const { data: earliest, error } = await scope.supabase.rpc("attendance_history_first_date", {
       p_company_id: scope.company.companyId,
@@ -56,10 +60,7 @@ export async function GET(request: Request) {
   const resolvedFrom = from ?? to;
   if (resolvedFrom > to) return apiError("invalid_attendance_range", "El inicio del periodo debe ser anterior al final.", 400);
 
-  const overtimePermission = await scope.supabase.rpc("current_user_has_company_permission", {
-    p_company_id: scope.company.companyId,
-    p_permission: "overtime.manage",
-  });
+  const overtimePermission = await overtimePermissionPromise;
   if (overtimePermission.error) return apiError("attendance_summary_permission_failed", "No fue posible validar el acceso a autorizaciones de horas extra.", 503);
 
   const { data, error } = await scope.supabase.rpc("attendance_labor_history_summary", {

@@ -87,6 +87,10 @@ export async function GET(request: Request) {
   const { data: rows, error: rowsError, count } = await rowsQuery.range(start, start + pageSize - 1);
   if (rowsError) return fail("adjustment_list_failed", "No fue posible cargar las solicitudes autorizadas.", 503);
   const currentRows = rows ?? [];
+  if (!currentRows.length) {
+    const total = count ?? 0;
+    return Response.json({ items: [], page, pageSize, total, pages: Math.ceil(total / pageSize) }, { headers: { "Cache-Control": "no-store, private" } });
+  }
   const ids = [...new Set(currentRows.map((row) => row.session_id))];
   const employeeIds = [...new Set(currentRows.map((row) => row.employee_id))];
   const [sessionsResult, employeesResult, details, responsesResult, resolutionsResult, versionsResult] = await Promise.all([

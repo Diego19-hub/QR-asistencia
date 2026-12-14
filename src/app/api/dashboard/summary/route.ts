@@ -58,27 +58,31 @@ export async function GET(request: Request) {
   const completedToday = todaysSessions.filter((session) => session.status === "closed").length;
 
   const openSessionIds = visibleOpenSessions.map((session) => session.id);
-  const { data: currentBreaks, error: breaksError } = openSessionIds.length
-    ? await scope.supabase.from("attendance_breaks").select("session_id").eq("company_id", scope.company.companyId).in("session_id", openSessionIds).is("ended_at", null)
-    : { data: [], error: null };
-  if (breaksError) return apiError("breaks_lookup_failed", "No fue posible consultar los descansos activos.", 503);
-
   const relevantSessionIds = [...new Set(relevantDaySessions.map((session) => session.id))];
-  const { data: incompleteBreaks, error: incompleteError } = relevantSessionIds.length
-    ? await scope.supabase.from("attendance_breaks").select("session_id").eq("company_id", scope.company.companyId).in("session_id", relevantSessionIds).eq("is_incomplete", true)
-    : { data: [], error: null };
+  const recentSessionIds = [...new Set((recentEvents ?? []).map((event) => event.session_id))];
+  const [currentBreaksResult, incompleteBreaksResult, recentSessionsResult] = await Promise.all([
+    openSessionIds.length
+      ? scope.supabase.from("attendance_breaks").select("session_id").eq("company_id", scope.company.companyId).in("session_id", openSessionIds).is("ended_at", null)
+      : Promise.resolve({ data: [], error: null }),
+    relevantSessionIds.length
+      ? scope.supabase.from("attendance_breaks").select("session_id").eq("company_id", scope.company.companyId).in("session_id", relevantSessionIds).eq("is_incomplete", true)
+      : Promise.resolve({ data: [], error: null }),
+    recentSessionIds.length
+      ? scope.supabase.from("attendance_sessions").select("id,employee_id,branch_id,status,timezone").eq("company_id", scope.company.companyId).in("id", recentSessionIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  const { data: currentBreaks, error: breaksError } = currentBreaksResult;
+  const { data: incompleteBreaks, error: incompleteError } = incompleteBreaksResult;
+  const { data: recentSessions, error: recentSessionsError } = recentSessionsResult;
+  if (breaksError) return apiError("breaks_lookup_failed", "No fue posible consultar los descansos activos.", 503);
   if (incompleteError) return apiError("incidents_lookup_failed", "No fue posible consultar las incidencias.", 503);
+  if (recentSessionsError) return apiError("recent_movements_lookup_failed", "No fue posible cargar los movimientos recientes.", 503);
   const incidentSessions = new Set((incompleteBreaks ?? []).map((item) => item.session_id));
   for (const session of relevantDaySessions) {
     const localToday = dateInTimeZone(now, session.timezone);
     if ((session.status === "open" && session.local_work_date < localToday) || session.status === "pending_review") incidentSessions.add(session.id);
   }
 
-  const recentSessionIds = [...new Set((recentEvents ?? []).map((event) => event.session_id))];
-  const { data: recentSessions, error: recentSessionsError } = recentSessionIds.length
-    ? await scope.supabase.from("attendance_sessions").select("id,employee_id,branch_id,status,timezone").eq("company_id", scope.company.companyId).in("id", recentSessionIds)
-    : { data: [], error: null };
-  if (recentSessionsError) return apiError("recent_movements_lookup_failed", "No fue posible cargar los movimientos recientes.", 503);
   const recentSessionById = new Map((recentSessions ?? []).map((session) => [session.id, session]));
   const visibleEvents = (recentEvents ?? []).filter((event) => {
     const session = recentSessionById.get(event.session_id);

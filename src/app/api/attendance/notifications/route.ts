@@ -34,19 +34,21 @@ export async function GET(request: Request) {
   const adjustmentIds = [...new Set(rows.flatMap((item) => typeof item.adjustment_id === "string" ? [item.adjustment_id] : []))];
   const directSessionIds = [...new Set(rows.flatMap((item) => item.source_table === "attendance_owner_direct_entries" || item.source_table === "attendance_owner_direct_acknowledgements"
     ? typeof item.session_id === "string" ? [item.session_id] : [] : []))];
-  const directSessions = directSessionIds.length
-    ? await supabase.from("attendance_sessions").select("id,local_work_date").in("id", directSessionIds)
-    : { data: [], error: null };
+  const [directSessions, [responses, resolutions, supersededEvents]] = await Promise.all([
+    directSessionIds.length
+      ? supabase.from("attendance_sessions").select("id,local_work_date").in("id", directSessionIds)
+      : Promise.resolve({ data: [], error: null }),
+    adjustmentIds.length ? Promise.all([
+      supabase.from("attendance_correction_responses").select("adjustment_id,party,decision,proposal_version")
+        .in("adjustment_id", adjustmentIds),
+      supabase.from("attendance_correction_resolutions").select("adjustment_id").in("adjustment_id", adjustmentIds),
+      supabase.from("attendance_notifications").select("adjustment_id").in("adjustment_id", adjustmentIds).eq("event_type", "proposal_superseded"),
+    ]) : Promise.resolve([
+      { data: [], error: null }, { data: [], error: null }, { data: [], error: null },
+    ] as const),
+  ]);
   if (directSessions.error || (directSessions.data ?? []).length !== directSessionIds.length) return error("notifications_unavailable", "No fue posible cargar el destino autorizado de una notificación.", 503);
   const workDateBySession = new Map((directSessions.data ?? []).map((session) => [session.id, session.local_work_date]));
-  const [responses, resolutions, supersededEvents] = adjustmentIds.length ? await Promise.all([
-    supabase.from("attendance_correction_responses").select("adjustment_id,party,decision,proposal_version")
-      .in("adjustment_id", adjustmentIds),
-    supabase.from("attendance_correction_resolutions").select("adjustment_id").in("adjustment_id", adjustmentIds),
-    supabase.from("attendance_notifications").select("adjustment_id").in("adjustment_id", adjustmentIds).eq("event_type", "proposal_superseded"),
-  ]) : [
-    { data: [], error: null }, { data: [], error: null }, { data: [], error: null },
-  ];
   if (responses.error || resolutions.error || supersededEvents.error) return error("notifications_unavailable", "No fue posible cargar el estado autorizado de las propuestas.", 503);
   const supersededIds = new Set((supersededEvents.data ?? []).map((event) => event.adjustment_id));
   const roleByCompany = new Map((memberships.data ?? []).map((membership) => [membership.company_id, membership.role]));

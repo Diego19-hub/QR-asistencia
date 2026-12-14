@@ -25,18 +25,16 @@ async function scannerContext(request: Request, enableBrowser: boolean) {
   const { data: auth, error: authError } = await supabase.auth.getUser();
   if (authError || !auth.user) return contextError("auth_required", "Inicia sesión para continuar.", 401);
 
-  const { data: memberships, error } = await supabase.from("company_memberships").select("id,company_id,role")
-    .eq("user_id", auth.user.id).in("role", ["owner", "supervisor"]).eq("active", true);
+  const { data: allMemberships, error } = await supabase.from("company_memberships").select("id,company_id,role")
+    .eq("user_id", auth.user.id).eq("active", true);
   if (error) return contextError("membership_lookup_failed", "No fue posible validar tu membresía para el escáner.", 503);
+  const memberships = (allMemberships ?? []).filter((membership) => membership.role === "owner" || membership.role === "supervisor");
   const store = await cookies();
   const selectedId = store.get("qr_active_membership_id")?.value;
-  const selectedMembership = selectedId ? (memberships ?? []).find((membership) => membership.id === selectedId) : null;
-  const allMemberships = await supabase.from("company_memberships").select("id,role")
-    .eq("user_id", auth.user.id).eq("active", true);
-  if (allMemberships.error) return contextError("membership_lookup_failed", "No fue posible validar tu membresía para el escáner.", 503);
-  const soleEligible = allMemberships.data?.length === 1 && memberships?.length === 1 ? memberships[0] : null;
+  const selectedMembership = selectedId ? memberships.find((membership) => membership.id === selectedId) : null;
+  const soleEligible = allMemberships?.length === 1 && memberships.length === 1 ? memberships[0] : null;
   const actorMembership = selectedMembership ?? soleEligible;
-  if (!actorMembership && (allMemberships.data ?? []).length > 1) return contextError("company_selection_required", "Selecciona una empresa y una membresía Owner o Supervisor antes de abrir el escáner.", 409);
+  if (!actorMembership && (allMemberships ?? []).length > 1) return contextError("company_selection_required", "Selecciona una empresa y una membresía Owner o Supervisor antes de abrir el escáner.", 409);
   if (!actorMembership) return contextError("scanner_forbidden", "El escáner solo está disponible para Owner y Supervisor.", 403);
   const requestedCompany = new URL(request.url).searchParams.get("companyId");
   const companyId = actorMembership.company_id;

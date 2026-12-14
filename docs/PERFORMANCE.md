@@ -109,3 +109,21 @@ Los runners locales focales `QR034_SCALE_SUMMARY=1 QR034_SUMMARY_TARGET=25000 np
 **Acotación desde la interfaz.** En Reportes, el usuario puede seleccionar `Desde`/`Hasta`, sucursal y empleado. Para un historial superior al límite, elija rangos de fecha consecutivos, no superpuestos, y descargue cada archivo por separado; cada uno informa su propia cobertura y generación y no comparte una instantánea con otros archivos. En el Centro de historial, reduzca el periodo o use sucursal/empleado y cambie la agrupación diaria a semanal, mensual o anual si supera 5,000 grupos. Si el servidor devuelve 503/413, la consulta se debe acotar y repetir; no se omiten registros silenciosamente.
 
 **Riesgos y alcance.** La exportación real consume hasta 1.39 GiB RSS en esta carga de desarrollo local, por lo que queda serializada y limitada al volumen probado. Las muestras son escenarios focales únicos por formato más una carrera, sin carga de concurrencia sostenida, variación de hardware, proxy/Caddy, instancia de producción o medición de RSS del contenedor completo; no autorizan extrapolaciones a producción. Resumen al límite tuvo dos muestras locales y no se presenta como p95. Los snapshots de solicitudes distintas son capturas independientes. Producción permanece **NO-GO**.
+
+## QR-073.16.1 — Lote de detalles de corrección (2026-12-14)
+
+**Estado de publicación QR-073.16.3:** el lote batch se aisló como segundo conjunto pendiente. El candidato de optimizaciones sin migración conserva temporalmente `get_attendance_dispute(uuid)` por elemento y no llama a `get_attendance_disputes(uuid[])`. La tabla y la descripción siguientes documentan la mejora propuesta del conjunto batch, todavía no activa en el candidato; su migración y pruebas esperan pgTAP local.
+
+**Método y entorno.** Revisión estática del GET `/api/attendance/adjustments` y de la última definición efectiva de `get_attendance_dispute`, sin base de datos ni solicitudes remotas. El límite de página de la ruta es 50. El conteo mide solicitudes PostgREST inferidas directamente del código, no latencia.
+
+| Lectura para una página no vacía | Antes | Después |
+|---|---:|---:|
+| Solicitudes para los detalles individuales | Hasta 50 RPC | 1 RPC batch |
+| Solicitudes de lista/detalle totales, sin Auth | Hasta 56 | 7 |
+| Cambio estructural | — | 49 solicitudes menos (87.5%) |
+
+En el contexto del escáner supervisor, la selección de membresía hacía dos lecturas secuenciales de `company_memberships` para el mismo usuario: primero solo Owner/Supervisor y luego todas las membresías activas. Se unificaron en una lectura de membresías activas, y el filtrado de roles administrativos y la cardinalidad se derivan de esa respuesta. Esto reduce 2 solicitudes a 1; la selección de empresa y el rechazo de membresías no elegibles se conservan.
+
+El conjunto diferido propone `get_attendance_disputes(uuid[])`: una consulta agrupada con el límite de 50 que reutiliza `private.can_read_adjustment_for_dispute` y `private.safe_attendance_dispute_proposal`. Las comprobaciones por ajuste preservarían la visibilidad; también mantiene la proyección de acuerdo QR-066.10, snapshot de evidencia, omisión de elementos no autorizados y permiso solo para `authenticated`. La página vacía retorna sin lecturas secundarias. La función y la migración permanecen aisladas, sin aplicarse.
+
+**Verificación pendiente.** Las regresiones de contrato y pgTAP del conjunto batch se conservaron para validación independiente. No existe una medida válida de milisegundos ni de plan SQL antes/después; no se usa la baseline histórica QR-034 para inferir el impacto de la vista `attendance_session_totals` actual. La migración nueva no debe aplicarse a Testing/Producción sin que pgTAP y la revisión de compatibilidad local pasen.
