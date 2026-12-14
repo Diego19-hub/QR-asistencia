@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(50);
+SELECT plan(54);
 
 -- Static audit of the effective application SECURITY DEFINER catalog in the
 -- current isolated schema, including the reviewed scanner auto-authorization RPC.
@@ -128,6 +128,21 @@ INSERT INTO public.supervisor_branches(company_id,membership_id,branch_id) VALUE
 INSERT INTO public.membership_permission_overrides(company_id,membership_id,permission_code,allowed)
  VALUES ('f8100000-0000-4000-8000-000000000001','f8300000-0000-4000-8000-000000000001','reports.read',false),
  ('f8100000-0000-4000-8000-000000000001','f8300000-0000-4000-8000-000000000001','attendance.record_direct',false);
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"f8200000-0000-4000-8000-000000000006"}',true);
+SELECT is(public.current_user_has_company_permission('f8100000-0000-4000-8000-000000000001','attendance.record_direct'),true,
+  'active Owner without a denying override has the direct attendance permission used by the preview route');
+SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"f8200000-0000-4000-8000-000000000001"}',true);
+SELECT is(public.current_user_has_company_permission('f8100000-0000-4000-8000-000000000001','attendance.record_direct'),false,
+  'active Owner with an explicit denying override is rejected by the same effective permission check');
+SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"f8200000-0000-4000-8000-000000000007"}',true);
+SELECT is(public.current_user_has_company_permission('f8100000-0000-4000-8000-000000000001','attendance.record_direct'),false,
+  'active Supervisor cannot prepare or register direct attendance');
+SELECT set_config('request.jwt.claims','{"role":"authenticated","sub":"f8200000-0000-4000-8000-000000000003"}',true);
+SELECT is(public.current_user_has_company_permission('f8100000-0000-4000-8000-000000000001','attendance.record_direct'),false,
+  'active Employee cannot prepare or register direct attendance');
+RESET ROLE;
 
 -- Fixture rows are seeded locally; RPC calls below execute as anon or
 -- authenticated with synthetic JWT claims. Denials are checked before the

@@ -28,6 +28,7 @@ test("direct attendance is server validated, owner scoped, and version-bound wit
   assert.match(migration, /attendance_sessions_origin_kind_check[\s\S]*owner_direct/);
   assert.match(migration, /attendance_owner_direct_entries_append_only/);
   assert.match(migration, /pg_advisory_xact_lock/);
+  assert.match(migration, /^-- QR-on-QR behavior is unchanged; a direct capture conflicts with any QR session\.$/m);
   assert.match(migration, /effective_timezone:=coalesce\(assignment\.timezone,branch_row\.timezone\)/);
   assert.match(migration, /at time zone effective_timezone/);
   assert.match(migration, /owner_direct_acknowledgement_statuses\(p_company_id uuid, p_session_ids uuid\[\]\)/);
@@ -74,6 +75,20 @@ test("direct attendance is server validated, owner scoped, and version-bound wit
     assert.match(route, /loadOwnerDirectAcknowledgementStatuses/);
     assert.match(route, /employeeAcknowledgementStatus/);
   }
+});
+
+test("preview and registration use the same active Owner scope and effective permission gate", () => {
+  const permission = read("../src/lib/admin/scope.ts");
+  const access = read("../src/lib/access/user-management.ts");
+  for (const path of ["../src/app/api/attendance/direct/preview/route.ts", "../src/app/api/attendance/direct/route.ts"]) {
+    const route = read(path);
+    assert.match(route, /resolveAdminScope\(request\)/);
+    assert.match(route, /checkAdminCompanyPermission\(scope,\s*"attendance\.record_direct"\)/);
+    assert.match(route, /permissionCheckError\(/);
+  }
+  assert.match(permission, /rpc\("current_user_has_company_permission"/);
+  assert.match(access, /return role === "owner"/);
+  assert.match(access, /data === true \? \{ allowed: true \} : \{ allowed: false, reason: "denied" \}/);
 });
 
 test("direct attendance and exact Employee acknowledgements reuse the authorized notification inbox", () => {

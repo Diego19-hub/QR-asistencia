@@ -1596,3 +1596,38 @@ Revisión estática de árbol, manifiestos, documentación y configuración de C
 - **Estado normativo:** el calendario electoral permanece explícitamente indeterminado sin fuente oficial jurisdiccional aplicable; el indicador no afirma que la fecha sea o no sea descanso obligatorio. Falta definir e integrar fuentes oficiales por elección/jurisdicción. Siguen pendientes las interpretaciones jurídicas del motor y horas extra graduales 2026–2030, aprobación de conservación y legal hold del expediente, definición operativa de ARCO/avisos y validación de respaldos/eliminación, según QR-073.11. No se activaron gates legales.
 - **Archivos/migraciones definitivos de QR-073:** los cambios acumulados se conservan en las rutas de Owner Direct, Employee, proyecciones/reportes/expediente, privacidad y `supabase/tests`; las tres migraciones listadas arriba permanecen pendientes y sin aplicar. No se hizo commit, push, workflow remoto, migración remota ni despliegue.
 - **Dictamen:** **GO para calidad local; NO-GO para release/integración** hasta ejecutar las tres migraciones y pgTAP/integraciones SQL en una base desechable autorizada, probar concurrencia e historial, correr E2E autenticadas y revisar responsive real en runner Linux o un entorno desechable previamente disponible. No se cambió infraestructura ni Docker.
+
+## QR-073.14 — Autorización Owner Direct en Testing — 2026-12-14
+
+- **Recorrido identificado:** `/api/attendance/direct/preview` ejecuta primero `resolveAdminScope` y luego `checkAdminCompanyPermission(..., "attendance.record_direct")`; ese literal de error procede de `permissionCheckError` cuando la RPC devuelve `false`. Una falla de RPC se reportaría con 503 y otro texto. Como el mensaje observado es el del permiso, la ruta ya pasó autenticación, membresía activa Owner y selección de empresa; la sucursal y el cuerpo todavía no se procesan. El POST de registro sigue el mismo scope y permiso efectivo, y después la RPC valida sucursal/membresía/permisos nuevamente.
+- **Comparación:** módulos administrativos funcionales también usan `resolveAdminScope` y `current_user_has_company_permission`. El seed de QR-073.5 otorga `attendance.record_direct` al rol Owner exclusivamente. `private.has_company_permission` aplica `membership_permission_overrides`, por lo que un `allowed=false` individual debe denegar incluso a un Owner activo. No hay justificación para omitir ese control ni para alterar autorización de sucursal.
+- **Causa demostrada y límite de evidencia:** el rechazo ocurre en el chequeo de permiso efectivo y el dato que lo provoca necesariamente es falso para la empresa seleccionada. No existe acceso autenticado de solo lectura a la fila del Owner de Testing en esta sesión para distinguir si falta el grant de rol en el esquema desplegado o hay un override explícito `false`; el repositorio y la migración no prueban el estado remoto. No se atribuye una causa de datos/configuración específica sin esa consulta.
+- **Regresiones agregadas:** `tests/owner-direct-attendance-contract.test.mjs` comprueba que ambas rutas usen el mismo scope y gate. `supabase/tests/qr004_privileged_rpc_authorization_test.sql` incorpora cuatro aserciones de permiso efectivo: Owner activo autorizado, Owner con override denegatorio, Supervisor y Employee denegados. El SQL conserva el respeto a overrides y a los roles.
+- **Comprobaciones:** `npm run test:attendance` PASS (66/66, incluyendo el nuevo contrato); ESLint focalizado PASS; `git diff --check` PASS. La parte pgTAP no se ejecutó porque no hay instancia de Supabase local disponible; tampoco se consultó ni modificó Testing.
+- **Consulta remota pendiente, solo lectura:** ejecutar en SQL Editor de Testing con el `user_id` Owner autenticado y el `company_id` que aparece en la solicitud:
+  ```sql
+  BEGIN TRANSACTION READ ONLY;
+  SELECT m.id AS membership_id, m.role, m.active,
+         (rp.permission_code IS NOT NULL) AS role_grants_direct_record,
+         o.allowed AS membership_override,
+         COALESCE(o.allowed, rp.permission_code IS NOT NULL) AS effective_by_policy
+  FROM public.company_memberships m
+  LEFT JOIN public.role_permissions rp
+    ON rp.role = m.role AND rp.permission_code = 'attendance.record_direct'
+  LEFT JOIN public.membership_permission_overrides o
+    ON o.company_id = m.company_id AND o.membership_id = m.id
+   AND o.permission_code = 'attendance.record_direct'
+  WHERE m.company_id = '<company_id>'::uuid
+    AND m.user_id = '<owner_user_id>'::uuid;
+  ROLLBACK;
+  ```
+  Una fila ausente/inactiva indica scope/membresía; `role_grants_direct_record=false` indica configuración de grant/migración; `membership_override=false` es una revocación efectiva. Solo después del resultado se decidirá si hace falta una migración reparadora nueva o no hay que cambiar SQL.
+- **Dictamen:** **NO-GO para declarar corregido Testing** hasta verificar esa fila y repetir preview/registro con Owner autorizado y Supervisor/Employee denegados. La lógica local no tenía defecto demostrado, así que no se alteró. Sin migraciones, GitHub Actions, commit, push ni despliegue.
+
+## QR-073.15 — Corrección sintáctica de migración — 2026-12-14
+
+- **Corrección:** se añadió el prefijo `--` a la línea `QR-on-QR behavior is unchanged...` de `20261214120000_qr0735_owner_direct_attendance.sql`. Era texto libre en el cuerpo SQL y explica el SQLSTATE `42601`; no cambió lógica, permisos ni RLS.
+- **Revisión de las otras migraciones pendientes:** inspeccionadas `20261214051018_qr0732_versioned_labor_overtime_rules.sql` y `20261214160000_qr0739_owner_direct_attendance_notifications.sql`. No se encontraron líneas explicativas sin comentar similares. Se revisaron también los comentarios y delimitadores de transacción/function (`$$`) de esas dos migraciones.
+- **Regresión:** `tests/owner-direct-attendance-contract.test.mjs` comprueba que el comentario de QR-073.5 permanezca en una línea SQL comentada.
+- **Validaciones locales:** `npm run test:attendance` PASS; ESLint focalizado y `git diff --check` PASS. No se aplicó SQL ni se inició PostgreSQL/Docker, así que no se afirma validación del parser PostgreSQL en runtime.
+- **Estado:** la corrección local está lista para que el propietario reintente la migración en Testing. No ejecuté GitHub Actions, migraciones remotas, commit, push ni despliegues.

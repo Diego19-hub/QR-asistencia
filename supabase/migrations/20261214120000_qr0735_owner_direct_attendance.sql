@@ -135,7 +135,7 @@ before update or delete on public.attendance_owner_direct_acknowledgements
 for each row execute function private.reject_owner_direct_evidence_mutation();
 
 -- Serialize QR and direct session creation for this employee/work date. Existing
-QR-on-QR behavior is unchanged; a direct capture conflicts with any QR session.
+-- QR-on-QR behavior is unchanged; a direct capture conflicts with any QR session.
 create function private.guard_owner_direct_session_conflict()
 returns trigger language plpgsql security definer set search_path = '' as $$
 begin
