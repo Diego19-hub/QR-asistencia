@@ -5,6 +5,7 @@ import { ArrowLeft, ArrowRight, LoaderCircle } from "lucide-react";
 
 import type { AttendanceHistoryFilters, AttendanceCalendarView } from "@/lib/attendance/history-period";
 import { attendanceCalendarMonthGrid, attendanceCalendarRange, shiftAttendanceCalendarDate } from "@/lib/attendance/history-period";
+import { isMexicanSunday, mexicanMandatoryRestDay } from "@/lib/attendance/mexican-labor-calendar";
 
 type CalendarBucket = {
   period_start: string;
@@ -152,6 +153,8 @@ export function AttendanceCalendar({
               {cells.map((date, index) => {
                 if (!date) return <div key={`empty-${index}`} aria-hidden="true" className="min-h-10" />;
                 const bucket = buckets.get(date);
+                const mandatoryRestDay = mexicanMandatoryRestDay(date);
+                const sunday = isMexicanSunday(date);
                 const future = date > today;
                 const active = date === anchorDate;
                 const punctuality = bucket?.punctuality_denominator ? `${bucket.late_sessions ?? 0} retardos verificables` : "Retardos no disponibles";
@@ -160,8 +163,9 @@ export function AttendanceCalendar({
                 const complete = bucket?.complete_sessions ?? 0;
                 const incomplete = bucket?.incomplete_sessions ?? bucket?.incomplete_days ?? 0;
                 const worked = bucket?.worked_minutes ?? 0;
-                return <button key={date} type="button" aria-label={`${dateLabel(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}. ${future ? "Fecha futura" : bucket ? `${attendanceCount} asistencias, ${punctuality}, ${complete} jornadas completas, ${incomplete} incompletas, ${duration(worked)} horas confirmadas. ${laborDescription}` : "Sin evidencia conservada; no representa una falta"}. Consultar jornadas.`} aria-current={active ? "date" : undefined} onClick={() => selectDate(date)} className={`min-w-0 min-h-16 break-words rounded-lg border p-1.5 text-left align-top focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 sm:min-h-20 sm:p-2 ${active ? "border-blue-400 bg-blue-50/70" : "border-slate-200 hover:border-blue-300 hover:bg-blue-50/30"}`}>
+                return <button key={date} type="button" aria-label={`${dateLabel(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}. ${mandatoryRestDay?.label ?? (sunday ? "Domingo; el trabajo dominical se distingue del descanso semanal asignado" : "")}. ${future ? "Fecha futura" : bucket ? `${attendanceCount} asistencias, ${punctuality}, ${complete} jornadas completas, ${incomplete} incompletas, ${duration(worked)} horas confirmadas. ${laborDescription}` : "Sin evidencia conservada; no representa una falta"}. Consultar jornadas.`} aria-current={active ? "date" : undefined} onClick={() => selectDate(date)} className={`min-w-0 min-h-16 break-words rounded-lg border p-1.5 text-left align-top focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 sm:min-h-20 sm:p-2 ${active ? "border-blue-400 bg-blue-50/70" : "border-slate-200 hover:border-blue-300 hover:bg-blue-50/30"}`}>
                   <span className="flex min-w-0 flex-col items-start gap-1"><span className="text-xs font-bold text-slate-800">{dateLabel(date, { day: "numeric" })}</span>{future ? <span className="text-[8px] leading-tight text-slate-500">F</span> : !bucket ? <span aria-hidden="true" className="text-[8px] leading-tight text-slate-500">—</span> : null}</span>
+                  {mandatoryRestDay ? <span className="mt-1 block truncate text-[8px] font-semibold text-rose-800 sm:text-[9px]" title={mandatoryRestDay.label}>Obligatorio</span> : sunday ? <span className="mt-1 block text-[8px] text-slate-600">Domingo</span> : null}
                   {bucket ? <span aria-hidden="true" className="mt-1.5 block text-[9px] leading-4 text-slate-600 sm:text-[10px]">{attendanceCount} asist. <span className="hidden sm:inline">· </span>{complete} comp. / {incomplete} inc.</span> : null}
                 </button>;
               })}
@@ -171,6 +175,6 @@ export function AttendanceCalendar({
               <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">{anchorDate > today ? <span>Fecha futura</span> : selectedBucket ? <><span>{selectedBucket.attendance_registered_days ?? selectedBucket.attendance_registered ?? 0} asistencias</span><span>{selectedBucket.complete_sessions ?? 0} completas · {selectedBucket.incomplete_sessions ?? selectedBucket.incomplete_days ?? 0} incompletas</span><span>{duration(selectedBucket.worked_minutes ?? 0)} confirmadas</span><span>{selectedBucket.punctuality_denominator ? `${selectedBucket.late_sessions ?? 0} retardos verificables` : "Retardos no disponibles"}</span><span className="text-amber-800">{selectedBucket.possible_absences ?? 0} posibles · no confirmadas</span></> : <span>Sin registros conservados. Un día vacío no representa una falta.</span>}</div>
             </section>
           </>}
-    <p className="mt-3 text-[10px] text-slate-500">Fechas basadas en `local_work_date`; los turnos nocturnos conservan la fecha laboral original. No se presume jornada obligatoria en fines de semana o festivos.</p>
+    <p className="mt-3 text-[10px] text-slate-500">Festivos federales conforme al Art. 74; los domingos se identifican aparte del descanso semanal asignado. No hay un calendario electoral configurado; los días no laborables registrados se conservan como excepciones sin atribuirles un tipo electoral. Fechas basadas en `local_work_date`; un día sin evidencia no implica falta.</p>
   </section>;
 }

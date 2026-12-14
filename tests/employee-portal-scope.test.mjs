@@ -61,3 +61,10 @@ test("portal presents a generated QR only after requesting the employee-only rec
   assert.match(component, /credentialMeta\.recoverable === false/);
   assert.match(component, /setCredentialQr\(null\)/);
 });
+
+test("portal initializes deep-linked employee selection without synchronizing state in an effect", () => {
+  const component = readFileSync(new URL("../src/components/employee/employee-portal.tsx", import.meta.url), "utf8");
+  assert.match(component, /useState\(requestedEmployeeId \?\? ""\)/);
+  assert.match(component, /setEmployeeId\(\(current\) => body\.items\.some\(\(item\) => item\.employee\.id === current\) \? current : body\.items\[0\]\.employee\.id\)/);
+  assert.doesNotMatch(component, /if \(requestedEmployeeId && payload\?\.items\.some\([\s\S]{0,180}?setEmployeeId\(/);
+});

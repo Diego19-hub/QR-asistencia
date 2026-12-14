@@ -1,4 +1,5 @@
 import type { ReportRow } from "@/lib/reports/data";
+import { classifyAttendanceCalendarRows } from "../attendance/mexican-labor-calendar.ts";
 
 type SnapshotRecord = {
   session: Record<string, unknown> & {
@@ -33,7 +34,7 @@ export function reportFromSnapshot(snapshot: AttendanceExportSnapshot, authorize
   const events = group(snapshot.events ?? []);
   const breaks = group(snapshot.breaks ?? []);
   const overtime = group(snapshot.approved_overtime ?? []);
-  return (snapshot.sessions ?? []).map(({ session: s, employee, branch }) => {
+  const rows: Omit<ReportRow, "legalCalendar">[] = (snapshot.sessions ?? []).map(({ session: s, employee, branch }) => {
     const sessionId = String(s.session_id);
     const rawSessionEvents = events.get(sessionId) ?? [];
     const corrected = Boolean(s.applied_resolution_id);
@@ -54,7 +55,7 @@ export function reportFromSnapshot(snapshot: AttendanceExportSnapshot, authorize
     return {
       sessionId, employeeId: employee.id, employeeNumber: employee.number, employeeName: employee.name, employeeActive: employee.active,
       branchId: branch.id, branchName: branch.name, workDate: String(s.local_work_date), timezone: String(s.timezone),
-      originKind: s.origin_kind === "agreed_correction" ? "agreed_correction" : "qr_scan",
+      originKind: s.origin_kind === "agreed_correction" ? "agreed_correction" : s.origin_kind === "owner_direct" ? "owner_direct" : "qr_scan",
       scheduledStartAt: s.scheduled_start_at as string | null, scheduledEndAt: s.scheduled_end_at as string | null,
       scheduledMinutes: s.scheduled_minutes as number | null, clockIn: byType("clock_in"), mealStart: byType("break_start"),
       mealEnd: byType("break_end"), clockOut: byType("clock_out"), presenceMinutes: Number(s.presence_minutes ?? 0),
@@ -73,6 +74,10 @@ export function reportFromSnapshot(snapshot: AttendanceExportSnapshot, authorize
       resolutionImpact: corrected && typeof s.resolution_impact === "string" ? s.resolution_impact : null,
       incomplete, unscheduled: s.scheduled_minutes == null, incidents,
     };
+  });
+  return classifyAttendanceCalendarRows(rows).map((row) => {
+    if (row.legalCalendar.weeklyRestReview === "possible_consecutive_seven_workdays") row.incidents.push("Revisar descanso semanal: hay registros de trabajo durante siete fechas consecutivas");
+    return row;
   });
 }
 

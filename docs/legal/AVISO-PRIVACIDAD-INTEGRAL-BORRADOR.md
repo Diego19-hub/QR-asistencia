@@ -30,7 +30,9 @@ Según las funciones habilitadas por la empresa cliente y el entorno, podrían t
 - **Cuenta y contacto:** identificador de cuenta, correo, datos de autenticación y estado de sesión.
 - **Datos de empresa y trabajo:** nombre, número de empleado, correo si se registra, sucursal, puesto, fecha de ingreso cuando se captura, estado de cuenta/membresía, rol y permisos.
 - **Asistencia y organización laboral:** fecha laboral, entradas, salidas, descansos, horario y zona horaria, sucursal, excepciones registradas, métricas y procedencia del dispositivo.
-- **Solicitudes y actuaciones:** motivo y valores propuestos de corrección, evidencia/snapshot relacionado, clasificación de impacto, declaraciones y aclaraciones del trabajador, revisión administrativa, disputa y metadatos de notificación.
+- **Registro directo y conformidad:** movimientos y descansos realmente registrados por Owner, empleado, sucursal, responsable, fecha de captura, versión/hash, referencia al horario histórico y acuse expreso del Employee asociado a una versión exacta. El horario de plantilla no acredita por sí solo asistencia; el silencio no se registra como conformidad.
+- **Solicitudes y actuaciones:** motivo y valores propuestos de corrección, evidencia/snapshot relacionado, clasificación de impacto, declaraciones y aclaraciones del trabajador, aceptaciones bilaterales, resolución, disputa e inconformidad, identidades/fechas de actuaciones y metadatos de notificación.
+- **Expediente y exportaciones:** datos de jornada, movimientos originales y vigentes, snapshots laborales, autoría/captura, conformidades, versiones, correcciones, disputas e indicadores disponibles que se compilan por empleado y periodo para usuarios autorizados. IDs, hashes y folios pueden ser indirectamente identificables; no se consideran anónimos por sí mismos.
 - **Credenciales y dispositivos:** QR de empleado y sus representaciones protegidas, PIN cuando la empresa lo requiera, datos de autorización/revocación de dispositivos y terminales, cookies de sesión y datos técnicos de seguridad.
 - **Datos técnicos:** registros de acceso, eventos de auditoría, información de errores y datos de red limitados que puedan derivarse del uso. El inventario de logs de cada proveedor y ambiente está pendiente.
 - **Información sobre salud o incapacidad:** la plataforma contempla clasificaciones de incapacidades registradas si la empresa las incorpora. Los campos efectivamente capturados, documentos asociados y su clasificación como datos sensibles deben confirmarse antes de publicar este aviso. No se afirma que la aplicación reciba expedientes clínicos.
@@ -48,10 +50,11 @@ En el contexto de los servicios solicitados por la empresa cliente:
 1. Crear y administrar cuentas, empresas, membresías y permisos.
 2. Administrar el expediente de empleados y sucursales que la empresa registra.
 3. Registrar y consultar entradas, salidas, descansos, horarios, excepciones y contexto laboral mediante QR, PIN configurado por la empresa y dispositivos autorizados.
-4. Generar historial, indicadores y exportaciones solicitadas por usuarios autorizados.
-5. Tramitar solicitudes de corrección, declaraciones, aclaraciones, disputas y notificaciones relacionadas, sin que la aprobación administrativa aplique por sí misma una corrección al resultado laboral.
-6. Mantener la seguridad de cuentas, credenciales y dispositivos, así como prevenir accesos no autorizados y conservar evidencia técnica necesaria.
-7. Atender consultas de ayuda o problemas que la persona decida enviar.
+4. Registrar por Owner movimientos de asistencia que confirme como realmente trabajados, permitir al Employee revisar y conformar la versión exacta y mantener su estado de revisión.
+5. Generar historial, indicadores y exportaciones solicitadas por usuarios autorizados, incluido un expediente estructurado por empleado/periodo.
+6. Tramitar correcciones bilaterales, declaraciones, aclaraciones, disputas e inconformidades, y conservar la trazabilidad de sus versiones y resolución.
+7. Mantener la seguridad de cuentas, credenciales y dispositivos, así como prevenir accesos no autorizados y conservar evidencia técnica necesaria.
+8. Atender consultas de ayuda o problemas que la persona decida enviar.
 
 La empresa cliente deberá determinar y describir en su propio aviso las finalidades de gestión de la relación laboral, evaluación de asistencia, administración de horarios, atención de incidencias y conservación de sus registros. La plataforma no declara que la empresa tenga una base jurídica específica ni que cada finalidad esté habilitada en todas las cuentas.
 

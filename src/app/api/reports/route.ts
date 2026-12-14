@@ -13,6 +13,9 @@ export async function GET(request: Request) {
     employees: result.employees,
     summary: result.summary,
     analytics: result.analytics,
+    laborWeeks: result.laborWeeks,
+    laborWeeksAvailable: result.laborWeeksAvailable,
+    attendanceStatusAvailable: result.attendanceStatusAvailable,
     payPeriodRule: result.payPeriodRule,
   }, { headers: { "Cache-Control": "no-store, private" } });
 }

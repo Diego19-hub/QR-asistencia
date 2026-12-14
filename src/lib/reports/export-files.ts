@@ -2,10 +2,12 @@ import ExcelJS from "exceljs";
 import PDFDocument from "pdfkit";
 import type { ReportRow } from "./data";
 import type { AttendanceExportSnapshot } from "./snapshot";
+import type { ReportLaborWeek } from "./labor-weeks";
+import type { EmployeeAttendanceDossier } from "./employee-dossier";
 
 const COLORS = { navy: "14264A", blue: "2563EB", pale: "F1F5F9", stripe: "F7F9FC", border: "D7DFEA", text: "243247", muted: "64748B", white: "FFFFFF" };
 
-export async function createReportWorkbook(company: string, generatedAt: Date, filters: string[], rows: ReportRow[], snapshot?: AttendanceExportSnapshot, authorizedOvertimeIncluded = true) {
+export async function createReportWorkbook(company: string, generatedAt: Date, filters: string[], rows: ReportRow[], snapshot?: AttendanceExportSnapshot, authorizedOvertimeIncluded = true, laborWeeks: ReportLaborWeek[] = [], laborWeeksAvailable = true, dossier?: EmployeeAttendanceDossier) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "QR-asistencia";
   workbook.created = generatedAt;
@@ -91,19 +93,21 @@ export async function createReportWorkbook(company: string, generatedAt: Date, f
     { header: "Descanso computable (min)", key: "paid", width: 22 }, { header: "Computable (h:mm)", key: "paidHours", width: 18 },
     { header: "Descanso no computable (min)", key: "unpaid", width: 25 }, { header: "No computable (h:mm)", key: "unpaidHours", width: 19 },
     { header: "Efectivo (min)", key: "effective", width: 17 }, { header: "Efectivo (h:mm)", key: "effectiveHours", width: 17 }, { header: "Retardo (min)", key: "late", width: 16 }, { header: "Salida anticipada (min)", key: "early", width: 22 },
-    { header: "Excedente detectado (min)", key: "detected", width: 23 }, { header: "Autorizado (min)", key: "approved", width: 18 }, { header: "Corrección aplicada", key: "correction", width: 22 }, { header: "Estado", key: "status", width: 16 }, { header: "Incidencias", key: "incidents", width: 42 },
+    { header: "Excedente detectado (min)", key: "detected", width: 23 }, { header: "Autorizado (min)", key: "approved", width: 18 }, { header: "Corrección aplicada", key: "correction", width: 22 }, { header: "Estado", key: "status", width: 16 }, { header: "Incidencias", key: "incidents", width: 42 }, { header: "Calendario laboral", key: "legalCalendar", width: 48 }, { header: "Conformidad Employee", key: "acknowledgement", width: 26 },
   ];
   for (const [index, segment] of splitRows(rows, 500).entries()) {
     const sheet = index === 0 ? detail : workbook.addWorksheet(`Asistencias ${index + 1}`, { views: [{ state: "frozen", ySplit: 1 }] });
     sheet.columns = detailColumns;
     for (const row of segment) {
-      sheet.addRow({ employee: safeText(row.employeeName), number: safeText(row.employeeNumber), employeeActive: row.employeeActive === undefined ? "No disponible" : row.employeeActive ? "Activo actualmente" : "Inactivo actualmente", branch: safeText(row.branchName), date: excelDate(row.workDate), origin: row.originKind === "agreed_correction" ? "Jornada incorporada por acuerdo · sin evidencia QR" : "Registro original por escaneo QR",
+      sheet.addRow({ employee: safeText(row.employeeName), number: safeText(row.employeeNumber), employeeActive: row.employeeActive === undefined ? "No disponible" : row.employeeActive ? "Activo actualmente" : "Inactivo actualmente", branch: safeText(row.branchName), date: excelDate(row.workDate), origin: row.originKind === "agreed_correction" ? "Jornada incorporada por acuerdo · sin evidencia QR" : row.originKind === "owner_direct" ? "Registro directo por Owner" : "Registro original por escaneo QR",
         schedule: row.scheduledMinutes === null ? "Sin horario histórico" : `${time(row.scheduledStartAt, row.timezone)}–${time(row.scheduledEndAt, row.timezone)} (${row.scheduledMinutes} min)`,
         in: dateTime(row.clockIn, row.timezone), mealStart: dateTime(row.mealStart, row.timezone), mealEnd: dateTime(row.mealEnd, row.timezone), out: dateTime(row.clockOut, row.timezone),
         presence: row.presenceMinutes, presenceHours: row.presenceMinutes / 1440, paid: row.paidBreakMinutes, paidHours: row.paidBreakMinutes / 1440, unpaid: row.unpaidBreakMinutes, unpaidHours: row.unpaidBreakMinutes / 1440,
         effective: row.incomplete ? "No disponible" : row.effectiveMinutes, effectiveHours: row.incomplete ? "No disponible" : row.effectiveMinutes / 1440, late: row.latenessMinutes, early: row.earlyDepartureMinutes, detected: row.detectedOvertimeMinutes, approved: row.approvedOvertimeMinutes ?? "No disponible",
         correction: row.correctionApplied ? `Aplicada · v${row.resolutionVersion ?? "?"}` : "Sin aplicar",
-        status: row.pendingReview ? "Pendiente de revisión" : row.incomplete ? (row.status === "open" ? "En curso" : "Incompleta") : row.unscheduled ? "Sin horario" : "Cerrada", incidents: safeText(row.incidents.join(", ")) });
+        status: row.pendingReview ? "Pendiente de revisión" : row.incomplete ? (row.status === "open" ? "En curso" : "Incompleta") : row.unscheduled ? "Sin horario" : "Cerrada", incidents: safeText(row.incidents.join(", ")),
+        legalCalendar: safeText([row.legalCalendar.mandatoryRestDay, row.legalCalendar.electoralRestDayStatus === "indeterminate_without_official_calendar" ? "Festivo electoral no verificado" : null, row.legalCalendar.sundayAttendanceRegistered ? "Registro dominical; no se calcula prima" : null, row.legalCalendar.weeklyRestReview === "possible_consecutive_seven_workdays" ? "Revisar posible descanso insuficiente: registros en siete fechas consecutivas" : null, row.legalCalendar.scheduleReference === "unavailable" ? "Horario histórico no disponible" : null].filter(Boolean).join(" · ") || "Sin señal legal en los registros disponibles"),
+        acknowledgement: row.originKind !== "owner_direct" ? "No aplica" : row.employeeAcknowledgementAvailable === false ? "No disponible" : row.employeeAcknowledgementStatus === "confirmed" ? "Confirmada" : row.employeeAcknowledgementStatus === "pending" ? "Pendiente de Employee" : "No disponible" });
     }
     styleDataSheet(sheet, COLORS.navy, COLORS.blue);
     sheet.autoFilter = { from: "A1", to: `${columnLetter(detailColumns.length)}${sheet.rowCount}` };
@@ -112,10 +116,33 @@ export async function createReportWorkbook(company: string, generatedAt: Date, f
       row.getCell(5).numFmt = "dd/mm/yyyy";
       for (const column of [8, 9, 10, 11]) row.getCell(column).numFmt = "dd/mm/yyyy hh:mm";
       for (const column of [12, 14, 16, 18, 20, 21, 22, 23]) row.getCell(column).numFmt = "#,##0;[Red]-#,##0;–";
-      row.height = estimateRowHeight([row.getCell(1).text, row.getCell(4).text, row.getCell(7).text, row.getCell(26).text], [34, 30, 36, 42]);
+      row.height = estimateRowHeight([row.getCell(1).text, row.getCell(4).text, row.getCell(7).text, row.getCell(26).text, row.getCell(27).text, row.getCell(28).text], [34, 30, 36, 42, 48, 26]);
     }
     configurePrint(sheet, "landscape", "1:1");
   }
+
+  const laborWeekSheet = workbook.addWorksheet("Clasificación semanal", { views: [{ state: "frozen", ySplit: 1 }] });
+  laborWeekSheet.columns = [
+    { header: "Empleado", width: 34 }, { header: "Semana desde", width: 16 }, { header: "Semana hasta", width: 16 }, { header: "Zona horaria", width: 26 },
+    { header: "Tiempo efectivo (min)", width: 23 }, { header: "Programado (min)", width: 20 }, { header: "Excedente programado (min)", width: 28 },
+    { header: "Extra diaria legal (min)", width: 25 }, { header: "Extra semanal legal (min)", width: 27 }, { header: "Extra legal (min)", width: 20 },
+    { header: "Extra autorizada (min)", width: 24 }, { header: "Clasificación diaria", width: 38 }, { header: "Alertas posibles", width: 40 }, { header: "Estado de cálculo", width: 27 },
+  ];
+  if (!laborWeeksAvailable) laborWeekSheet.addRow(["Clasificación laboral semanal: No disponible por permisos"]);
+  else for (const week of laborWeeks) laborWeekSheet.addRow([
+    safeText(week.employeeName), excelDate(week.weekStart), excelDate(week.weekEnd), week.timezone ?? "No disponible",
+    week.effectiveWorkMinutes ?? "No disponible", week.scheduledMinutes ?? "No disponible", week.scheduleExcessMinutes ?? "No disponible",
+    week.dailyOvertimeMinutes ?? "No disponible", week.weeklyOvertimeMinutes ?? "No disponible", week.legalOvertimeMinutes ?? "No disponible",
+    week.authorizedOvertimeMinutes ?? "No disponible", safeText(week.dailyWorkdayClassifications.join(", ") || "No disponible"),
+    safeText(week.possibleNoncomplianceFlags?.join(", ") || "No disponible"), safeText(week.classificationStatus),
+  ]);
+  styleDataSheet(laborWeekSheet, COLORS.navy, COLORS.blue);
+  if (laborWeekSheet.rowCount > 1) laborWeekSheet.autoFilter = `A1:N${laborWeekSheet.rowCount}`;
+  for (const row of laborWeekSheet.getRows(2, Math.max(0, laborWeekSheet.rowCount - 1)) ?? []) {
+    row.getCell(2).numFmt = "dd/mm/yyyy"; row.getCell(3).numFmt = "dd/mm/yyyy";
+    row.height = estimateRowHeight([row.getCell(1).text, row.getCell(12).text, row.getCell(13).text], [34, 38, 40]);
+  }
+  configurePrint(laborWeekSheet, "landscape", "1:1");
 
   const overtime = workbook.addWorksheet("Horas extra", { views: [{ state: "frozen", ySplit: 1 }] });
   overtime.columns = [{ header: "Empleado", width: 34 }, { header: "Sucursal", width: 30 }, { header: "Fecha laboral", width: 16 }, { header: "Excedente detectado (min)", width: 28 }, { header: "Horas extra autorizadas (min)", width: 30 }, { header: "Jornada", width: 18 }];
@@ -176,10 +203,64 @@ export async function createReportWorkbook(company: string, generatedAt: Date, f
     for (const row of exceptionSheet.getRows(2, Math.max(0, exceptionSheet.rowCount - 1)) ?? []) { row.getCell(3).numFmt = "dd/mm/yyyy"; row.getCell(4).numFmt = "dd/mm/yyyy"; row.height = 25; }
     configurePrint(exceptionSheet, "landscape", "1:1");
   }
+  if (dossier) addDossierSheets(workbook, dossier);
   return Buffer.from(await workbook.xlsx.writeBuffer());
 }
 
 type EmployeeSummary = ReturnType<typeof buildEmployeeSummary>[number];
+function addDossierSheets(workbook: ExcelJS.Workbook, dossier: EmployeeAttendanceDossier) {
+  const index = workbook.addWorksheet("Índice expediente");
+  index.columns = [{ header: "Campo", width: 36 }, { header: "Valor", width: 92 }];
+  index.addRow(["Empleado", `${dossier.employee.number} · ${dossier.employee.name}`]);
+  index.addRow(["Empresa / periodo", `${dossier.company.name} · ${dossier.period.from} a ${dossier.period.to}`]);
+  index.addRow(["Jornadas / movimientos originales", `${dossier.sessions.length} / ${dossier.originalEvents.length}`]);
+  index.addRow(["Descansos / propuestas / respuestas", `${dossier.originalBreaks.length} / ${dossier.corrections.length} / ${dossier.correctionResponses.length}`]);
+  index.addRow(["Fechas de captura originales", dossier.captureAuditComplete ? "Bitácora disponible para todos los movimientos originales" : dossier.captureAuditAvailable ? "Bitácora parcial; verificar registro por registro en 'Captura'" : "No disponible por permisos"]);
+  index.addRow(["Huella del JSON", `SHA-256 ${dossier.integrity.digest}`]);
+  index.addRow(["Alcance de la huella", dossier.integrity.note]);
+  index.addRow(["Referencias legales", dossier.legalContext.references.join(", ")]);
+  index.addRow(["Alcance jurídico", dossier.legalContext.limitation]);
+  index.addRow(["Recuperación estructurada", "Descarga también el JSON del expediente; las celdas de detalle de Excel pueden truncarse por límites del formato."]);
+  styleDataSheet(index, COLORS.navy, COLORS.blue);
+  for (const row of index.getRows(2, index.rowCount - 1) ?? []) row.height = 34;
+  configurePrint(index, "landscape", "1:1");
+
+  const recordSheets: [string, AuditRows][] = [
+    ["Trazabilidad", dossier.ownerDirectEntries], ["Conformidades", dossier.ownerDirectAcknowledgements],
+    ["Propuestas", dossier.corrections], ["Respuestas", dossier.correctionResponses],
+    ["Resoluciones", dossier.correctionResolutions], ["Disputas", dossier.disputes], ["Inconformidades", dossier.disputeStatements],
+    ["Captura", dossier.captureAudit],
+  ];
+  for (const [name, records] of recordSheets) {
+    const sheet = workbook.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }] });
+    sheet.columns = [{ header: "Registro", width: 38 }, { header: "Fecha", width: 28 }, { header: "Responsable", width: 40 }, { header: "Datos del registro", width: 100 }];
+    for (const record of records) sheet.addRow([
+      safeText(String(record.id ?? record.session_id ?? record.adjustment_id ?? record.dispute_id ?? "")),
+      safeText(String(record.captured_at ?? record.acknowledged_at ?? record.created_at ?? record.applied_at ?? "")),
+      safeText(String(record.created_by ?? record.actor_user_id ?? record.requested_by ?? record.applied_by ?? "")),
+      auditJson(record),
+    ]);
+    styleDataSheet(sheet, COLORS.navy, COLORS.blue);
+    if (sheet.rowCount > 1) sheet.autoFilter = `A1:D${sheet.rowCount}`;
+    for (const row of sheet.getRows(2, Math.max(0, sheet.rowCount - 1)) ?? []) row.height = 40;
+    configurePrint(sheet, "landscape", "1:1");
+  }
+  for (const [name, records] of [["Movimientos íntegros", dossier.originalEvents], ["Descansos íntegros", dossier.originalBreaks]] as const) {
+    const sheet = workbook.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }] });
+    sheet.columns = [{ header: "ID de origen", width: 40 }, { header: "Jornada", width: 40 }, { header: "Fecha original", width: 30 }, { header: "Tipo", width: 24 }, { header: "Responsable / datos", width: 75 }];
+    for (const record of records) sheet.addRow([
+      safeText(String(record.id ?? "")), safeText(String(record.session_id ?? "")),
+      safeText(String(record.occurred_at ?? record.started_at ?? "")),
+      safeText(String(record.event_type ?? (record.counts_as_work === true ? "descanso computable" : "descanso no computable"))),
+      auditJson(record),
+    ]);
+    styleDataSheet(sheet, COLORS.navy, COLORS.blue);
+    if (sheet.rowCount > 1) sheet.autoFilter = `A1:E${sheet.rowCount}`;
+    configurePrint(sheet, "landscape", "1:1");
+  }
+}
+
+type AuditRows = EmployeeAttendanceDossier["corrections"];
 function addEmployeeSummarySheet(workbook: ExcelJS.Workbook, employees: EmployeeSummary[]) {
   const sheet = workbook.addWorksheet("Resumen por empleado", { views: [{ state: "frozen", ySplit: 1 }], properties: { tabColor: { argb: `FF${COLORS.blue}` } } });
   sheet.columns = [{ header: "Empleado", width: 38 }, { header: "Número", width: 18 }, { header: "Jornadas", width: 14 }, { header: "Presencia (h:mm)", width: 19 }, { header: "Efectivo (h:mm)", width: 19 }, { header: "Descanso (h:mm)", width: 19 }, { header: "Retardo (h:mm)", width: 18 }, { header: "Extra detectada (h:mm)", width: 23 }, { header: "Extra autorizada (h:mm)", width: 23 }, { header: "Incompletas", width: 15 }, { header: "Incidencias", width: 45 }];
@@ -228,7 +309,7 @@ function configurePrint(sheet: ExcelJS.Worksheet, orientation: "landscape" | "po
   sheet.headerFooter.oddFooter = "QR-asistencia · &A · Página &P de &N";
 }
 
-export async function createReportPdf(company: string, generatedAt: Date, filters: string[], rows: ReportRow[], snapshot?: AttendanceExportSnapshot, authorizedOvertimeIncluded = true) {
+export async function createReportPdf(company: string, generatedAt: Date, filters: string[], rows: ReportRow[], snapshot?: AttendanceExportSnapshot, authorizedOvertimeIncluded = true, laborWeeks: ReportLaborWeek[] = [], laborWeeksAvailable = true, dossier?: EmployeeAttendanceDossier) {
   const doc = new PDFDocument({ size: "LETTER", layout: "landscape", margins: { top: 30, bottom: 36, left: 30, right: 30 }, bufferPages: true, info: { Title: `Reporte de asistencia - ${company}`, Author: "QR-asistencia", Subject: "Jornadas laborales" } });
   const chunks: Buffer[] = [];
   const complete = new Promise<Buffer>((resolve, reject) => { doc.on("data", (chunk: Buffer) => chunks.push(chunk)); doc.on("end", () => resolve(Buffer.concat(chunks))); doc.on("error", reject); });
@@ -238,7 +319,7 @@ export async function createReportPdf(company: string, generatedAt: Date, filter
   doc.font("Helvetica").fontSize(12).text(pdfText(company), left, 48, { width: width - 20, height: 30 });
   doc.y = 101;
   paragraph(doc, `Generado: ${formatDateTime(generatedAt)}${snapshot?.coverage ? `   ·   Cobertura: ${snapshot.coverage.from} a ${snapshot.coverage.to}` : ""}`, left, width, { size: 8, color: COLORS.muted });
-  paragraph(doc, `Filtros: ${filters.join(" · ") || "Sin filtros adicionales"}`, left, width, { size: 8, color: COLORS.muted });
+  paragraph(doc, `Filtros: ${filters.join(" · ") || "Sin filtros adicionales"}${rows.some((row) => row.legalCalendar.electoralRestDayStatus === "indeterminate_without_official_calendar") ? " · Festivos electorales no verificados (calendario oficial no integrado)" : ""}`, left, width, { size: 8, color: COLORS.muted });
   drawKpis(doc, reportTotals(rows, authorizedOvertimeIncluded), left, width);
   const laborMetrics = snapshot?.summary?.metrics as Record<string, unknown> | undefined;
   if (snapshot && laborMetrics) drawServerMetrics(doc, snapshot, laborMetrics, left, width);
@@ -259,14 +340,30 @@ export async function createReportPdf(company: string, generatedAt: Date, filter
     { title: "Fecha", width: 54, value: (r: ReportRow) => r.workDate },
     { title: "Empleado", width: 121, value: (r: ReportRow) => `${r.employeeName}${r.employeeActive === undefined ? "" : r.employeeActive ? " · activo actual" : " · inactivo actual"}` },
     { title: "Sucursal", width: 80, value: (r: ReportRow) => r.branchName },
-    { title: "Origen", width: 90, value: (r: ReportRow) => r.originKind === "agreed_correction" ? "Corrección acordada · sin evidencia original" : "Escaneo QR" },
+    { title: "Origen", width: 90, value: (r: ReportRow) => r.originKind === "agreed_correction" ? "Corrección acordada · sin evidencia original" : r.originKind === "owner_direct" ? "Registro directo por Owner" : "Escaneo QR" },
+    { title: "Conformidad", width: 75, value: (r: ReportRow) => r.originKind !== "owner_direct" ? "No aplica" : r.employeeAcknowledgementAvailable === false ? "No disponible" : r.employeeAcknowledgementStatus === "confirmed" ? "Confirmada" : r.employeeAcknowledgementStatus === "pending" ? "Pendiente" : "No disponible" },
     { title: "Horario", width: 105, value: (r: ReportRow) => r.scheduledMinutes === null ? "Sin horario histórico" : `${time(r.scheduledStartAt, r.timezone)} – ${time(r.scheduledEndAt, r.timezone)} (${r.scheduledMinutes} min)` },
     { title: "Movimientos", width: 114, value: (r: ReportRow) => `Entrada: ${time(r.clockIn, r.timezone)}\nComida: ${time(r.mealStart, r.timezone)} – ${time(r.mealEnd, r.timezone)}\nSalida: ${time(r.clockOut, r.timezone)}` },
     { title: "Horas", width: 105, value: (r: ReportRow) => `Presencia ${human(r.presenceMinutes)}\nEfectivo ${r.incomplete ? "No disponible (jornada incompleta)" : human(r.effectiveMinutes)}\nDescanso ${human(r.allBreakMinutes)}` },
     { title: "Horas extra", width: 80, value: (r: ReportRow) => `Detectadas ${human(r.detectedOvertimeMinutes ?? 0)}\nAutorizadas ${human(r.approvedOvertimeMinutes)}` },
-    { title: "Incidencias y estado", width: 75, value: (r: ReportRow) => `${r.pendingReview ? "Pendiente de revisión" : r.status === "open" ? "En curso" : r.incomplete ? "Incompleta" : r.unscheduled ? "Sin horario" : "Cerrada"}${r.incidents.length ? `\n${r.incidents.join(", ")}` : ""}` },
+    { title: "Incidencias y estado", width: 75, value: (r: ReportRow) => `${r.pendingReview ? "Pendiente de revisión" : r.status === "open" ? "En curso" : r.incomplete ? "Incompleta" : r.unscheduled ? "Sin horario" : "Cerrada"}${r.legalCalendar.mandatoryRestDay ? `\n${r.legalCalendar.mandatoryRestDay}` : ""}${r.legalCalendar.sundayAttendanceRegistered ? "\nRegistro dominical; prima no calculada" : ""}${r.legalCalendar.weeklyRestReview === "possible_consecutive_seven_workdays" ? "\nRevisar posible descanso insuficiente" : ""}${r.incidents.length ? `\n${r.incidents.join(", ")}` : ""}` },
     { title: "Corrección", width: 52, value: (r: ReportRow) => r.correctionApplied ? `Aplicada · versión ${r.resolutionVersion ?? "?"}` : "Sin aplicar" },
   ], rows, "No hay jornadas en el rango seleccionado.");
+
+  drawSection(doc, "Clasificación laboral semanal", left, width, bottom);
+  if (!laborWeeksAvailable) paragraph(doc, "No disponible por permisos de consulta laboral.", left + 4, width - 8, { size: 8, color: COLORS.muted });
+  else drawTable(doc, left, width, bottom, [
+    { title: "Empleado", width: 120, value: (week: ReportLaborWeek) => week.employeeName },
+    { title: "Semana", width: 72, value: (week: ReportLaborWeek) => `${week.weekStart} a ${week.weekEnd}` },
+    { title: "Efectivo", width: 64, value: (week: ReportLaborWeek) => human(week.effectiveWorkMinutes) },
+    { title: "Programado", width: 64, value: (week: ReportLaborWeek) => human(week.scheduledMinutes) },
+    { title: "Excedente", width: 64, value: (week: ReportLaborWeek) => human(week.scheduleExcessMinutes) },
+    { title: "Extra diaria", width: 64, value: (week: ReportLaborWeek) => human(week.dailyOvertimeMinutes) },
+    { title: "Extra semanal", width: 70, value: (week: ReportLaborWeek) => human(week.weeklyOvertimeMinutes) },
+    { title: "Extra legal", width: 64, value: (week: ReportLaborWeek) => human(week.legalOvertimeMinutes) },
+    { title: "Autorizada", width: 64, value: (week: ReportLaborWeek) => laborWeeksAvailable ? human(week.authorizedOvertimeMinutes) : "No disponible" },
+    { title: "Clasificación / cálculo", width: 128, value: (week: ReportLaborWeek) => `${week.classificationStatus} · ${week.dailyWorkdayClassifications.join(", ") || "No disponible"}` },
+  ], laborWeeks, "No hay clasificación semanal en el periodo.");
 
   const corrected = rows.filter((row) => row.correctionApplied);
   if (corrected.length) {
@@ -299,6 +396,52 @@ export async function createReportPdf(company: string, generatedAt: Date, filter
       { title: "Vigencia", width: 200, value: (item: NonNullable<AttendanceExportSnapshot["exceptions"]>[number]) => `${item.starts_on} a ${item.ends_on}` },
       { title: "Referencia", width: width - 500, value: (item: NonNullable<AttendanceExportSnapshot["exceptions"]>[number]) => item.reference_code ?? "—" },
     ], snapshot.exceptions, "No hay excepciones visibles en este alcance.");
+  }
+  if (dossier) {
+    drawSection(doc, "Expediente laboral · trazabilidad", left, width, bottom);
+    paragraph(doc, `Empleado: ${dossier.employee.number} · ${dossier.employee.name} · Periodo: ${dossier.period.from} a ${dossier.period.to} · Jornadas: ${dossier.sessions.length}.`, left + 4, width - 8, { size: 8, color: COLORS.text });
+    paragraph(doc, `Movimientos originales: ${dossier.originalEvents.length} · Descansos originales: ${dossier.originalBreaks.length} · Capturas Owner: ${dossier.ownerDirectEntries.length} · Conformidades: ${dossier.ownerDirectAcknowledgements.length}.`, left + 4, width - 8, { size: 8, color: COLORS.text });
+    paragraph(doc, `Hora de captura de movimientos QR: ${dossier.captureAuditComplete ? "disponible en bitácora" : dossier.captureAuditAvailable ? "parcial; verificar cada movimiento" : "No disponible por permisos"}. Hora del movimiento y hora de captura son datos distintos.`, left + 4, width - 8, { size: 7.5, color: COLORS.muted });
+    drawTable(doc, left, width, bottom, [
+      { title: "Creada", width: 65, value: (item: EmployeeAttendanceDossier["corrections"][number]) => String(item.created_at ?? "") },
+      { title: "Versión", width: 45, value: (item: EmployeeAttendanceDossier["corrections"][number]) => String(item.proposal_version ?? "—") },
+      { title: "Proponente", width: 75, value: (item: EmployeeAttendanceDossier["corrections"][number]) => String(item.proposer_party ?? "—") },
+      { title: "Responsable", width: 105, value: (item: EmployeeAttendanceDossier["corrections"][number]) => String(item.requested_by ?? "—") },
+      { title: "Motivo / estado", width: width - 290, value: (item: EmployeeAttendanceDossier["corrections"][number]) => `${String(item.reason ?? "")} · ${String(item.status ?? "")}` },
+    ], dossier.corrections, "No hay correcciones vinculadas a estas jornadas.");
+    drawTable(doc, left, width, bottom, [
+      { title: "Fecha", width: 65, value: (item: EmployeeAttendanceDossier["correctionResponses"][number]) => String(item.created_at ?? "") },
+      { title: "Parte", width: 55, value: (item: EmployeeAttendanceDossier["correctionResponses"][number]) => String(item.party ?? "") },
+      { title: "Decisión", width: 70, value: (item: EmployeeAttendanceDossier["correctionResponses"][number]) => String(item.decision ?? "") },
+      { title: "Responsable", width: 120, value: (item: EmployeeAttendanceDossier["correctionResponses"][number]) => String(item.actor_user_id ?? "") },
+      { title: "Versión / motivo", width: width - 310, value: (item: EmployeeAttendanceDossier["correctionResponses"][number]) => `v${String(item.proposal_version ?? "—")} · ${String(item.reason ?? "Sin motivo de rechazo")}` },
+    ], dossier.correctionResponses, "No hay respuestas registradas.");
+    drawTable(doc, left, width, bottom, [
+      { title: "Registro Owner", width: 95, value: (item: EmployeeAttendanceDossier["ownerDirectEntries"][number]) => String(item.id ?? "") },
+      { title: "Capturado", width: 85, value: (item: EmployeeAttendanceDossier["ownerDirectEntries"][number]) => String(item.captured_at ?? "") },
+      { title: "Responsable", width: 120, value: (item: EmployeeAttendanceDossier["ownerDirectEntries"][number]) => String(item.created_by ?? "") },
+      { title: "Versión / hash / plantilla", width: width - 300, value: (item: EmployeeAttendanceDossier["ownerDirectEntries"][number]) => `v${String(item.record_version ?? "—")} · ${String(item.record_hash ?? "")} · asignación ${String(item.schedule_assignment_id ?? "No disponible")}` },
+    ], dossier.ownerDirectEntries, "No hay registros directos Owner.");
+    drawTable(doc, left, width, bottom, [
+      { title: "Acuse", width: 90, value: (item: EmployeeAttendanceDossier["ownerDirectAcknowledgements"][number]) => String(item.id ?? "") },
+      { title: "Confirmado", width: 90, value: (item: EmployeeAttendanceDossier["ownerDirectAcknowledgements"][number]) => String(item.acknowledged_at ?? "") },
+      { title: "Responsable", width: 120, value: (item: EmployeeAttendanceDossier["ownerDirectAcknowledgements"][number]) => String(item.actor_user_id ?? "") },
+      { title: "Versión / hash", width: width - 300, value: (item: EmployeeAttendanceDossier["ownerDirectAcknowledgements"][number]) => `v${String(item.record_version ?? "—")} · ${String(item.record_hash ?? "")}` },
+    ], dossier.ownerDirectAcknowledgements, "No hay conformidades registradas.");
+    drawTable(doc, left, width, bottom, [
+      { title: "Resolución", width: 95, value: (item: EmployeeAttendanceDossier["correctionResolutions"][number]) => String(item.id ?? "") },
+      { title: "Versión", width: 55, value: (item: EmployeeAttendanceDossier["correctionResolutions"][number]) => String(item.resolution_version ?? "—") },
+      { title: "Aplicada", width: 90, value: (item: EmployeeAttendanceDossier["correctionResolutions"][number]) => String(item.applied_at ?? "") },
+      { title: "Aplicó / propuesta", width: width - 240, value: (item: EmployeeAttendanceDossier["correctionResolutions"][number]) => `${String(item.applied_by ?? "—")} · ${String(item.proposal_hash ?? "")}` },
+    ], dossier.correctionResolutions, "No hay resoluciones bilaterales aplicadas.");
+    drawTable(doc, left, width, bottom, [
+      { title: "Fecha", width: 70, value: (item: EmployeeAttendanceDossier["disputeStatements"][number]) => String(item.created_at ?? "") },
+      { title: "Tipo", width: 75, value: (item: EmployeeAttendanceDossier["disputeStatements"][number]) => String(item.statement_kind ?? "") },
+      { title: "Responsable", width: 120, value: (item: EmployeeAttendanceDossier["disputeStatements"][number]) => String(item.actor_user_id ?? "") },
+      { title: "Inconformidad", width: width - 265, value: (item: EmployeeAttendanceDossier["disputeStatements"][number]) => String(item.statement ?? "") },
+    ], dossier.disputeStatements, "No hay manifestaciones de inconformidad registradas.");
+    paragraph(doc, `Huella SHA-256 del contenido estructurado: ${dossier.integrity.digest}. Sirve para detectar cambios posteriores al archivo; no es firma electrónica certificada ni garantiza por sí sola valor probatorio pleno. Identificadores de origen y contenido verificable: descarga el JSON del expediente.`, left, width, { size: 7.5, color: COLORS.muted });
+    paragraph(doc, `Referencias legales consideradas: ${dossier.legalContext.references.join(", ")}. Este documento organiza registros y no determina admisibilidad ni sustituye la conservación exigible.`, left, width, { size: 7, color: COLORS.muted });
   }
   const pages = doc.bufferedPageRange();
   for (let index = pages.start; index < pages.start + pages.count; index++) {
@@ -394,6 +537,10 @@ function reportTotals(rows: ReportRow[], authorizedOvertimeIncluded = true) {
   };
 }
 function safeText(value: string) { return /^[\s]*[=+@\-\t\r]/.test(value) ? `'${value}` : value; }
+function auditJson(value: unknown) {
+  const json = JSON.stringify(value);
+  return safeText(json.length > 32_000 ? `${json.slice(0, 31_950)}… (truncado; contenido completo en Expediente JSON)` : json);
+}
 function solid(color: string): ExcelJS.Fill { return { type: "pattern", pattern: "solid", fgColor: { argb: `FF${color}` } }; }
 function splitRows<T>(rows: T[], size: number) { const parts: T[][] = []; for (let i = 0; i < rows.length; i += size) parts.push(rows.slice(i, i + size)); return parts.length ? parts : [[]]; }
 function time(value: string | null, timezone: string) { return value ? new Intl.DateTimeFormat("es-MX", { timeZone: timezone, dateStyle: "short", timeStyle: "short" }).format(new Date(value)) : "—"; }

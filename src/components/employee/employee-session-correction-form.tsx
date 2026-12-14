@@ -64,7 +64,7 @@ export function EmployeeSessionCorrectionForm({ sessionId, events, originalEvent
   }
 
   const steps = ["El problema", "Los detalles", "Revisar"];
-  return <section className="mt-4 border-t border-slate-100 pt-3">
+  return <section id={`employee-correction-${sessionId}`} className="mt-4 border-t border-slate-100 pt-3">
     <button type="button" aria-expanded={open} onClick={() => { setOpen((value) => !value); setError(""); }} className="inline-flex min-h-11 items-center rounded-lg border border-slate-200 px-3 text-sm font-semibold text-blue-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
       {open ? "Cerrar solicitud" : correctionApplied ? "Proponer una nueva corrección" : "Solicitar corrección"}
     </button>

@@ -4,6 +4,7 @@ import { decodeAttendanceHistoryCursor, encodeAttendanceHistoryCursor } from "@/
 import { isAttendanceHistoryPeriod, isCalendarDate, type AttendanceHistoryPeriod } from "@/lib/attendance/history-period";
 import { dateInTimeZone } from "@/lib/datetime";
 import { resolveOwnHistoryScope } from "@/lib/employee/own-history-scope";
+import { loadOwnerDirectAcknowledgementStatuses } from "@/lib/attendance/owner-direct-acknowledgement";
 
 const dateSchema = z.string().refine(isCalendarDate);
 const pageSizeDefault = 50;
@@ -66,6 +67,16 @@ export async function GET(request: Request) {
   ]);
   if (sessionsError || eventsError || breaksError || overtimeError) return error("attendance_details_failed", "No fue posible cargar los movimientos originales y cálculos.", 503);
   if (eventsLimited || breaksLimited || overtimeLimited) return error("attendance_detail_resource_limit", "El detalle de esta página supera el límite de movimientos; reduce el tamaño de página para consultar sin datos parciales.", 503);
+  const directSessionIds = pageTotals.filter((total) => total.origin_kind === "owner_direct").map((total) => total.session_id);
+  const acknowledgementResult = await loadOwnerDirectAcknowledgementStatuses(scope.supabase, scope.companyId, directSessionIds);
+  if (acknowledgementResult.error) return error("attendance_acknowledgements_failed", "No fue posible consultar la conformidad de tus registros directos.", 503);
+  if (directSessionIds.some((sessionId) => !acknowledgementResult.records.has(sessionId))) return error("attendance_acknowledgement_record_missing", "No fue posible verificar la versión vigente de uno de tus registros directos.", 503);
+  const directBranchIds = [...new Set(pageTotals.filter((total) => total.origin_kind === "owner_direct").map((total) => total.branch_id))];
+  const directBranchResult = directBranchIds.length
+    ? await scope.supabase.from("branches").select("id,name").eq("company_id", scope.companyId).in("id", directBranchIds)
+    : { data: [], error: null };
+  if (directBranchResult.error) return error("attendance_direct_branch_failed", "No fue posible consultar la sucursal de un registro directo.", 503);
+  const directBranchById = new Map((directBranchResult.data ?? []).map((branch) => [branch.id, branch.name]));
   const sessionById = new Map((sessions ?? []).map((item) => [item.id, item]));
   const eventsBySession = groupBySession(events ?? []);
   const breaksBySession = groupBySession(breaks ?? []);
@@ -78,7 +89,13 @@ export async function GET(request: Request) {
       ...session,
       local_work_date: total.local_work_date,
       timezone: total.timezone,
-      sourceKind: total.origin_kind === "agreed_correction" ? "agreed_correction" as const : "qr_scan" as const,
+      sourceKind: total.origin_kind === "agreed_correction" ? "agreed_correction" as const : total.origin_kind === "owner_direct" ? "owner_direct" as const : "qr_scan" as const,
+      employeeAcknowledgementStatus: total.origin_kind === "owner_direct" ? acknowledgementResult.statuses.get(total.session_id) ?? "pending" : null,
+      directAttendance: total.origin_kind === "owner_direct" ? {
+        ...acknowledgementResult.records.get(total.session_id)!,
+        responsible: "Owner autorizado",
+        branchName: directBranchById.get(total.branch_id) ?? "Sucursal no disponible",
+      } : null,
       originalStatus: session.status,
       status: correctionApplied ? "closed" : session.status,
       totals: total,

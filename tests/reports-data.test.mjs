@@ -4,12 +4,14 @@ import test from "node:test";
 
 import { fetchAllCursorPages } from "../src/lib/reports/pagination.ts";
 import { canExportReport, getExportFailureMessage, getReportView, reportFiltersMatch } from "../src/lib/reports/request-state.ts";
+import { reportLaborWeek, weekStartForDate } from "../src/lib/reports/labor-weeks.ts";
 
 const dataSource = await readFile(new URL("../src/lib/reports/data.ts", import.meta.url), "utf8");
 const pagination = await readFile(new URL("../src/lib/reports/pagination.ts", import.meta.url), "utf8");
 const dashboard = await readFile(new URL("../src/components/reports/reports-dashboard.tsx", import.meta.url), "utf8");
 const exportRoute = await readFile(new URL("../src/app/api/reports/export/route.ts", import.meta.url), "utf8");
 const snapshotMapper = await readFile(new URL("../src/lib/reports/snapshot.ts", import.meta.url), "utf8");
+const laborWeeksSource = await readFile(new URL("../src/lib/reports/labor-weeks.ts", import.meta.url), "utf8");
 const attendanceManagement = await readFile(new URL("../src/components/attendance/attendance-management.tsx", import.meta.url), "utf8");
 const employeePortal = await readFile(new URL("../src/components/employee/employee-portal.tsx", import.meta.url), "utf8");
 const employeeAdjustments = await readFile(new URL("../src/components/employee/employee-adjustments.tsx", import.meta.url), "utf8");
@@ -113,6 +115,27 @@ test("report access distinguishes unavailable authorized overtime from zero and 
   assert.match(dashboard, /summary\?\.approvedOvertimeMinutes === null \? "No disponible"/);
   assert.match(dashboard, /approved:\s*summary\?\.approvedOvertimeMinutes/);
   assert.match(snapshotMapper, /authorizedOvertimeIncluded \? \(overtime\.get\(sessionId\)/);
+});
+
+test("weekly report mapping preserves legal unknowns, authorized zero, and week boundaries", () => {
+  const week = reportLaborWeek({ employee_id: "e1", week_start: "2026-12-07", week_end: "2026-12-13", timezone: null,
+    effective_work_minutes: 0, scheduled_minutes: null, schedule_excess_minutes: null, daily_overtime_minutes: null,
+    weekly_overtime_minutes: null, legal_overtime_minutes: null, authorized_overtime_minutes: 0,
+    daily_workday_classifications: [], possible_noncompliance_flags: null, classification_status: "insufficient_schedule_evidence" }, "Persona");
+  assert.equal(week.effectiveWorkMinutes, 0);
+  assert.equal(week.authorizedOvertimeMinutes, 0);
+  for (const key of ["scheduledMinutes", "scheduleExcessMinutes", "dailyOvertimeMinutes", "weeklyOvertimeMinutes", "legalOvertimeMinutes"]) assert.equal(week[key], null);
+  assert.equal(weekStartForDate("2026-12-13"), "2026-12-07");
+  assert.equal(weekStartForDate("2026-12-14"), "2026-12-14");
+  assert.match(laborWeeksSource, /attendance_labor_week_totals/);
+  assert.match(laborWeeksSource, /authorizedOvertimeIncluded \? ",authorized_overtime_minutes" : ""/);
+  assert.match(laborWeeksSource, /Weekly labor report is missing a selected employee week/);
+  assert.match(dataSource, /employeeAcknowledgementStatus/);
+  assert.match(dataSource, /originKind: total\.origin_kind[\s\S]*?"owner_direct"/);
+  assert.doesNotMatch(dataSource, /employeeAcknowledgementStatus[^\n]*\?\?\s*0/);
+  assert.match(exportRoute, /loadReportLaborWeeks/);
+  assert.match(dashboard, /Clasificación laboral semanal/);
+  assert.match(dashboard, /Pendiente de Employee/);
 });
 
 test("Owner and Employee refresh current attendance projections while visible and on focus", () => {

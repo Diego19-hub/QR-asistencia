@@ -32,6 +32,7 @@ const sample = {
   detectedOvertimeMinutes: 60,
   approvedOvertimeMinutes: 30,
   status: "closed",
+  legalCalendar: { mandatoryRestDay: null, electoralRestDayStatus: "indeterminate_without_official_calendar", sundayAttendanceRegistered: false, weeklyRestReview: "not_indicated_by_available_records", scheduleReference: "historical_schedule_available" },
   incomplete: false,
   unscheduled: false,
   incidents: ["Tiempo excedente detectado"],
@@ -42,7 +43,7 @@ test("XLSX export keeps existing worksheets, adds an employee summary, and prese
   assert.equal(buffer.subarray(0, 2).toString(), "PK");
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer);
-  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ["Resumen", "Resumen por empleado", "Asistencias", "Horas extra", "Incidencias"]);
+  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ["Resumen", "Resumen por empleado", "Asistencias", "Clasificación semanal", "Horas extra", "Incidencias"]);
   const detail = workbook.getWorksheet("Asistencias");
   assert.equal(detail.getRow(2).getCell(1).value, "'=HYPERLINK(\"https://example.invalid\")");
   assert.equal(detail.getRow(2).getCell(2).value, "'=2+2");
@@ -68,6 +69,37 @@ test("XLSX export keeps existing worksheets, adds an employee summary, and prese
   assert.equal(detail.views[0].state, "frozen");
   assert.equal(workbook.getWorksheet("Resumen").pageSetup.printTitlesRow, "6:6");
   assert.match(workbook.getWorksheet("Resumen").getCell("A1").value, /REPORTE EJECUTIVO/);
+});
+
+test("XLSX export identifies Owner direct attendance separately from QR and correction-only records", async () => {
+  const direct = { ...sample, originKind: "owner_direct", employeeAcknowledgementStatus: "pending", employeeAcknowledgementAvailable: true };
+  const buffer = await createReportWorkbook("Empresa de prueba", new Date("2026-10-11T12:00:00Z"), [], [direct]);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(buffer);
+  assert.equal(workbook.getWorksheet("Asistencias").getRow(2).getCell(6).value, "Registro directo por Owner");
+  assert.equal(workbook.getWorksheet("Asistencias").getRow(2).getCell(28).value, "Pendiente de Employee");
+});
+
+test("weekly labor exports preserve indeterminate legal values and disclose Owner direct acknowledgement", async () => {
+  const direct = { ...sample, originKind: "owner_direct", employeeAcknowledgementStatus: "confirmed", employeeAcknowledgementAvailable: true };
+  const week = {
+    employeeId: sample.employeeId, employeeName: sample.employeeName, weekStart: "2026-10-05", weekEnd: "2026-10-11", timezone: null,
+    effectiveWorkMinutes: 0, scheduledMinutes: null, scheduleExcessMinutes: null, dailyOvertimeMinutes: null,
+    weeklyOvertimeMinutes: null, legalOvertimeMinutes: null, authorizedOvertimeMinutes: null,
+    dailyWorkdayClassifications: [], possibleNoncomplianceFlags: null, classificationStatus: "insufficient_schedule_evidence",
+  };
+  const workbookBytes = await createReportWorkbook("Empresa", new Date("2026-10-11T12:00:00Z"), [], [direct], undefined, true, [week]);
+  const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(workbookBytes);
+  const detail = workbook.getWorksheet("Asistencias");
+  assert.equal(detail.getRow(2).getCell(28).value, "Confirmada");
+  const weekly = workbook.getWorksheet("Clasificación semanal");
+  assert.equal(weekly.getRow(2).getCell(5).value, 0, "a known zero remains zero");
+  for (const column of [6, 7, 8, 9, 10, 11]) assert.equal(weekly.getRow(2).getCell(column).value, "No disponible");
+
+  const pdf = await createReportPdf("Empresa", new Date("2026-10-11T12:00:00Z"), [], [direct], undefined, true, [week]);
+  const text = extractPdfText(pdf);
+  assert.match(text, /Conformidad[\s\S]*Confirmada/);
+  assert.match(text, /No disponible/);
 });
 
 test("PDF export emits complete base and snapshot documents", async () => {
@@ -167,6 +199,26 @@ test("snapshot break totals reuse SQL flooring instead of rounding every interva
   assert.equal(row.paidBreakMinutes, 0);
 });
 
+test("report snapshots label statutory rest dates and flag only seven observed work dates", () => {
+  const dates = Array.from({ length: 7 }, (_, day) => `2026-12-${String(day + 7).padStart(2, "0")}`);
+  const rows = reportFromSnapshot({ status: "complete", sessions: dates.map((date, index) => ({
+    session: { session_id: `session-${index}`, local_work_date: date, timezone: sample.timezone, status: "closed", presence_minutes: 480, all_break_minutes: 0, non_work_break_minutes: 0, effective_work_minutes: 480, scheduled_minutes: 480 },
+    employee: { id: sample.employeeId, number: sample.employeeNumber, name: sample.employeeName, active: true },
+    branch: { id: sample.branchId, name: sample.branchName },
+  })) });
+  assert.ok(rows.every((row) => row.legalCalendar.weeklyRestReview === "possible_consecutive_seven_workdays"));
+  assert.equal(rows.at(-1).legalCalendar.sundayAttendanceRegistered, true);
+  assert.ok(rows.every((row) => row.incidents.some((incident) => incident.includes("siete fechas consecutivas"))));
+
+  const holidayRows = reportFromSnapshot({ status: "complete", sessions: [{
+    session: { session_id: "holiday", local_work_date: "2026-05-01", timezone: sample.timezone, status: "closed", presence_minutes: 480, all_break_minutes: 0, non_work_break_minutes: 0, effective_work_minutes: 480, scheduled_minutes: 480 },
+    employee: { id: sample.employeeId, number: sample.employeeNumber, name: sample.employeeName, active: true },
+    branch: { id: sample.branchId, name: sample.branchName },
+  }] });
+  assert.equal(holidayRows[0].legalCalendar.mandatoryRestDay, "Día del Trabajo · descanso obligatorio");
+  assert.equal(holidayRows[0].legalCalendar.electoralRestDayStatus, "indeterminate_without_official_calendar");
+});
+
 test("pending proposals do not replace report movements before an applied resolution exists", () => {
   const snapshot = {
     status: "complete",
@@ -189,11 +241,13 @@ test("unauthorized overtime stays unavailable in snapshot rows and PDF/XLSX expo
   await workbook.xlsx.load(workbookBytes);
   assert.equal(workbook.getWorksheet("Resumen").getCell("F11").value, "No disponible");
   assert.equal(workbook.getWorksheet("Asistencias").getRow(2).getCell(23).value, "No disponible");
+  assert.match(workbook.getWorksheet("Asistencias").getRow(2).getCell(27).value, /Festivo electoral no verificado/u);
   assert.equal(workbook.getWorksheet("Horas extra").getRow(2).getCell(5).value, "No disponible");
   assert.equal(workbook.getWorksheet("Resumen por empleado").getRow(2).getCell(9).value, "No disponible");
 
   const pdf = await createReportPdf("Empresa", new Date("2026-10-11T12:00:00Z"), [], [hidden], undefined, false);
   assert.ok(extractPdfText(pdf).includes("No disponible"));
+  assert.ok(extractPdfText(pdf).includes("Festivos electorales no verificados"));
   const emptyPdf = await createReportPdf("Empresa", new Date("2026-10-11T12:00:00Z"), [], [], undefined, false);
   assert.ok(extractPdfText(emptyPdf).includes("No disponible"));
   const emptyWorkbookBytes = await createReportWorkbook("Empresa", new Date("2026-10-11T12:00:00Z"), [], [], undefined, false);

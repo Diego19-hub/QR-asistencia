@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(45);
+SELECT plan(50);
 
 SELECT has_table('public', 'companies', 'company tenant root exists');
 SELECT has_table('public', 'branches', 'branches belong to companies');
@@ -38,6 +38,13 @@ SELECT ok((SELECT relrowsecurity FROM pg_class WHERE oid='public.companies'::reg
 SELECT ok(to_regclass('private.employee_qr_tokens') IS NOT NULL AND to_regclass('private.device_token_hashes') IS NOT NULL,
           'QR and device token hashes live in private schema');
 SELECT ok(to_regclass('public.attendance_period_totals') IS NOT NULL, 'daily, weekly, configured biweekly and monthly aggregate view exists');
+SELECT ok(to_regclass('public.attendance_labor_week_totals') IS NOT NULL, 'effective-dated weekly labor projection exists');
+SELECT ok((SELECT reloptions @> ARRAY['security_invoker=true'] FROM pg_class WHERE oid='public.attendance_labor_week_totals'::regclass), 'weekly labor projection evaluates source RLS as the caller');
+SELECT ok(has_table_privilege('authenticated','public.attendance_labor_week_totals','SELECT') AND NOT has_table_privilege('anon','public.attendance_labor_week_totals','SELECT'), 'only authenticated users can read the scoped weekly projection');
+SELECT ok((SELECT NOT prosecdef AND provolatile='i' AND proconfig @> ARRAY['search_path=""'] FROM pg_proc WHERE oid='private.mexican_labor_weekly_limits(date)'::regprocedure)
+  AND (SELECT NOT prosecdef AND provolatile='s' AND proconfig @> ARRAY['search_path=""'] FROM pg_proc WHERE oid='private.mexican_daily_ordinary_limit(timestamptz,timestamptz,text)'::regprocedure), 'law limit helpers are invoker-safe and use an empty search path');
+SELECT ok(has_function_privilege('authenticated','private.mexican_labor_weekly_limits(date)','EXECUTE') AND NOT has_function_privilege('anon','private.mexican_labor_weekly_limits(date)','EXECUTE')
+  AND has_function_privilege('authenticated','private.mexican_daily_ordinary_limit(timestamptz,timestamptz,text)','EXECUTE') AND NOT has_function_privilege('anon','private.mexican_daily_ordinary_limit(timestamptz,timestamptz,text)','EXECUTE'), 'law limit helpers have no anonymous execution grant');
 SELECT ok(to_regclass('public.company_pay_period_rules') IS NOT NULL, 'biweekly period boundaries are company-configurable');
 SELECT ok(EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname='public' AND indexname='attendance_one_open_session_per_employee'),
           'partial unique index prevents concurrent open sessions per employee');

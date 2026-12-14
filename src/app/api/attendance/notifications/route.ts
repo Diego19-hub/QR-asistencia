@@ -20,7 +20,7 @@ export async function GET(request: Request) {
 
   const start = (page.data - 1) * pageSize.data;
   let query = supabase.from("attendance_notifications")
-    .select("id,company_id,adjustment_id,event_type,required_permission,created_at,read_at", { count: "exact" })
+    .select("id,company_id,branch_id,employee_id,adjustment_id,session_id,source_table,event_type,required_permission,created_at,read_at", { count: "exact" })
     .order("created_at", { ascending: false }).order("id", { ascending: false })
     .range(start, start + pageSize.data - 1);
   if (filter === "unread") query = query.is("read_at", null);
@@ -31,7 +31,14 @@ export async function GET(request: Request) {
   ]);
   if (result.error || unreadResult.error || memberships.error) return error("notifications_unavailable", "No fue posible cargar notificaciones autorizadas.", 503);
   const rows = dedupeAttendanceNotifications(result.data ?? []);
-  const adjustmentIds = [...new Set(rows.map((item) => item.adjustment_id))];
+  const adjustmentIds = [...new Set(rows.flatMap((item) => typeof item.adjustment_id === "string" ? [item.adjustment_id] : []))];
+  const directSessionIds = [...new Set(rows.flatMap((item) => item.source_table === "attendance_owner_direct_entries" || item.source_table === "attendance_owner_direct_acknowledgements"
+    ? typeof item.session_id === "string" ? [item.session_id] : [] : []))];
+  const directSessions = directSessionIds.length
+    ? await supabase.from("attendance_sessions").select("id,local_work_date").in("id", directSessionIds)
+    : { data: [], error: null };
+  if (directSessions.error || (directSessions.data ?? []).length !== directSessionIds.length) return error("notifications_unavailable", "No fue posible cargar el destino autorizado de una notificación.", 503);
+  const workDateBySession = new Map((directSessions.data ?? []).map((session) => [session.id, session.local_work_date]));
   const [responses, resolutions, supersededEvents] = adjustmentIds.length ? await Promise.all([
     supabase.from("attendance_correction_responses").select("adjustment_id,party,decision,proposal_version")
       .in("adjustment_id", adjustmentIds),
@@ -79,14 +86,17 @@ export async function GET(request: Request) {
   const items = rows.map(({ required_permission, ...item }) => {
     const role = roleByCompany.get(item.company_id);
     const event = item.event_type as Parameters<typeof presentAttendanceNotification>[0]["event"];
+    const adjustmentId = typeof item.adjustment_id === "string" ? item.adjustment_id : null;
     const presentation = presentAttendanceNotification({ event,
       role: role === "owner" || role === "admin" || role === "supervisor" || role === "employee" ? role : "unknown",
-      responses: responseByAdjustment.get(item.adjustment_id) ?? [],
-      applied: appliedIds.has(item.adjustment_id),
-      superseded: item.event_type === "proposal_superseded" || supersededIds.has(item.adjustment_id),
+      responses: adjustmentId ? responseByAdjustment.get(adjustmentId) ?? [] : [],
+      applied: adjustmentId ? appliedIds.has(adjustmentId) : false,
+      superseded: item.event_type === "proposal_superseded" || (adjustmentId ? supersededIds.has(adjustmentId) : false),
     });
     return { ...item, ...presentation,
-    href: getAttendanceNotificationHref({ employee: required_permission === "employee.self", companyId: item.company_id, adjustmentId: item.adjustment_id }),
+    href: getAttendanceNotificationHref({ employee: required_permission === "employee.self", companyId: item.company_id,
+      adjustmentId: item.adjustment_id, sessionId: item.session_id, branchId: item.branch_id, employeeId: item.employee_id,
+      localWorkDate: typeof item.session_id === "string" ? workDateBySession.get(item.session_id) : undefined }),
   }; });
   return Response.json({ items, page: page.data, pageSize: pageSize.data, total: result.count ?? 0,
     unreadCount: unreadResult.count ?? 0, pages: Math.ceil((result.count ?? 0) / pageSize.data) },

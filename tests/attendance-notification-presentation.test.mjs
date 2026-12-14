@@ -26,6 +26,18 @@ test("supervisors keep notifications informational and links target the authoriz
   assert.equal(getAttendanceNotificationHref({ employee: false, companyId: "c id", adjustmentId: "a" }), "/admin/asistencias?companyId=c%20id&notificationAdjustment=a#attendance-corrections-title");
 });
 
+test("Owner direct attendance notifications are actionable for Employee and informative for the Owner", () => {
+  const employeeItem = presentAttendanceNotification({ event: "owner_direct_recorded", role: "employee", responses: [], applied: false, superseded: false });
+  assert.equal(employeeItem.actionRequired, true);
+  assert.equal(employeeItem.status, "Pendiente de tu conformidad");
+  const ownerItem = presentAttendanceNotification({ event: "owner_direct_acknowledged", role: "owner", responses: [], applied: false, superseded: false });
+  assert.equal(ownerItem.actionRequired, false);
+  assert.equal(ownerItem.status, "Employee confirmó la asistencia");
+  assert.equal(presentAttendanceNotification({ event: "owner_direct_acknowledged", role: "supervisor", responses: [], applied: false, superseded: false }).actionRequired, false);
+  assert.equal(getAttendanceNotificationHref({ employee: true, companyId: "company", employeeId: "employee", sessionId: "session" }), "/mi-qr?tab=historial&employeeId=employee#attendance-session-session");
+  assert.equal(getAttendanceNotificationHref({ employee: false, companyId: "company", employeeId: "employee", branchId: "branch", localWorkDate: "2026-12-12", sessionId: "session" }), "/admin/asistencias?companyId=company&from=2026-12-12&to=2026-12-12&branchId=branch&employeeId=employee");
+});
+
 test("duplicate notification payload IDs are rendered once", () => {
   assert.deepEqual(dedupeAttendanceNotifications([{ id: "one" }, { id: "one" }, { id: "two" }]), [{ id: "one" }, { id: "two" }]);
 });

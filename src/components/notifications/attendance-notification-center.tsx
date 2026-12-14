@@ -6,8 +6,8 @@ import { useCallback, useEffect, useState } from "react";
 import { markAttendanceNotificationRead } from "@/lib/attendance/notification-presentation";
 
 type Notification = {
-  id: string; company_id: string; adjustment_id: string;
-  event_type: "request_created" | "request_reviewed" | "dispute_opened" | "dispute_statement_added" | "agreement_accepted" | "agreement_rejected" | "correction_applied" | "proposal_superseded";
+  id: string; company_id: string; adjustment_id: string | null; session_id?: string | null;
+  event_type: "request_created" | "request_reviewed" | "dispute_opened" | "dispute_statement_added" | "agreement_accepted" | "agreement_rejected" | "correction_applied" | "proposal_superseded" | "owner_direct_recorded" | "owner_direct_acknowledged";
   created_at: string; read_at: string | null; href: string; title: string; status: string;
   actionRequired: boolean; responder: string; linkLabel: string;
 };

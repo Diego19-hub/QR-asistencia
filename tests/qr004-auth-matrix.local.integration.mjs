@@ -89,6 +89,7 @@ const excluded = "realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtim
 const auditOnlyExcluded = "gotrue,realtime,storage-api,imgproxy,kong,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor,mailpit";
 const generalSuites = [
   "attendance_integrity_test.sql",
+  "attendance_owner_direct_test.sql",
   "attendance_adjustment_safety_test.sql",
   "attendance_immutability_test.sql",
   "attendance_disputes_test.sql",
@@ -128,15 +129,15 @@ const companySensitiveDataSuites = [
   "company_employee_sensitive_data_test.sql",
 ];
 const employeeCredentialRecoverySuites = ["employee_credentials_test.sql"];
-const attendanceImmutabilitySuites = ["attendance_integrity_test.sql", "attendance_adjustment_safety_test.sql", "schedule_integrity_test.sql", "attendance_immutability_test.sql", "attendance_disputes_test.sql", "attendance_correction_agreements_test.sql"];
+const attendanceImmutabilitySuites = ["attendance_integrity_test.sql", "attendance_owner_direct_test.sql", "attendance_adjustment_safety_test.sql", "schedule_integrity_test.sql", "attendance_immutability_test.sql", "attendance_disputes_test.sql", "attendance_correction_agreements_test.sql"];
 const attendanceObligationSuites = ["attendance_obligations_test.sql", "schedule_integrity_test.sql"];
 const attendanceObligationExpected = new Map([["attendance_obligations_test.sql", 43], ["schedule_integrity_test.sql", 63]]);
 const attendanceClassificationSuites = ["attendance_classification_test.sql", "attendance_obligations_test.sql", "schedule_integrity_test.sql"];
 const attendanceClassificationExpected = new Map([["attendance_classification_test.sql", 24], ["attendance_obligations_test.sql", 43], ["schedule_integrity_test.sql", 63]]);
 const employeePortalSuites = ["employee_portal_rls_behavior_test.sql"];
 const employeePortalExpected = new Map([["employee_portal_rls_behavior_test.sql", 35]]);
-const attendanceIntegritySuites = ["attendance_integrity_test.sql"];
-const attendanceIntegrityExpected = new Map([["attendance_integrity_test.sql", 45]]);
+const attendanceIntegritySuites = ["attendance_integrity_test.sql", "attendance_owner_direct_test.sql"];
+const attendanceIntegrityExpected = new Map([["attendance_integrity_test.sql", 50], ["attendance_owner_direct_test.sql", 21]]);
 const suites = adminRoleRemovalOnly ? ["qr050_admin_role_removal_test.sql"] : ownerScannerOnly ? ["qr050_owner_scanner_test.sql"] : autonomousTerminalOfflineOnly ? ["autonomous_terminal_offline_capabilities_test.sql"] : autonomousTerminalContextOnly ? ["autonomous_terminal_context_test.sql"] : autonomousTerminalOnly ? ["autonomous_terminal_authorization_test.sql", "autonomous_terminal_attendance_test.sql"] : supervisorDeviceRlsOnly ? ["qr007_supervisor_device_rls_test.sql"]
   : privilegedRpcAuditOnly ? ["qr004_privileged_rpc_authorization_test.sql", "qr007_supervisor_device_rls_test.sql"]
     : phase9RpcOnly ? ["qr004_phase9_rpc_authorization_test.sql"]
@@ -150,7 +151,7 @@ const rpcSecurityCiExpected = new Map([
   ["autonomous_terminal_context_test.sql", 9],
   ["autonomous_terminal_offline_capabilities_test.sql", 13],
   ["qr004_scanner_authorization_test.sql", 15],
-  ["qr004_privileged_rpc_authorization_test.sql", 27],
+  ["qr004_privileged_rpc_authorization_test.sql", 47],
   ["qr004_phase9_rpc_authorization_test.sql", 62],
 ]);
 let temp;
@@ -585,10 +586,11 @@ async function runAttendanceConcurrencyCheck() {
   localUrl(localDatabaseUrl, "attendance race database URL");
   const pool = new pg.Pool({ connectionString: localDatabaseUrl, max: 2 });
   const [companyId, branchId, employeeId, userId, membershipId, deviceId, secondDeviceId, firstIdempotencyKey, secondIdempotencyKey,
-    noSourceEmployeeId, noSourceEmployeeUserId, noSourceMembershipId] = Array.from({ length: 12 }, () => randomUUID());
+    noSourceEmployeeId, noSourceEmployeeUserId, noSourceMembershipId, directOwnerUserId, directOwnerMembershipId] = Array.from({ length: 14 }, () => randomUUID());
   const qrToken = randomBytes(32).toString("base64url");
   const deviceToken = randomBytes(32).toString("base64url");
   const secondDeviceToken = randomBytes(32).toString("base64url");
+  const noSourceQrToken = randomBytes(32).toString("base64url");
   try {
     const client = await pool.connect();
     try {
@@ -597,12 +599,14 @@ async function runAttendanceConcurrencyCheck() {
       await client.query("INSERT INTO public.branches(id,company_id,name,timezone) VALUES($1,$2,'Synthetic race branch','UTC')", [branchId, companyId]);
       await client.query("INSERT INTO auth.users(id,aud,role,email,encrypted_password,email_confirmed_at,created_at,updated_at) VALUES($1,'authenticated','authenticated',$2,'','now()','now()','now()')", [userId, `attendance-race-${userId}@example.invalid`]);
       await client.query("INSERT INTO auth.users(id,aud,role,email,encrypted_password,email_confirmed_at,created_at,updated_at) VALUES($1,'authenticated','authenticated',$2,'','now()','now()','now()')", [noSourceEmployeeUserId, `attendance-no-source-race-${noSourceEmployeeUserId}@example.invalid`]);
+      await client.query("INSERT INTO auth.users(id,aud,role,email,encrypted_password,email_confirmed_at,created_at,updated_at) VALUES($1,'authenticated','authenticated',$2,'','now()','now()','now()')", [directOwnerUserId, `attendance-direct-owner-${directOwnerUserId}@example.invalid`]);
       await client.query("INSERT INTO public.employees(id,company_id,branch_id,employee_number,first_name,last_name) VALUES($1,$2,$3,$4,'Synthetic','Race')", [employeeId, companyId, branchId, `RACE-${employeeId}`]);
       await client.query("INSERT INTO public.employees(id,company_id,branch_id,employee_number,first_name,last_name,auth_user_id) VALUES($1,$2,$3,$4,'Synthetic','NoSourceRace',$5)", [noSourceEmployeeId, companyId, branchId, `NO-SOURCE-${noSourceEmployeeId}`, noSourceEmployeeUserId]);
       await client.query("SET LOCAL ROLE service_role");
       await client.query("SELECT set_config('request.jwt.claim.role','service_role',true),set_config('request.jwt.claims','{\"role\":\"service_role\"}',true)");
       await client.query("INSERT INTO public.company_memberships(id,company_id,user_id,role,active) VALUES($1,$2,$3,'supervisor',true)", [membershipId, companyId, userId]);
       await client.query("INSERT INTO public.company_memberships(id,company_id,user_id,role,active) VALUES($1,$2,$3,'employee',true)", [noSourceMembershipId, companyId, noSourceEmployeeUserId]);
+      await client.query("INSERT INTO public.company_memberships(id,company_id,user_id,role,active) VALUES($1,$2,$3,'owner',true)", [directOwnerMembershipId, companyId, directOwnerUserId]);
       await client.query("RESET ROLE");
       await client.query("INSERT INTO public.supervisors(company_id,membership_id) VALUES($1,$2)", [companyId, membershipId]);
       await client.query("INSERT INTO public.supervisor_branches(company_id,membership_id,branch_id) VALUES($1,$2,$3)", [companyId, membershipId, branchId]);
@@ -611,6 +615,7 @@ async function runAttendanceConcurrencyCheck() {
       await client.query("INSERT INTO public.authorized_devices(id,company_id,branch_id,membership_id,label) VALUES($1,$2,$3,$4,'Disposable second race device')", [secondDeviceId, companyId, branchId, membershipId]);
       await client.query("INSERT INTO private.device_token_hashes(device_id,token_hash) VALUES($1,extensions.digest(convert_to($2,'UTF8'),'sha256'))", [secondDeviceId, secondDeviceToken]);
       await client.query("INSERT INTO private.employee_qr_tokens(employee_id,token_hash) VALUES($1,extensions.digest(convert_to($2,'UTF8'),'sha256'))", [employeeId, qrToken]);
+      await client.query("INSERT INTO private.employee_qr_tokens(employee_id,token_hash) VALUES($1,extensions.digest(convert_to($2,'UTF8'),'sha256'))", [noSourceEmployeeId, noSourceQrToken]);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");
@@ -706,7 +711,78 @@ async function runAttendanceConcurrencyCheck() {
     assert.equal(noSourceSnapshot.requests, 1, "concurrent no-source submission persists one append-only adjustment");
     assert.equal(noSourceSnapshot.cases, 1, "concurrent no-source submission creates one explicitly tagged case anchor without QR events");
     assert.equal(noSourceSnapshot.events, 0, "no-source correction concurrency never fabricates original scan events");
-    process.stdout.write(`PASS attendance concurrency: 13 assertions; concurrent scan serialization plus identical no-source idempotency; ${failures.length ? "one losing scan transition" : "idempotent scan retries"}\n`);
+
+    const { rows: [{ directWorkDate, directClockInAt, directClockOutAt }] } = await pool.query(`
+      SELECT to_char(day_start AT TIME ZONE 'UTC','YYYY-MM-DD') AS "directWorkDate",
+        to_char(day_start AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "directClockInAt",
+        to_char((day_start+interval '1 millisecond') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "directClockOutAt"
+      FROM (SELECT ((clock_timestamp() AT TIME ZONE 'UTC')::date + time '00:00') AT TIME ZONE 'UTC' AS day_start) x
+    `);
+    const directRequestId = randomUUID();
+    const directPayload = [{ employeeId: noSourceEmployeeId, workDate: directWorkDate, ownerConfirmed: true,
+      scheduleTemplateConfirmed: false, events: [
+        { eventType: "clock_in", occurredAt: directClockInAt },
+        { eventType: "clock_out", occurredAt: directClockOutAt },
+      ] }];
+    let directRaceReady = 0;
+    let releaseDirectRace;
+    const directRaceGate = new Promise((resolveGate) => { releaseDirectRace = resolveGate; });
+    const requestOwnerDirect = async () => {
+      const connection = await pool.connect();
+      try {
+        await connection.query("BEGIN");
+        await connection.query("SET LOCAL ROLE authenticated");
+        await connection.query("SELECT set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claims',$2,true)", [directOwnerUserId, JSON.stringify({ role: "authenticated", sub: directOwnerUserId })]);
+        directRaceReady += 1;
+        if (directRaceReady === 2) releaseDirectRace();
+        await directRaceGate;
+        const { rows: [{ result }] } = await connection.query(
+          "SELECT public.create_owner_direct_attendance_batch($1::uuid,$2::uuid,$3::uuid,$4::jsonb) AS result",
+          [companyId, branchId, directRequestId, JSON.stringify(directPayload)],
+        );
+        await connection.query("COMMIT");
+        return { result };
+      } catch (error) {
+        await connection.query("ROLLBACK").catch(() => {});
+        return { error };
+      } finally { connection.release(); }
+    };
+    const requestQrForDirectEmployee = async () => {
+      const connection = await pool.connect();
+      try {
+        await connection.query("BEGIN");
+        await connection.query("SET LOCAL ROLE authenticated");
+        await connection.query("SELECT set_config('request.jwt.claim.role','authenticated',true),set_config('request.jwt.claim.sub',$1,true),set_config('request.jwt.claims',$2,true)", [userId, JSON.stringify({ role: "authenticated", sub: userId })]);
+        directRaceReady += 1;
+        if (directRaceReady === 2) releaseDirectRace();
+        await directRaceGate;
+        const { rows: [{ result }] } = await connection.query(
+          "SELECT public.confirm_employee_attendance($1::uuid,$2::text,NULL,$3::text,'clock_in'::public.attendance_event_type,$4::uuid,NULL) AS result",
+          [companyId, noSourceQrToken, deviceToken, randomUUID()],
+        );
+        await connection.query("COMMIT");
+        return { result };
+      } catch (error) {
+        await connection.query("ROLLBACK").catch(() => {});
+        return { error };
+      } finally { connection.release(); }
+    };
+    const directQrRace = await Promise.all([requestOwnerDirect(), requestQrForDirectEmployee()]);
+    const directQrWinners = directQrRace.filter((item) => item.result);
+    const directQrLosers = directQrRace.filter((item) => item.error);
+    assert.equal(directQrWinners.length, 1, "concurrent Owner-direct and QR session creation has one committed winner");
+    assert.equal(directQrLosers.length, 1, "concurrent Owner-direct and QR session creation rejects the competing source");
+    assert.equal(directQrLosers[0].error.code, "23505", "the competing source receives the duplicate-session conflict");
+    const { rows: [directQrSnapshot] } = await pool.query(`
+      SELECT count(*)::int AS sessions, count(e.id)::int AS events, min(s.origin_kind) AS origin
+      FROM public.attendance_sessions s LEFT JOIN public.attendance_events e
+        ON e.company_id=s.company_id AND e.session_id=s.id
+      WHERE s.company_id=$1 AND s.employee_id=$2 AND s.local_work_date=$3::date
+    `, [companyId, noSourceEmployeeId, directWorkDate]);
+    assert.equal(directQrSnapshot.sessions, 1, "source race persists one session for the employee/date");
+    assert.equal(directQrSnapshot.origin, directQrRace[0].result ? "owner_direct" : "qr_scan", "persisted source matches the serialized winner");
+    assert.equal(directQrSnapshot.events, directQrRace[0].result ? 2 : 1, "only the winning source's original movements persist");
+    process.stdout.write(`PASS attendance concurrency: 20 assertions; QR/QR, direct/QR and correction idempotency races; ${failures.length ? "one losing scan transition" : "idempotent scan retries"}\n`);
   } finally {
     await pool.end();
   }
@@ -1156,7 +1232,7 @@ try {
   }
   if (rpcSecurityCiOnly) {
     assert.deepEqual(suites, rpcSecurityCiSuites, "unified RPC CI mode runs only the approved security suites in order");
-    assert.equal(rpcSecurityCiTotal, 270, "unified RPC CI mode must pass exactly 270 pgTAP assertions");
+    assert.equal(rpcSecurityCiTotal, 288, "unified RPC CI mode must pass exactly 288 pgTAP assertions");
   }
 
   if (phase10ResidualOnly) {
@@ -1236,7 +1312,7 @@ try {
   } else if (phase9RpcOnly) {
     process.stdout.write("PASS isolated Phase 9.1 RPC authorization suite only; no HTTP Auth, QR processing, PIN verification, scan, or attendance flow started\n");
   } else if (rpcSecurityCiOnly) {
-    process.stdout.write("PASS isolated RPC security CI suite: 270 pgTAP assertions, including 13 for suspended QR-047 offline capability authorization; no HTTP Auth, Next.js, or browser started\n");
+    process.stdout.write("PASS isolated RPC security CI suite: 288 pgTAP assertions, including 13 for suspended QR-047 offline capability authorization; no HTTP Auth, Next.js, or browser started\n");
   } else if (phase10ResidualOnly) {
     process.stdout.write("PASS isolated QR-004 Phase 10.2 authorization/audit suite only; no HTTP Auth, Next.js, QR processing, PIN, scan, or attendance flow started\n");
   } else if (companyRegistrationOnly) {

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { apiError, resolveAdminScope, scopeError } from "@/lib/admin/scope";
+import { ELECTORAL_REST_DAY_STATUS, isMexicanSunday, mexicanMandatoryRestDay } from "@/lib/attendance/mexican-labor-calendar";
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const parsed = new Date(`${value}T00:00:00.000Z`);
@@ -91,7 +92,7 @@ export async function GET(request: Request) {
         isRestDay: verifiedRestDay,
       };
     }).filter((row) => !branchId || row.branch?.id === branchId);
-    return { date, weekday, rows };
+    return { date, weekday, legalCalendar: { mandatoryRestDay: mexicanMandatoryRestDay(date), electoralRestDayStatus: ELECTORAL_REST_DAY_STATUS, isSunday: isMexicanSunday(date) }, rows };
   });
   return Response.json({ weekStart, weekEnd, days, branches: (branches ?? []).filter((branch) => branch.active) }, { headers: { "Cache-Control": "no-store" } });
 }

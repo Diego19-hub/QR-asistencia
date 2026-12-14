@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { activeEmployeeCompanyIds, isOwnActiveEmployee } from "@/lib/employee/portal-scope";
 import { createClient } from "@/lib/supabase/server";
 import { dateInTimeZone } from "@/lib/datetime";
+import { loadOwnerDirectAcknowledgementStatuses } from "@/lib/attendance/owner-direct-acknowledgement";
 
 const querySchema = z.object({ page: z.coerce.number().int().min(1).max(100000).default(1) });
 
@@ -97,6 +98,15 @@ export async function GET(request: Request) {
       .in("company_id", companyIds).in("session_id", sessionIds).order("requested_at", { ascending: false }) : Promise.resolve({ data: [], error: null }),
   ]);
   if (eventsError || breaksError || overtimeError) return apiError("portal_attendance_detail_failed", "No fue posible cargar el detalle de tus asistencias.", 503);
+  const directSessionIdsByCompany = new Map(companyIds.map((companyId) => [companyId,
+    sessionRows.filter((session) => session.company_id === companyId && session.origin_kind === "owner_direct").map((session) => session.id),
+  ]));
+  const acknowledgementResults = await Promise.all([...directSessionIdsByCompany].map(([companyId, ids]) =>
+    loadOwnerDirectAcknowledgementStatuses(supabase, companyId, ids)));
+  if (acknowledgementResults.some((result) => result.error)) return apiError("portal_attendance_acknowledgements_failed", "No fue posible consultar la conformidad de tus registros directos.", 503);
+  const acknowledgementStatuses = new Map(acknowledgementResults.flatMap((result) => [...result.statuses]));
+  const directSessionIds = [...directSessionIdsByCompany.values()].flat();
+  if (directSessionIds.some((sessionId) => !acknowledgementStatuses.has(sessionId))) return apiError("portal_attendance_acknowledgement_missing", "No fue posible verificar la conformidad vigente de un registro directo.", 503);
 
   const credentialStatuses = await Promise.all(linkedEmployees.map(async (employee) => {
     const { data, error } = await supabase.rpc("get_own_employee_credential_status", {
@@ -153,13 +163,14 @@ export async function GET(request: Request) {
       const lastEffectiveEvent = effectiveEvents.at(-1) ?? null;
       return {
       ...session,
-      originalStartedAt: session.origin_kind === "qr_scan" ? session.started_at : null,
-      originalEndedAt: session.origin_kind === "qr_scan" ? session.ended_at : null,
+      originalStartedAt: session.origin_kind !== "agreed_correction" ? session.started_at : null,
+      originalEndedAt: session.origin_kind !== "agreed_correction" ? session.ended_at : null,
       started_at: totals?.started_at ?? session.started_at,
       ended_at: totals?.ended_at ?? session.ended_at,
       status: totals?.applied_resolution_id ? "closed" : session.status,
       correctionApplied: Boolean(totals?.applied_resolution_id),
-      sourceKind: session.origin_kind === "agreed_correction" ? "agreed_correction" : "qr_scan",
+      sourceKind: session.origin_kind === "agreed_correction" ? "agreed_correction" : session.origin_kind === "owner_direct" ? "owner_direct" : "qr_scan",
+      employeeAcknowledgementStatus: session.origin_kind === "owner_direct" ? acknowledgementStatuses.get(session.id) ?? "pending" : null,
       latestEvent: lastEffectiveEvent ?? latestEventBySession.get(session.id) ?? null,
       originalLatestEvent: latestEventBySession.get(session.id) ?? null,
       totals,

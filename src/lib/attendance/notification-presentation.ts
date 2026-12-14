@@ -1,6 +1,7 @@
 export type AttendanceNotificationEvent =
   | "request_created" | "request_reviewed" | "dispute_opened" | "dispute_statement_added"
-  | "agreement_accepted" | "agreement_rejected" | "correction_applied" | "proposal_superseded";
+  | "agreement_accepted" | "agreement_rejected" | "correction_applied" | "proposal_superseded"
+  | "owner_direct_recorded" | "owner_direct_acknowledged";
 export type NotificationViewerRole = "owner" | "admin" | "supervisor" | "employee" | "unknown";
 export type NotificationResponse = { party: "owner" | "employee"; decision: "accepted" | "rejected" };
 
@@ -16,7 +17,9 @@ export function presentAttendanceNotification(input: {
   const viewerResponded = viewerParty !== null && input.responses.some((response) => response.party === viewerParty);
   const hasRejection = input.responses.some((response) => response.decision === "rejected");
   let status: string;
-  if (input.event === "proposal_superseded" || input.superseded) status = "Versión sustituida";
+  if (input.event === "owner_direct_recorded") status = input.role === "employee" ? "Pendiente de tu conformidad" : "Registro directo informado";
+  else if (input.event === "owner_direct_acknowledged") status = "Employee confirmó la asistencia";
+  else if (input.event === "proposal_superseded" || input.superseded) status = "Versión sustituida";
   else if (input.applied || input.event === "correction_applied") status = "Corrección aplicada";
   else if (hasRejection || input.event === "agreement_rejected") status = "Propuesta rechazada";
   else if (input.event === "request_reviewed") status = "Revisión administrativa · sin aplicación";
@@ -27,8 +30,9 @@ export function presentAttendanceNotification(input: {
   else if (input.event === "agreement_accepted") status = viewerResponded ? "Tu respuesta está registrada" : isParty ? "Requiere tu respuesta" : "Acuerdo en seguimiento";
   else status = "Pendiente de respuesta";
 
-  const actionRequired = isParty && !viewerResponded && !hasRejection && !input.applied && !input.superseded
-    && (input.event === "agreement_accepted" || (input.event === "request_created" && input.responses.length > 0));
+  const actionRequired = (input.event === "owner_direct_recorded" && input.role === "employee")
+    || (isParty && !viewerResponded && !hasRejection && !input.applied && !input.superseded
+      && (input.event === "agreement_accepted" || (input.event === "request_created" && input.responses.length > 0)));
   const title: Record<AttendanceNotificationEvent, string> = {
     request_created: "Nueva propuesta de corrección",
     request_reviewed: "Revisión administrativa registrada",
@@ -38,6 +42,8 @@ export function presentAttendanceNotification(input: {
     agreement_rejected: "Se registró un rechazo motivado",
     correction_applied: "La corrección fue aplicada",
     proposal_superseded: "Una propuesta posterior sustituyó esta versión",
+    owner_direct_recorded: "Nueva asistencia registrada por Owner",
+    owner_direct_acknowledged: "Employee confirmó la asistencia",
   };
   return {
     title: title[input.event], status, actionRequired,
@@ -69,7 +75,20 @@ export function markAttendanceNotificationRead<T extends { id: string; read_at: 
   };
 }
 
-export function getAttendanceNotificationHref(input: { employee: boolean; companyId: string; adjustmentId: string }) {
+export function getAttendanceNotificationHref(input: {
+  employee: boolean; companyId: string; adjustmentId?: string | null;
+  sessionId?: string | null; employeeId?: string; branchId?: string; localWorkDate?: string;
+}) {
+  if (input.sessionId && input.employee) {
+    const query = new URLSearchParams({ tab: "historial" });
+    if (input.employeeId) query.set("employeeId", input.employeeId);
+    return `/mi-qr?${query.toString()}#attendance-session-${encodeURIComponent(input.sessionId)}`;
+  }
+  if (input.sessionId && !input.employee && input.localWorkDate && input.branchId && input.employeeId) {
+    const query = new URLSearchParams({ companyId: input.companyId, from: input.localWorkDate, to: input.localWorkDate, branchId: input.branchId, employeeId: input.employeeId });
+    return `/admin/asistencias?${query.toString()}`;
+  }
+  if (!input.adjustmentId) return input.employee ? "/mi-qr?tab=historial" : `/admin/asistencias?companyId=${encodeURIComponent(input.companyId)}`;
   return input.employee
     ? `/mi-qr?tab=correcciones&adjustmentId=${encodeURIComponent(input.adjustmentId)}#employee-adjustments-title`
     : `/admin/asistencias?companyId=${encodeURIComponent(input.companyId)}&notificationAdjustment=${encodeURIComponent(input.adjustmentId)}#attendance-corrections-title`;

@@ -3,6 +3,9 @@ import { z } from "zod";
 import { classifyCompanyPermissionCheck } from "@/lib/access/user-management";
 import { resolveAdminScope, type AdminScope } from "@/lib/admin/scope";
 import { fetchAllCursorPages, REPORT_PAGE_SIZE, type CursorPage } from "@/lib/reports/pagination";
+import { classifyAttendanceCalendarRows } from "@/lib/attendance/mexican-labor-calendar";
+import { loadOwnerDirectAcknowledgementStatuses } from "@/lib/attendance/owner-direct-acknowledgement";
+import { loadReportLaborWeeks, weekStartForDate, type ReportLaborWeek } from "@/lib/reports/labor-weeks";
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const uuidSchema = z.string().uuid();
@@ -27,7 +30,9 @@ export type ReportRow = {
   branchName: string;
   workDate: string;
   timezone: string;
-  originKind?: "qr_scan" | "agreed_correction";
+  originKind?: "qr_scan" | "agreed_correction" | "owner_direct";
+  employeeAcknowledgementStatus?: "pending" | "confirmed" | null;
+  employeeAcknowledgementAvailable?: boolean;
   scheduledStartAt: string | null;
   scheduledEndAt: string | null;
   scheduledMinutes: number | null;
@@ -55,6 +60,13 @@ export type ReportRow = {
   resolutionVersion: number | null;
   resolutionAppliedAt: string | null;
   resolutionImpact: string | null;
+  legalCalendar: {
+    mandatoryRestDay: string | null;
+    electoralRestDayStatus: "indeterminate_without_official_calendar";
+    sundayAttendanceRegistered: boolean;
+    weeklyRestReview: "possible_consecutive_seven_workdays" | "not_indicated_by_available_records";
+    scheduleReference: "historical_schedule_available" | "unavailable";
+  };
   incomplete: boolean;
   unscheduled: boolean;
   incidents: string[];
@@ -67,6 +79,8 @@ export type ReportSummary = {
   incomplete: number; open: number; pendingReview: number; incidents: number;
 };
 
+export type { ReportLaborWeek } from "@/lib/reports/labor-weeks";
+
 export type ReportAnalytics = {
   byDay: { date: string; effectiveMinutes: number; scheduledMinutes: number }[];
   byEmployee: { name: string; latenessMinutes: number }[];
@@ -76,7 +90,7 @@ export type ReportAnalytics = {
 export type PayPeriodRule = { mode: "calendar_half_month" | "fixed_days"; anchorDate: string; intervalDays: number } | null;
 
 export type ReportResult =
-  | { ok: true; scope: AdminScope; filters: ReportFilters; rows: ReportRow[]; totalRows: number; truncated: boolean; branches: { id: string; name: string }[]; employees: { id: string; employeeNumber: string; name: string; branchId: string | null }[]; summary: ReportSummary; analytics: ReportAnalytics; payPeriodRule: PayPeriodRule }
+  | { ok: true; scope: AdminScope; filters: ReportFilters; rows: ReportRow[]; totalRows: number; truncated: boolean; branches: { id: string; name: string }[]; employees: { id: string; employeeNumber: string; name: string; branchId: string | null }[]; summary: ReportSummary; analytics: ReportAnalytics; laborWeeks: ReportLaborWeek[]; laborWeeksAvailable: boolean; attendanceStatusAvailable: boolean; payPeriodRule: PayPeriodRule }
   | { ok: false; status: number; code: string; message: string };
 
 const fail = (status: number, code: string, message: string): ReportResult => ({ ok: false, status, code, message });
@@ -166,8 +180,40 @@ export async function loadReport(request: Request): Promise<ReportResult> {
     ok: true, scope, filters, rows: [], totalRows: 0, truncated: false,
     branches: branchRows.map((item) => ({ id: item.id, name: item.name })),
     employees: employeeRows.map((item) => ({ id: item.id, employeeNumber: item.employee_number, name: `${item.first_name} ${item.last_name}`, branchId: item.branch_id })),
-    summary: emptySummary(authorizedOvertimeIncluded), analytics: { byDay: [], byEmployee: [], byBranch: [] }, payPeriodRule,
+    summary: emptySummary(authorizedOvertimeIncluded), analytics: { byDay: [], byEmployee: [], byBranch: [] },
+    laborWeeks: [], laborWeeksAvailable: true, attendanceStatusAvailable: true, payPeriodRule,
   };
+
+  const attendancePermissionResult = await scope.supabase.rpc("current_user_has_company_permission", {
+    p_company_id: scope.company.companyId, p_permission: "attendance.read",
+  });
+  const attendancePermission = classifyCompanyPermissionCheck(attendancePermissionResult.data, attendancePermissionResult.error);
+  if (!attendancePermission.allowed && attendancePermission.reason === "unavailable") return fail(503, "attendance_permission_unavailable", "No fue posible validar el acceso a los detalles laborales.");
+  const attendanceStatusAvailable = attendancePermission.allowed;
+  const directSessionIds = [...new Set(totals.filter((total) => total.origin_kind === "owner_direct").map((total) => String(total.session_id)))];
+  const acknowledgementStatuses = new Map<string, "pending" | "confirmed">();
+  let laborWeeks: ReportLaborWeek[] = [];
+  if (attendanceStatusAvailable) {
+    const acknowledgementResult = await loadOwnerDirectAcknowledgementStatuses(scope.supabase, scope.company.companyId, directSessionIds);
+    if (acknowledgementResult.error) return fail(503, "attendance_acknowledgements_unavailable", "No fue posible verificar la conformidad de los registros directos.");
+    for (const sessionId of directSessionIds) {
+      const status = acknowledgementResult.statuses.get(sessionId);
+      if (!status) return fail(503, "attendance_acknowledgement_missing", "No fue posible verificar la conformidad vigente de un registro directo.");
+      acknowledgementStatuses.set(sessionId, status);
+    }
+    const selectedEmployees = new Set(totals.map((total) => String(total.employee_id)));
+    const employeeNameById = new Map(employeeRows.filter((employee) => selectedEmployees.has(employee.id))
+      .map((employee) => [employee.id, `${employee.first_name} ${employee.last_name}`]));
+    const employeeWeekPairs = [...new Map(totals.map((total) => {
+      const employeeId = String(total.employee_id);
+      const weekStart = weekStartForDate(String(total.local_work_date));
+      return [`${employeeId}:${weekStart}`, { employeeId, weekStart }];
+    })).values()];
+    const laborResult = await loadReportLaborWeeks(scope.supabase, scope.company.companyId, employeeNameById,
+      employeeWeekPairs, authorizedOvertimeIncluded);
+    if (laborResult.error) return fail(503, "labor_week_report_unavailable", "No fue posible consultar la clasificación laboral semanal vigente.");
+    laborWeeks = laborResult.rows;
+  }
 
   const [breakResult, eventResult, authorizationResult, rulesResult] = await Promise.all([
     fetchBatched(scope, "attendance_breaks", "session_id,is_incomplete,counts_as_work,started_at,ended_at,break_rule_id", sessionIds),
@@ -186,7 +232,7 @@ export async function loadReport(request: Request): Promise<ReportResult> {
   const eventsBySession = groupBy(eventRows, (row) => String(row.session_id));
   const authBySession = groupBy(authorizationRows, (row) => String(row.session_id));
 
-  const mapped = totals.flatMap((total) => {
+  const mapped: Omit<ReportRow, "legalCalendar">[] = totals.flatMap((total) => {
     const emp = employeeById.get(String(total.employee_id));
     const branch = branchById.get(String(total.branch_id));
     if (!emp || !branch) return [];
@@ -218,11 +264,13 @@ export async function loadReport(request: Request): Promise<ReportResult> {
     if (Number(total.lateness_minutes ?? 0) > 0) incidents.push("Retardo");
     if (Number(total.early_departure_minutes ?? 0) > 0) incidents.push("Salida anticipada");
     if (total.status === "closed" && Number(total.detected_overtime_minutes ?? 0) > 0) incidents.push("Tiempo excedente detectado");
-    const row: ReportRow = {
+    const row: Omit<ReportRow, "legalCalendar"> = {
       sessionId: id, employeeId: emp.id, employeeNumber: emp.employee_number,
       employeeName: `${emp.first_name} ${emp.last_name}`, branchId: branch.id, branchName: branch.name,
       workDate: String(total.local_work_date), timezone: String(total.timezone),
-      originKind: total.origin_kind === "agreed_correction" ? "agreed_correction" : "qr_scan",
+      originKind: total.origin_kind === "agreed_correction" ? "agreed_correction" : total.origin_kind === "owner_direct" ? "owner_direct" : "qr_scan",
+      employeeAcknowledgementStatus: total.origin_kind === "owner_direct" && attendanceStatusAvailable ? acknowledgementStatuses.get(id) ?? null : null,
+      employeeAcknowledgementAvailable: total.origin_kind === "owner_direct" ? attendanceStatusAvailable : undefined,
       scheduledStartAt: total.scheduled_start_at as string | null, scheduledEndAt: total.scheduled_end_at as string | null,
       scheduledMinutes: total.scheduled_minutes as number | null,
       clockIn: byType(projectedEvents, "clock_in") ?? total.started_at as string | null,
@@ -251,25 +299,31 @@ export async function loadReport(request: Request): Promise<ReportResult> {
     if (filters.status === "incomplete" && !incomplete) return [];
     return [row];
   });
-  const paged = params.get("all") === "true" ? mapped : (() => {
+  const classifiedRows = classifyAttendanceCalendarRows(mapped).map((row) => {
+    if (row.legalCalendar.weeklyRestReview === "possible_consecutive_seven_workdays") {
+      row.incidents.push("Revisar descanso semanal: hay registros de trabajo durante siete fechas consecutivas");
+    }
+    return row;
+  });
+  const paged = params.get("all") === "true" ? classifiedRows : (() => {
     const page = Math.max(1, Number(params.get("page") ?? 1) || 1);
     const pageSize = Math.max(1, Math.min(100, Number(params.get("pageSize") ?? 50) || 50));
-    return mapped.slice((page - 1) * pageSize, page * pageSize);
+    return classifiedRows.slice((page - 1) * pageSize, page * pageSize);
   })();
   const summary: ReportSummary = {
-    employees: new Set(mapped.map((item) => item.employeeId)).size, sessions: mapped.length,
-    presenceMinutes: sum(mapped, (item) => item.presenceMinutes), effectiveMinutes: sum(mapped, (item) => item.effectiveMinutes),
-    paidBreakMinutes: sum(mapped, (item) => item.paidBreakMinutes), unpaidBreakMinutes: sum(mapped, (item) => item.unpaidBreakMinutes),
-    latenessMinutes: sum(mapped, (item) => item.latenessMinutes ?? 0), earlyDepartureMinutes: sum(mapped, (item) => item.earlyDepartureMinutes ?? 0),
-    detectedOvertimeMinutes: sum(mapped, (item) => item.detectedOvertimeMinutes ?? 0), approvedOvertimeMinutes: authorizedOvertimeIncluded ? sum(mapped, (item) => item.approvedOvertimeMinutes ?? 0) : null,
-    incomplete: mapped.filter((item) => item.incomplete).length, open: mapped.filter((item) => item.status === "open" && !item.pendingReview).length,
-    pendingReview: mapped.filter((item) => item.pendingReview).length,
-    incidents: mapped.filter((item) => item.incidents.length > 0).length,
+    employees: new Set(classifiedRows.map((item) => item.employeeId)).size, sessions: classifiedRows.length,
+    presenceMinutes: sum(classifiedRows, (item) => item.presenceMinutes), effectiveMinutes: sum(classifiedRows, (item) => item.effectiveMinutes),
+    paidBreakMinutes: sum(classifiedRows, (item) => item.paidBreakMinutes), unpaidBreakMinutes: sum(classifiedRows, (item) => item.unpaidBreakMinutes),
+    latenessMinutes: sum(classifiedRows, (item) => item.latenessMinutes ?? 0), earlyDepartureMinutes: sum(classifiedRows, (item) => item.earlyDepartureMinutes ?? 0),
+    detectedOvertimeMinutes: sum(classifiedRows, (item) => item.detectedOvertimeMinutes ?? 0), approvedOvertimeMinutes: authorizedOvertimeIncluded ? sum(classifiedRows, (item) => item.approvedOvertimeMinutes ?? 0) : null,
+    incomplete: classifiedRows.filter((item) => item.incomplete).length, open: classifiedRows.filter((item) => item.status === "open" && !item.pendingReview).length,
+    pendingReview: classifiedRows.filter((item) => item.pendingReview).length,
+    incidents: classifiedRows.filter((item) => item.incidents.length > 0).length,
   };
   const dayMap = new Map<string, { effectiveMinutes: number; scheduledMinutes: number }>();
   const branchMap = new Map<string, { name: string; effectiveMinutes: number; scheduledMinutes: number }>();
   const employeeMap = new Map<string, { name: string; latenessMinutes: number }>();
-  for (const item of mapped) {
+  for (const item of classifiedRows) {
     const day = dayMap.get(item.workDate) ?? { effectiveMinutes: 0, scheduledMinutes: 0 };
     day.effectiveMinutes += item.effectiveMinutes; day.scheduledMinutes += item.scheduledMinutes ?? 0; dayMap.set(item.workDate, day);
     const branch = branchMap.get(item.branchId) ?? { name: item.branchName, effectiveMinutes: 0, scheduledMinutes: 0 };
@@ -278,14 +332,14 @@ export async function loadReport(request: Request): Promise<ReportResult> {
     employee.latenessMinutes += item.latenessMinutes ?? 0; employeeMap.set(item.employeeId, employee);
   }
   return {
-    ok: true, scope, filters, rows: paged, totalRows: mapped.length, truncated,
+    ok: true, scope, filters, rows: paged, totalRows: classifiedRows.length, truncated,
     branches: branchRows.map((item) => ({ id: item.id, name: item.name })),
     employees: employeeRows.map((item) => ({ id: item.id, employeeNumber: item.employee_number, name: `${item.first_name} ${item.last_name}`, branchId: item.branch_id })),
     summary, analytics: {
       byDay: [...dayMap].sort(([a], [b]) => a.localeCompare(b)).map(([date, data]) => ({ date, ...data })),
       byEmployee: [...employeeMap.values()].sort((a, b) => b.latenessMinutes - a.latenessMinutes).slice(0, 12),
       byBranch: [...branchMap.values()].sort((a, b) => a.name.localeCompare(b.name)),
-    }, payPeriodRule,
+    }, laborWeeks, laborWeeksAvailable: attendanceStatusAvailable, attendanceStatusAvailable, payPeriodRule,
   };
 }
 

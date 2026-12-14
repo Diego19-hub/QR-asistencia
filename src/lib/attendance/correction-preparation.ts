@@ -19,7 +19,7 @@ export function correctionClockOutDateAfterTimeEdit(clockIn: string, clockOut: s
   }
 }
 
-export type CorrectionScheduleBreak = { start: string; end: string; minutes: number; name: string; countsAsWork: boolean };
+export type CorrectionScheduleBreak = { start: string; end: string; minutes: number; name: string; countsAsWork: boolean; breakRuleId?: string };
 export type CorrectionScheduleReference = {
   source: "historical_assignment";
   label: string;

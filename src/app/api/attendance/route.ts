@@ -5,6 +5,7 @@ import { dateInTimeZone } from "@/lib/datetime";
 import { decodeAttendanceHistoryCursor, encodeAttendanceHistoryCursor } from "@/lib/attendance/history-cursor";
 import { isAttendanceHistoryPeriod, isCalendarDate, type AttendanceHistoryPeriod } from "@/lib/attendance/history-period";
 import { getAttendanceStatus, hasAttendanceIncident } from "@/lib/attendance/presentation";
+import { loadOwnerDirectAcknowledgementStatuses } from "@/lib/attendance/owner-direct-acknowledgement";
 
 const dateSchema = z.string().refine(isCalendarDate);
 const idSchema = z.string().uuid();
@@ -123,6 +124,10 @@ export async function GET(request: Request) {
   ]);
   if (totalsError) return apiError("attendance_totals_failed", "No fue posible consultar los cálculos de asistencia.", 503);
   if (employeesError || employeeOptionsResult.error) return apiError("attendance_details_failed", "No fue posible cargar el detalle de las jornadas.", 503);
+  const directSessionIds = (totals ?? []).filter((total) => total.origin_kind === "owner_direct").map((total) => total.session_id);
+  const acknowledgementResult = await loadOwnerDirectAcknowledgementStatuses(scope.supabase, scope.company.companyId, directSessionIds);
+  if (acknowledgementResult.error) return apiError("attendance_acknowledgements_failed", "No fue posible consultar la conformidad de los registros directos.", 503);
+  if (directSessionIds.some((sessionId) => !acknowledgementResult.statuses.has(sessionId))) return apiError("attendance_acknowledgement_missing", "No fue posible verificar la conformidad vigente de un registro directo.", 503);
 
   const sessionById = new Map(pageSessions.map((item) => [item.id, item]));
   const sessionOrder = new Map(pageSessions.map((item, index) => [item.id, index]));
@@ -146,7 +151,8 @@ export async function GET(request: Request) {
       originalStartedAt: session.started_at,
       originalEndedAt: session.ended_at,
       correctionApplied: Boolean(total.applied_resolution_id),
-      sourceKind: total.origin_kind === "agreed_correction" ? "agreed_correction" : "qr_scan",
+      sourceKind: total.origin_kind === "agreed_correction" ? "agreed_correction" : total.origin_kind === "owner_direct" ? "owner_direct" : "qr_scan",
+      employeeAcknowledgementStatus: total.origin_kind === "owner_direct" ? acknowledgementResult.statuses.get(total.session_id) ?? "pending" : null,
       appliedResolutionId: total.applied_resolution_id,
       effectiveEvents: total.effective_events,
       effectiveBreaks: total.effective_breaks,
