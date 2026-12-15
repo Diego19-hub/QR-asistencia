@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { dateInTimeZone } from "@/lib/datetime";
 import { loadOwnerDirectAcknowledgementStatuses } from "@/lib/attendance/owner-direct-acknowledgement";
 
-const querySchema = z.object({ page: z.coerce.number().int().min(1).max(100000).default(1) });
+const querySchema = z.object({ page: z.coerce.number().int().min(1).max(100000).default(1), section: z.enum(["portal", "overtime"]).default("portal") });
 
 function apiError(code: string, message: string, status: number) {
   return Response.json({ error: { code, message } }, { status, headers: { "Cache-Control": "no-store, private" } });
@@ -17,7 +17,7 @@ export async function GET(request: Request) {
   const { data: auth, error: authError } = await supabase.auth.getUser();
   if (authError || !auth.user) return apiError("unauthenticated", "Inicia sesión para consultar tu portal.", 401);
   const params = new URL(request.url).searchParams;
-  const parsed = querySchema.safeParse({ page: params.get("page") ?? "1" });
+  const parsed = querySchema.safeParse({ page: params.get("page") ?? "1", section: params.get("section") ?? "portal" });
   if (!parsed.success) return apiError("invalid_page", "La página solicitada no es válida.", 400);
 
   const { data: memberships, error: membershipsError } = await supabase.from("company_memberships")
@@ -42,6 +42,30 @@ export async function GET(request: Request) {
   if (!linkedEmployees.length) return Response.json({ linked: false, items: [], reason: "employee_profile_unlinked" }, { headers: { "Cache-Control": "no-store, private" } });
 
   const employeeIds = linkedEmployees.map((item) => item.id);
+  if (parsed.data.section === "overtime") {
+    // Load this secondary history only when Employee opens "Mis horas extra".
+    // Identity and company scope come from the same active session resolution;
+    // the table's employee RLS policy remains the final read boundary.
+    const { data: preAuthorizations, error: preAuthorizationsError } = await supabase.from("overtime_pre_authorizations")
+      .select("id,company_id,employee_id,branch_id,local_work_date,authorized_minutes,reason,status,session_id,observed_schedule_excess_minutes,effective_work_minutes,created_at,reviewed_at")
+      .in("company_id", companyIds).in("employee_id", employeeIds)
+      .order("local_work_date", { ascending: false }).order("id", { ascending: false }).limit(1001);
+    if (preAuthorizationsError) return apiError("portal_overtime_failed", "No fue posible cargar tus autorizaciones anticipadas.", 503);
+    const rows = (preAuthorizations ?? []).slice(0, 1000);
+    const branchIds = [...new Set(rows.map((item) => item.branch_id))];
+    const { data: branches, error: branchesError } = branchIds.length
+      ? await supabase.from("branches").select("id,company_id,name,timezone").in("company_id", companyIds).in("id", branchIds)
+      : { data: [], error: null };
+    if (branchesError) return apiError("portal_overtime_branches_failed", "No fue posible cargar las sucursales de tus autorizaciones.", 503);
+    const branchById = new Map((branches ?? []).map((branch) => [branch.id, branch]));
+    return Response.json({ linked: true, preAuthorizations: rows.map((authorization) => {
+      const branch = branchById.get(authorization.branch_id);
+      return { ...authorization, branch: branch ? { id: branch.id, name: branch.name, timezone: branch.timezone } : null };
+    }), limited: (preAuthorizations ?? []).length > 1000 }, {
+      headers: { "Cache-Control": "no-store, private", "Vary": "Cookie" },
+    });
+  }
+
   const [{ data: companies, error: companiesError }, { data: assignments, error: assignmentsError }, { data: sessions, error: sessionsError, count }] = await Promise.all([
     supabase.from("companies").select("id,name").in("id", companyIds),
     supabase.from("schedule_assignments").select("id,company_id,employee_id,template_id,branch_id,starts_on,ends_on,timezone,kind,planned_start_local,planned_end_local,planned_minutes")

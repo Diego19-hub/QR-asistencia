@@ -47,7 +47,7 @@ export async function GET(request: Request) {
     ]) : Promise.resolve([
       { data: [], error: null }, { data: [], error: null }, { data: [], error: null },
     ] as const),
-    overtimeIds.length ? supabase.from("overtime_pre_authorizations").select("id,local_work_date,authorized_minutes,status")
+    overtimeIds.length ? supabase.from("overtime_pre_authorizations").select("id,branch_id,local_work_date,authorized_minutes,status")
       .in("id", overtimeIds) : Promise.resolve({ data: [], error: null }),
   ]);
   if (directSessions.error || (directSessions.data ?? []).length !== directSessionIds.length || overtimeRecords.error
@@ -104,8 +104,9 @@ export async function GET(request: Request) {
     return { ...item, ...presentation,
     detail: overtime ? `${overtime.local_work_date} · ${Math.floor(overtime.authorized_minutes / 60)} h ${String(overtime.authorized_minutes % 60).padStart(2, "0")} min autorizados` : null,
     href: getAttendanceNotificationHref({ employee: required_permission === "employee.self", companyId: item.company_id,
-      adjustmentId: item.adjustment_id, sessionId: item.session_id, branchId: item.branch_id, employeeId: item.employee_id,
-      localWorkDate: typeof item.session_id === "string" ? workDateBySession.get(item.session_id) : undefined }),
+      adjustmentId: item.adjustment_id, sessionId: item.session_id, employeeId: item.employee_id,
+      localWorkDate: overtime?.local_work_date ?? (typeof item.session_id === "string" ? workDateBySession.get(item.session_id) : undefined),
+      branchId: overtime?.branch_id ?? item.branch_id, overtime: Boolean(overtime) }),
   }; });
   return Response.json({ items, page: page.data, pageSize: pageSize.data, total: result.count ?? 0,
     unreadCount: unreadResult.count ?? 0, pages: Math.ceil((result.count ?? 0) / pageSize.data) },

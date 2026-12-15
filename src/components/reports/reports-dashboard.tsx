@@ -10,7 +10,7 @@ import { useAdminContext } from "@/components/admin/admin-context";
 import type { ReportAnalytics, ReportLaborWeek, ReportRow, ReportSummary } from "@/lib/reports/data";
 import { dateInTimeZone } from "@/lib/datetime";
 import { useVisibleRefresh } from "@/lib/attendance/use-visible-refresh";
-import { canExportReport, getExportFailureMessage, getReportView, reportFiltersMatch, type ReportRequestState } from "@/lib/reports/request-state";
+import { buildReportExportParams, canExportReport, getExportFailureMessage, getReportView, reportFiltersMatch, type ReportRequestState } from "@/lib/reports/request-state";
 
 type Payload = {
   company: { id: string; name: string };
@@ -58,6 +58,7 @@ export function ReportsDashboard() {
   const [requestState, setRequestState] = useState<ReportRequestState<Payload> | null>(null);
   const [exportError, setExportError] = useState<{ key: string; message: string } | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [includeDossierInFile, setIncludeDossierInFile] = useState(false);
   const [retry, setRetry] = useState(0);
 
   const params = new URLSearchParams({ companyId: company.companyId, from: applied.from, to: applied.to, status: applied.status, page: String(page), pageSize: "50" });
@@ -118,11 +119,13 @@ export function ReportsDashboard() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setIncludeDossierInFile(false);
     setPage(1); setApplied({ ...filters }); setSelected(null); syncFiltersToUrl(filters, 1);
   }
 
   function clearFilters() {
     const fresh = defaults(); setFilters(fresh); setApplied(fresh); setPage(1); setSelected(null);
+    setIncludeDossierInFile(false);
     const query = new URLSearchParams(searchParams.toString());
     for (const key of ["from", "to", "branchId", "employeeId", "status", "page"]) query.delete(key);
     router.replace(`${pathname}${query.size ? `?${query.toString()}` : ""}`, { scroll: false });
@@ -140,9 +143,8 @@ export function ReportsDashboard() {
     if (!canExportReport(requestState, requestKey, reportFiltersMatch(filters, applied))) return;
     setExporting(true); setExportError(null);
     try {
-      const exportParams = new URLSearchParams({ ...Object.fromEntries(params.entries()), all: "true", format });
-      if (applied.employeeId && format !== "json") exportParams.set("dossier", "true");
-      exportParams.delete("page"); exportParams.delete("pageSize");
+      const exportParams = buildReportExportParams(params, format,
+        format !== "json" && Boolean(applied.employeeId) && includeDossierInFile);
       const response = await fetch(`/api/reports/export?${exportParams}`, { cache: "no-store" });
       if (!response.ok) throw new Error(getExportFailureMessage(await response.text(), response.status));
       const blob = await response.blob();
@@ -169,10 +171,11 @@ export function ReportsDashboard() {
         <label className="text-xs font-semibold text-slate-600">Periodo<select value={filters.period} onChange={(e) => setPeriod(e.target.value as Period)} className={`${baseInput} mt-1 block w-full`}><option value="custom">Personalizado</option><option value="daily">Diario</option><option value="weekly">Semanal</option><option value="biweekly">Quincenal</option><option value="monthly">Mensual</option></select></label>
         <label className="text-xs font-semibold text-slate-600">Desde<input aria-label="Fecha desde" type="date" value={filters.from} max={filters.to} onChange={(e) => setFilters({ ...filters, from: e.target.value, period: "custom" })} className={`${baseInput} mt-1 block w-full`} /></label>
         <label className="text-xs font-semibold text-slate-600">Hasta<input aria-label="Fecha hasta" type="date" value={filters.to} min={filters.from} onChange={(e) => setFilters({ ...filters, to: e.target.value, period: "custom" })} className={`${baseInput} mt-1 block w-full`} /></label>
-        <label className="text-xs font-semibold text-slate-600">Sucursal<select value={filters.branchId} onChange={(e) => setFilters({ ...filters, branchId: e.target.value, employeeId: "" })} className={`${baseInput} mt-1 block w-full`}><option value="">Todas</option>{(data?.branches ?? []).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <label className="text-xs font-semibold text-slate-600">Empleado<select value={filters.employeeId} onChange={(e) => setFilters({ ...filters, employeeId: e.target.value })} className={`${baseInput} mt-1 block w-full`}><option value="">Todos</option>{(data?.employees ?? []).filter((item) => !filters.branchId || item.branchId === filters.branchId).map((item) => <option key={item.id} value={item.id}>{item.employeeNumber} · {item.name}</option>)}</select></label>
+        <label className="text-xs font-semibold text-slate-600">Sucursal<select value={filters.branchId} onChange={(e) => { setFilters({ ...filters, branchId: e.target.value, employeeId: "" }); setIncludeDossierInFile(false); }} className={`${baseInput} mt-1 block w-full`}><option value="">Todas</option>{(data?.branches ?? []).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label className="text-xs font-semibold text-slate-600">Empleado<select value={filters.employeeId} onChange={(e) => { setFilters({ ...filters, employeeId: e.target.value }); setIncludeDossierInFile(false); }} className={`${baseInput} mt-1 block w-full`}><option value="">Todos</option>{(data?.employees ?? []).filter((item) => !filters.branchId || item.branchId === filters.branchId).map((item) => <option key={item.id} value={item.id}>{item.employeeNumber} · {item.name}</option>)}</select></label>
         <label className="text-xs font-semibold text-slate-600">Estado<select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value as Filters["status"] })} className={`${baseInput} mt-1 block w-full`}><option value="all">Todos</option><option value="open">No cerradas</option><option value="closed">Terminadas</option><option value="incomplete">Incompletas</option></select></label>
         <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-3 xl:col-span-6"><button className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[#14264a] px-4 text-xs font-semibold text-white hover:bg-blue-900"><Search size={14} />Consultar</button><button type="button" onClick={clearFilters} className="h-11 rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-600 hover:bg-slate-50">Limpiar filtros</button></div>
+        {applied.employeeId ? <label className="flex items-start gap-2 text-xs text-slate-700 sm:col-span-2 lg:col-span-3 xl:col-span-6"><input type="checkbox" checked={includeDossierInFile} disabled={exporting || !exportEnabled} onChange={(event) => setIncludeDossierInFile(event.target.checked)} className="mt-0.5 size-4 rounded border-slate-300 text-blue-700 focus:ring-blue-500" /><span><span className="font-semibold">Incluir expediente electrónico en PDF y Excel</span><span className="mt-1 block text-slate-500">Agrega movimientos originales e historial de trazabilidad; puede aumentar el tamaño y el tiempo de generación.</span></span></label> : null}
       </div>
     </form>
     {!filtersMatch ? <p role="status" className="rounded-xl border border-blue-100 bg-blue-50 p-3 text-xs text-blue-900">Cambiaste los filtros. Pulsa «Consultar» para actualizar el reporte y habilitar la descarga con estos valores.</p> : null}

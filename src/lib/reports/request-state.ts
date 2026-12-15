@@ -11,6 +11,23 @@ export type ReportFilterIdentity = {
   status: string;
 };
 
+export function buildReportExportParams(
+  filters: URLSearchParams,
+  format: "xlsx" | "pdf" | "json",
+  includeDossier = false,
+) {
+  const params = new URLSearchParams(filters);
+  params.set("all", "true");
+  params.set("format", format);
+  params.delete("page");
+  params.delete("pageSize");
+
+  if (format !== "json" && includeDossier && params.get("employeeId")) params.set("dossier", "true");
+  else params.delete("dossier");
+
+  return params;
+}
+
 export function getReportView<T extends { truncated: boolean }>(
   state: ReportRequestState<T> | null,
   requestKey: string,

@@ -2,9 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { formatDateOnly } from "@/lib/datetime";
+import { dateInTimeZone, formatDateOnly } from "@/lib/datetime";
 import { Bell, CalendarDays, Clock3, History, LogOut, MessageSquareWarning, RefreshCw, ShieldCheck, UserRound, WalletCards } from "lucide-react";
-import QRCode from "qrcode";
 
 import { signOutEmployee } from "@/app/(employee)/mi-qr/actions";
 import Link from "next/link";
@@ -28,6 +27,8 @@ type PortalPayload = {
   }>;
   pagination?: { page: number; pages: number; total: number };
 };
+type EmployeePreAuthorization = { id: string; employee_id: string; local_work_date: string; authorized_minutes: number; reason: string; status: "authorized" | "reviewed" | "cancelled"; observed_schedule_excess_minutes: number | null; effective_work_minutes: number | null; created_at: string; reviewed_at: string | null; branch: { id: string; name: string; timezone: string } | null };
+type EmployeeOvertimePayload = { preAuthorizations: EmployeePreAuthorization[]; limited: boolean };
 
 type Tab = "resumen" | "horario" | "asistencias" | "historial" | "correcciones" | "notificaciones" | "horas-extra" | "credencial";
 const tabs: Array<{ id: Tab; label: string; mobileLabel: string; icon: typeof UserRound }> = [
@@ -54,6 +55,10 @@ function date(value: string | null | undefined) { return value ? formatDateOnly(
 function timestamp(value: string | null | undefined, timezone?: string | null) {
   return value ? new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeStyle: "short", ...(timezone ? { timeZone: timezone } : {}) }).format(new Date(value)) : "—";
 }
+function preAuthorizationStatus(status: "authorized" | "reviewed" | "cancelled") {
+  return status === "authorized" ? "Autorizada por anticipado · pendiente de revisión"
+    : status === "reviewed" ? "Revisada después de la jornada" : "Cancelada";
+}
 
 export function EmployeePortal({ legalDocumentsAvailable = false }: { legalDocumentsAvailable?: boolean }) {
   const router = useRouter();
@@ -63,6 +68,8 @@ export function EmployeePortal({ legalDocumentsAvailable = false }: { legalDocum
   const [loading, setLoading] = useState(requestedTab !== "historial");
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
+  const [overtimeState, setOvertimeState] = useState<{ key: number; status: "success"; payload: EmployeeOvertimePayload } | { key: number; status: "error"; message: string } | null>(null);
+  const [overtimeRefreshKey, setOvertimeRefreshKey] = useState(0);
   const requestedEmployeeId = searchParams.get("employeeId");
   const [tab, setTab] = useState<Tab>(isPortalTab(requestedTab) ? requestedTab : "resumen");
   const [portalLoadEnabled, setPortalLoadEnabled] = useState(requestedTab !== "historial");
@@ -93,13 +100,38 @@ export function EmployeePortal({ legalDocumentsAvailable = false }: { legalDocum
       if (!silent) setError(reason instanceof Error ? reason.message : "No fue posible cargar tu portal.");
     } finally { if (!silent && !signal?.aborted) setLoading(false); }
   }, [setError, setLoading, setPayload, setEmployeeId]);
-  useVisibleRefresh(() => { void load(page, undefined, true); }, tab !== "credencial" && tab !== "historial" && Boolean(payload));
+  useVisibleRefresh(() => {
+    void load(page, undefined, true);
+    if (tab === "horas-extra") setOvertimeRefreshKey((value) => value + 1);
+  }, tab !== "credencial" && tab !== "historial" && Boolean(payload));
   useEffect(() => {
     if (!portalLoadEnabled) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => void load(page, controller.signal), 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [load, page, portalLoadEnabled]);
+
+  useEffect(() => {
+    if (tab !== "horas-extra") return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch("/api/employee/portal?section=overtime", { cache: "no-store", signal: controller.signal });
+        const body = await response.json() as EmployeeOvertimePayload & { error?: { message?: string } };
+        if (!response.ok) throw new Error(body.error?.message ?? "No fue posible cargar tus horas extra.");
+        if (!controller.signal.aborted) setOvertimeState({ key: overtimeRefreshKey, status: "success", payload: body });
+      } catch (reason) {
+        if (!(reason instanceof DOMException && reason.name === "AbortError") && !controller.signal.aborted) {
+          setOvertimeState({ key: overtimeRefreshKey, status: "error", message: reason instanceof Error ? reason.message : "No fue posible cargar tus horas extra." });
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, [tab, overtimeRefreshKey]);
+
+  const overtimePayload = overtimeState?.key === overtimeRefreshKey && overtimeState.status === "success" ? overtimeState.payload : null;
+  const overtimeError = overtimeState?.key === overtimeRefreshKey && overtimeState.status === "error" ? overtimeState.message : "";
+  const overtimeLoading = tab === "horas-extra" && !overtimePayload && !overtimeError;
 
   const item = useMemo(() => payload?.items.find((entry) => entry.employee.id === employeeId) ?? payload?.items[0] ?? null, [payload, employeeId]);
 
@@ -118,6 +150,7 @@ export function EmployeePortal({ legalDocumentsAvailable = false }: { legalDocum
         if (!response.ok) throw new Error(body.error?.message ?? "No fue posible cargar tu credencial.");
         let dataUrl: string | null = null;
         if (body.status === "active" && body.token) {
+          const QRCode = await import("qrcode");
           dataUrl = await QRCode.toDataURL(body.token, { errorCorrectionLevel: "H", width: 360, margin: 3, color: { dark: "#14264a", light: "#ffffff" } });
         }
         if (!controller.signal.aborted) {
@@ -165,6 +198,7 @@ export function EmployeePortal({ legalDocumentsAvailable = false }: { legalDocum
       setCredentialMeta({ employeeId: item.employee.id, loading: false, message, recoverable: body.recoverable ?? false });
       throw new Error(message);
     }
+    const QRCode = await import("qrcode");
     return QRCode.toDataURL(body.token, { errorCorrectionLevel: "H", width: 512, margin: 4, color: { dark: "#14264a", light: "#ffffff" } });
   }, [item, router]);
   const overtimeSummary = useMemo(() => (item?.attendance ?? []).reduce((summary, session) => {
@@ -175,6 +209,21 @@ export function EmployeePortal({ legalDocumentsAvailable = false }: { legalDocum
     }
     return summary;
   }, { detected: 0, approved: 0, pending: 0 }), [item]);
+  const employeePreAuthorizations = useMemo(() => (overtimePayload?.preAuthorizations ?? [])
+    .filter((authorization) => authorization.employee_id === item?.employee.id), [overtimePayload, item]);
+  const preAuthorizationMinutes = useMemo(() => employeePreAuthorizations
+    .filter((authorization) => authorization.status === "authorized")
+    .reduce((sum, authorization) => sum + authorization.authorized_minutes, 0), [employeePreAuthorizations]);
+  const portalNow = new Date();
+  const localTodayByTimezone = new Map<string, string>();
+  const upcomingPreAuthorizations = employeePreAuthorizations.filter((authorization) => {
+    if (authorization.status !== "authorized") return false;
+    const timezone = authorization.branch?.timezone ?? item?.branch?.timezone ?? "America/Mexico_City";
+    if (!localTodayByTimezone.has(timezone)) localTodayByTimezone.set(timezone, dateInTimeZone(portalNow, timezone));
+    return authorization.local_work_date >= localTodayByTimezone.get(timezone)!;
+  });
+  const upcomingPreAuthorizationIds = new Set(upcomingPreAuthorizations.map((authorization) => authorization.id));
+  const historicalPreAuthorizations = employeePreAuthorizations.filter((authorization) => !upcomingPreAuthorizationIds.has(authorization.id));
 
   return <div className="readable-interface min-h-screen bg-[#f4f7fc] pb-24 text-slate-900 md:pb-8">
     <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
@@ -195,7 +244,20 @@ export function EmployeePortal({ legalDocumentsAvailable = false }: { legalDocum
           {tab === "resumen" ? <section className={`${card} p-5 sm:p-6`}><h2 className="text-lg font-bold">Estado de la jornada</h2><p className="mt-1 text-sm text-slate-500">Consulta tu última jornada registrada. Para marcar entrada, comida o salida, sigue el flujo con el supervisor autorizado.</p>{currentSession ? <div className="mt-5 grid gap-3 sm:grid-cols-2"><Info label="Estado" value={currentSession.status === "pending_review" ? "Pendiente de revisión" : currentSession.status === "open" ? "En curso" : "Cerrada"} /><Info label="Último movimiento" value={eventNames[currentSession.latestEvent?.event_type ?? ""] ?? "Sin movimientos"} /><Info label="Entrada" value={timestamp(currentSession.started_at, item.branch?.timezone)} /><Info label="Tiempo efectivo" value={currentSession.status === "open" ? "Pendiente de cierre" : duration(currentSession.totals?.effective_work_minutes)} /></div> : <p className="mt-5 rounded-xl bg-slate-50 p-4 text-sm text-slate-600">Aún no hay jornadas asociadas a tu perfil.</p>}</section> : null}
           {tab === "horario" ? <section className={`${card} overflow-hidden`}><div className="border-b border-slate-100 p-5 sm:p-6"><h2 className="text-lg font-bold">Mi horario</h2><p className="mt-1 text-sm text-slate-500">Asignación vigente para {item.branch?.name ?? "tu sucursal"}.</p></div>{item.schedule ? <><div className="px-5 pt-5 text-sm"><strong>{item.schedule.template?.name ?? "Horario variable"}</strong><span className="ml-2 text-slate-500">Vigente desde {date(item.schedule.assignment.starts_on)}{item.schedule.assignment.ends_on ? ` hasta ${date(item.schedule.assignment.ends_on)}` : ""}</span></div>{item.schedule.template ? <div className="divide-y divide-slate-100 p-5">{[...item.schedule.template.days].sort((a, b) => a.iso_weekday - b.iso_weekday).map((day) => <div key={day.iso_weekday} className="grid gap-2 py-3 sm:grid-cols-[120px_1fr]"><div className="text-sm font-semibold">{weekdayNames[day.iso_weekday]}</div><div className="text-sm text-slate-700">{time(day.start_local)} – {time(day.end_local)} <span className="text-slate-500">· {duration(day.scheduled_minutes)}</span>{day.breaks.length ? <div className="mt-2 flex flex-wrap gap-2">{day.breaks.map((breakItem, index) => <span key={`${day.iso_weekday}-${index}`} className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] text-slate-600">{breakItem.ruleName}: {time(breakItem.start)}–{time(breakItem.end)} · {breakItem.countsAsWork ? "Computa como trabajo" : "No computable"}</span>)}</div> : null}</div></div>)}</div> : <p className="p-5 text-sm text-slate-600">{time(item.schedule.assignment.planned_start_local)} – {time(item.schedule.assignment.planned_end_local)} · {duration(item.schedule.assignment.planned_minutes)}. La asignación no usa una plantilla semanal fija.</p>}</> : <p className="p-5 text-sm text-slate-600">No hay un horario vigente asociado a tu perfil. Consulta a la administración.</p>}</section> : null}
           {tab === "asistencias" ? <section className={`${card} overflow-hidden`}><div className="border-b border-slate-100 p-5"><h2 className="text-lg font-bold">Mis asistencias</h2><p className="mt-1 text-sm text-slate-500">Tus jornadas recientes y sus cálculos.</p></div>{item.attendance.length ? <div className="divide-y divide-slate-100">{item.attendance.map((session) => <article key={session.id} className="p-5"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{date(session.local_work_date)}</h3><span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${session.status === "open" || session.status === "pending_review" ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800"}`}>{session.status === "pending_review" ? "Pendiente de revisión" : session.status === "open" ? "En curso" : "Cerrada"}</span>{session.sourceKind === "owner_direct" ? <span className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${session.employeeAcknowledgementStatus === "confirmed" ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>{session.employeeAcknowledgementStatus === "confirmed" ? "Conformidad registrada" : "Conformidad pendiente"}</span> : null}{session.sourceKind === "agreed_correction" ? <span className="rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 text-[11px] font-semibold text-violet-900">Jornada incorporada por acuerdo · sin evidencia QR</span> : null}{session.correctionApplied ? <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-900">Corrección aplicada · proyección vigente</span> : null}</div><p className="mt-2 text-xs text-slate-500">Entrada {timestamp(session.started_at, item.branch?.timezone)} · Salida {timestamp(session.ended_at, item.branch?.timezone)}</p>{session.correctionApplied ? <p className="mt-1 text-[11px] text-slate-500">Los movimientos originales se conservan; la tarjeta muestra el resultado de la resolución acordada.</p> : null}<div className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4"><Info label="Permanencia" value={duration(session.totals?.presence_minutes)} /><Info label="Descansos" value={duration(session.totals?.all_break_minutes)} /><Info label="Tiempo efectivo confirmado" value={session.status === "pending_review" ? "No confirmado · pendiente de revisión" : session.status === "open" ? "Pendiente de cierre" : session.totals?.has_incomplete_breaks ? "No disponible · descanso incompleto" : duration(session.totals?.effective_work_minutes)} /><Info label="Excedente detectado" value={session.status === "open" || session.status === "pending_review" || session.totals?.has_incomplete_breaks ? "No disponible" : duration(session.totals?.detected_overtime_minutes)} /></div>{session.totals?.has_incomplete_breaks ? <p className="mt-3 text-xs font-medium text-amber-700">Jornada con un descanso incompleto.</p> : null}</article>)}</div> : <p className="p-5 text-sm text-slate-600">No hay asistencias para mostrar.</p>}{(payload?.pagination?.pages ?? 0) > 1 ? <div className="flex items-center justify-between border-t border-slate-100 p-4"><span className="text-xs text-slate-500">Página {page} de {payload?.pagination?.pages}</span><div className="flex gap-2"><button type="button" onClick={() => setPage((value) => Math.max(1, value - 1))} disabled={page <= 1 || loading} className="h-9 rounded-lg border border-slate-200 px-3 text-xs disabled:opacity-40">Anterior</button><button type="button" onClick={() => setPage((value) => value + 1)} disabled={page >= (payload?.pagination?.pages ?? 1) || loading} className="h-9 rounded-lg border border-slate-200 px-3 text-xs disabled:opacity-40">Siguiente</button></div></div> : null}</section> : null}
-          {tab === "horas-extra" ? <section className={`${card} p-5 sm:p-6`}><h2 className="text-lg font-bold">Mis horas extra</h2><p className="mt-1 text-sm text-slate-500">El excedente detectado se muestra separado del tiempo extra autorizado.</p><div className="mt-5 grid gap-3 sm:grid-cols-3"><Metric label="Detectado en jornadas recientes" value={duration(overtimeSummary.detected)} /><Metric label="Autorizado" value={duration(overtimeSummary.approved)} /><Metric label="Solicitud pendiente" value={duration(overtimeSummary.pending)} /></div><div className="mt-5 divide-y divide-slate-100">{item.attendance.flatMap((session) => session.overtime.map((authorization) => <div key={authorization.id} className="py-3 text-sm"><div className="flex justify-between gap-3"><span className="font-medium">{date(session.local_work_date)} · {duration(authorization.minutes)}</span><span className="text-xs capitalize text-slate-500">{authorization.status === "approved" ? "Autorizada" : authorization.status === "pending" ? "Pendiente" : authorization.status === "rejected" ? "Rechazada" : authorization.status}</span></div>{authorization.reason ? <p className="mt-1 text-xs text-slate-500">{authorization.reason}</p> : null}</div>))}</div></section> : null}
+          {tab === "horas-extra" ? <section aria-labelledby="employee-overtime-title" className={`${card} space-y-6 p-5 sm:p-6`}>
+            <header><h2 id="employee-overtime-title" className="text-lg font-bold">Mis horas extra</h2><p className="mt-1 text-sm leading-6 text-slate-600">El excedente detectado, las autorizaciones anticipadas y el tiempo autorizado después de una jornada se muestran por separado. Una autorización anticipada no confirma horas trabajadas.</p></header>
+            {overtimeError ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><span>{overtimeError}</span><button type="button" onClick={() => setOvertimeRefreshKey((value) => value + 1)} className="min-h-10 rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold">Reintentar</button></div> : null}
+            {overtimeLoading && !overtimePayload ? <p role="status" className="text-sm text-slate-500">Cargando autorizaciones anticipadas…</p> : null}
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Metric label="Excedente detectado · jornadas recientes" value={duration(overtimeSummary.detected)} /><Metric label="Autorizado después de la jornada · recientes" value={duration(overtimeSummary.approved)} /><Metric label="Solicitud posterior pendiente · recientes" value={duration(overtimeSummary.pending)} /><Metric label="Anticipado pendiente de revisión" value={duration(preAuthorizationMinutes)} /></div>
+            <section aria-labelledby="employee-overtime-upcoming"><h3 id="employee-overtime-upcoming" className="font-semibold text-slate-900">Próximas autorizaciones</h3><p className="mt-1 text-xs leading-5 text-slate-500">Estas autorizaciones prevén tiempo extra; solo los registros de asistencia confirman el tiempo realmente trabajado.</p>
+              {upcomingPreAuthorizations.length ? <div className="mt-3 grid gap-3 sm:grid-cols-2">{upcomingPreAuthorizations.map((authorization) => <article key={authorization.id} className="min-w-0 rounded-xl border border-blue-100 bg-blue-50/50 p-4"><div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-semibold text-slate-900">{date(authorization.local_work_date)}</p><p className="mt-1 text-xs text-slate-600">{authorization.branch?.name ?? "Sucursal no disponible"}</p></div><span className="rounded-full bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-900">{duration(authorization.authorized_minutes)}</span></div><p className="mt-3 break-words text-sm leading-5 text-slate-700">{authorization.reason}</p><p className="mt-3 text-xs font-medium text-blue-900">{preAuthorizationStatus(authorization.status)}</p></article>)}</div> : overtimePayload && !overtimeError ? <p className="mt-3 rounded-xl border border-dashed border-slate-200 p-4 text-sm text-slate-500">No tienes autorizaciones anticipadas próximas.</p> : null}
+            </section>
+            <section aria-labelledby="employee-overtime-history"><h3 id="employee-overtime-history" className="font-semibold text-slate-900">Historial de autorizaciones anticipadas</h3>
+              {historicalPreAuthorizations.length ? <div className="mt-3 divide-y divide-slate-100 rounded-xl border border-slate-200 px-4">{historicalPreAuthorizations.map((authorization) => <article key={authorization.id} className="py-4"><div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-semibold text-slate-900">{date(authorization.local_work_date)} · {authorization.branch?.name ?? "Sucursal no disponible"}</p><p className="mt-1 text-xs text-slate-500">{preAuthorizationStatus(authorization.status)}</p></div><span className="text-sm font-semibold text-slate-800">{duration(authorization.authorized_minutes)}</span></div><p className="mt-2 break-words text-sm leading-5 text-slate-700">{authorization.reason}</p>{authorization.status === "reviewed" ? <p className="mt-2 text-xs leading-5 text-slate-500">Jornada revisada · tiempo efectivo: {duration(authorization.effective_work_minutes)} · excedente de horario observado: {duration(authorization.observed_schedule_excess_minutes)}. Al revisar, este registro deja de contar como anticipo pendiente; la autorización posterior vinculada a la jornada es el registro de referencia y no se suma otra vez al anticipo.</p> : null}</article>)}</div> : overtimePayload && !overtimeError ? <p className="mt-3 text-sm text-slate-500">Aún no hay autorizaciones anticipadas en el historial.</p> : null}
+              {overtimePayload?.limited ? <p role="status" className="mt-3 text-xs text-amber-800">Se muestran las 1,000 autorizaciones anticipadas más recientes.</p> : null}
+            </section>
+            <section aria-labelledby="employee-overtime-after-work"><h3 id="employee-overtime-after-work" className="font-semibold text-slate-900">Autorizaciones después de la jornada</h3><div className="mt-2 divide-y divide-slate-100">{item.attendance.flatMap((session) => session.overtime.map((authorization) => <article key={authorization.id} className="py-3 text-sm"><div className="flex flex-wrap justify-between gap-2"><span className="font-medium">{date(session.local_work_date)} · {duration(authorization.minutes)}</span><span className="text-xs font-medium text-slate-500">{authorization.status === "approved" ? "Autorizada" : authorization.status === "pending" ? "Pendiente" : authorization.status === "rejected" ? "Rechazada" : authorization.status}</span></div>{authorization.reason ? <p className="mt-1 text-xs text-slate-500">{authorization.reason}</p> : null}</article>))}</div>{!item.attendance.some((session) => session.overtime.length > 0) ? <p className="mt-2 text-sm text-slate-500">No hay solicitudes posteriores asociadas a las jornadas recientes.</p> : null}</section>
+          </section> : null}
           {tab === "correcciones" ? <EmployeeAdjustments key={item.company.id} companyId={item.company.id} targetAdjustmentId={searchParams.get("adjustmentId")} onApplied={() => { void load(page, undefined, true); }} /> : null}
           {tab === "notificaciones" ? <AttendanceNotificationCenter /> : null}
           {tab === "credencial" ? <section className={`${card} p-5 sm:p-6`}><div className="flex items-center gap-3"><div className="grid size-11 place-items-center rounded-xl bg-violet-50 text-violet-700"><ShieldCheck size={20} /></div><div><h2 className="text-lg font-bold">Mi credencial</h2><p className="text-sm text-slate-500">Muestra tu QR activo al supervisor al llegar.</p></div></div><div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-center"><p className="font-semibold">{credentialLabel(item.credential.status)}</p>{item.credential.issuedAt ? <p className="mt-1 text-sm text-slate-600">Emitida el {timestamp(item.credential.issuedAt, item.branch?.timezone)}.</p> : null}{item.credential.revokedAt ? <p className="mt-1 text-sm text-slate-600">Revocada el {timestamp(item.credential.revokedAt, item.branch?.timezone)}.</p> : null}{tab === "credencial" && (!credentialMeta || credentialMeta.employeeId !== item.employee.id || credentialMeta.loading) ? <p role="status" className="mt-4 text-sm text-slate-600">Cargando QR…</p> : null}{credentialQr?.employeeId === item.employee.id && item.credential.status === "active" ? <CredentialCardExport qrDataUrl={credentialQr.dataUrl} getActiveQrDataUrl={getActiveCredentialQrDataUrl} employeeName={`${item.employee.firstName} ${item.employee.lastName}`} employeeNumber={item.employee.number} companyName={item.company.name} className="mt-4" /> : null}{credentialMeta?.employeeId === item.employee.id && credentialMeta.message ? <p role="alert" className="mt-4 text-sm text-rose-700">{credentialMeta.message}</p> : null}{credentialMeta?.employeeId === item.employee.id && !credentialMeta.loading && !credentialQr && !credentialMeta.message && item.credential.status === "not_issued" ? <p className="mt-4 text-sm leading-6 text-slate-600">Aún no tienes una credencial QR. Solicita a la administración que la emita para tu expediente.</p> : null}{credentialMeta?.employeeId === item.employee.id && !credentialMeta.loading && !credentialQr && !credentialMeta.message && item.credential.status === "revoked" ? <p className="mt-4 text-sm leading-6 text-slate-600">Esta credencial fue revocada. Solicita a la administración una nueva.</p> : null}{credentialMeta?.employeeId === item.employee.id && !credentialMeta.loading && !credentialQr && !credentialMeta.message && item.credential.status === "active" && credentialMeta.recoverable === false ? <p className="mt-4 text-sm leading-6 text-amber-800">Esta credencial se emitió antes de habilitar su recuperación segura. Solicita a la administración que la regenere; el código anterior dejará de funcionar.</p> : null}<p className="mt-4 text-sm leading-6 text-slate-600">Mostrar el QR no registra asistencia ni solicita un PIN. El registro requiere un escáner autorizado.</p></div></section> : null}

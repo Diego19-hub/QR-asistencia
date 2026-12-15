@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { dedupeAttendanceNotifications, getAttendanceNotificationHref, isCurrentAgreementSnapshot, markAttendanceNotificationRead, presentAttendanceNotification } from "../src/lib/attendance/notification-presentation.ts";
 
 test("new proposal and accepted agreement identify the responding party", () => {
@@ -46,7 +47,11 @@ test("overtime authorization and post-work review notify the Employee without im
   const reviewed = presentAttendanceNotification({ event: "overtime_reviewed", role: "employee", responses: [], applied: false, superseded: false });
   assert.equal(reviewed.title, "Revisión de horas extra completada");
   assert.equal(reviewed.actionRequired, false);
-  assert.equal(getAttendanceNotificationHref({ employee: true, companyId: "company" }), "/mi-qr?tab=historial");
+  assert.equal(getAttendanceNotificationHref({ employee: true, companyId: "company", overtime: true }), "/mi-qr?tab=horas-extra");
+  assert.equal(getAttendanceNotificationHref({ employee: false, companyId: "company", overtime: true }), "/admin/horas-extra");
+  const route = readFileSync(new URL("../src/app/api/attendance/notifications/route.ts", import.meta.url), "utf8");
+  assert.match(route, /overtime: Boolean\(overtime\)/);
+  assert.match(route, /overtime\?\.local_work_date/);
 });
 
 test("duplicate notification payload IDs are rendered once", () => {

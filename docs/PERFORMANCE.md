@@ -127,3 +127,18 @@ En el contexto del escáner supervisor, la selección de membresía hacía dos l
 El conjunto diferido propone `get_attendance_disputes(uuid[])`: una consulta agrupada con el límite de 50 que reutiliza `private.can_read_adjustment_for_dispute` y `private.safe_attendance_dispute_proposal`. Las comprobaciones por ajuste preservarían la visibilidad; también mantiene la proyección de acuerdo QR-066.10, snapshot de evidencia, omisión de elementos no autorizados y permiso solo para `authenticated`. La página vacía retorna sin lecturas secundarias. La función y la migración permanecen aisladas, sin aplicarse.
 
 **Verificación pendiente.** Las regresiones de contrato y pgTAP del conjunto batch se conservaron para validación independiente. No existe una medida válida de milisegundos ni de plan SQL antes/después; no se usa la baseline histórica QR-034 para inferir el impacto de la vista `attendance_session_totals` actual. La migración nueva no debe aplicarse a Testing/Producción sin que pgTAP y la revisión de compatibilidad local pasen.
+
+## QR-073.28 — Carga diferida del generador QR en Employee (2026-12-14)
+
+Se midió una build de producción con `npm run build` en el mismo árbol antes y después del cambio. El método suma los archivos JavaScript únicos enumerados por `clientModules` en `.next/server/app/(employee)/mi-qr/page_client-reference-manifest.js`; gzip se calcula con `node:zlib.gzipSync`. El método mide el inventario asociado a la ruta, no los bytes confirmados por Resource Timing ni un Web Vital.
+
+| Medida de `/mi-qr` | Antes | Después | Cambio |
+|---|---:|---:|---:|
+| Chunks de ruta (raw) | 512,828 B | 489,291 B | −23,537 B (−4.6%) |
+| Chunks de ruta (gzip calculado) | 145,000 B | 135,972 B | −9,028 B (−6.2%) |
+| Chunk QRCode presente en carga inicial | 27,182 B / 10,411 B gzip | No referenciado en el manifiesto inicial | Diferido a la acción Credencial |
+| Código QRCode diferido | — | 23,573 B / 8,889 B gzip | Se solicita al abrir/generar la credencial |
+
+El nuevo `import("qrcode")` solo se ejecuta al mostrar o exportar una credencial activa. La primera acción de credencial incorpora la descarga dinámica de ese módulo; no se midió su latencia de interacción. La compilación posterior completó TypeScript, 69 páginas estáticas/prerenderizadas y trazas. Las pruebas focales de portal y credenciales se registran en `TASKS.md`.
+
+Para un `next start` local explícitamente enlazado a loopback, los dos recursos JS hasheados (chunk de página y chunk QR diferido) respondieron `200`, `Cache-Control: public, max-age=31536000, immutable`, `Content-Encoding: gzip` y `Vary: Accept-Encoding`. El build no emitió archivos woff/woff2 para probar esa vía. Es evidencia del servidor Next local, no de CDN/proxy ni de Testing. Las respuestas API Employee y credencial siguen `no-store, private` (la credencial incluye `Vary: Cookie`); no se habilitó caché privada compartida. `next.config.ts` no declara configuración propia de headers/CDN. No se ejecutó SQL ni se midió latencia remota; QR-073.26/.27 permanecen intactas.

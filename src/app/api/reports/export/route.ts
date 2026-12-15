@@ -105,7 +105,7 @@ async function handleExport(request: Request, requestId: string) {
     const exportSnapshot = authorizedOvertimeIncluded ? snapshot : withoutAuthorizedOvertime(snapshot);
     const coverageFrom = exportSnapshot.coverage?.from ?? (from || to);
     stage = "report_rows";
-    const rows = reportFromSnapshot(exportSnapshot, authorizedOvertimeIncluded);
+    const rows = format === "json" ? [] : reportFromSnapshot(exportSnapshot, authorizedOvertimeIncluded);
     stage = "attendance_permission";
     const attendancePermissionResult = await admin.scope.supabase.rpc("current_user_has_company_permission", {
       p_company_id: admin.scope.company.companyId, p_permission: "attendance.read",
@@ -118,22 +118,32 @@ async function handleExport(request: Request, requestId: string) {
     let laborWeeks: Awaited<ReturnType<typeof loadReportLaborWeeks>>["rows"] = [];
     if (attendanceStatusAvailable) {
       const directSessionIds = rows.filter((row) => row.originKind === "owner_direct").map((row) => row.sessionId);
-      const employeeWeekPairs = [...new Map(rows.map((row) => ({ employeeId: row.employeeId, weekStart: weekStartForDate(row.workDate) }))
+      const sourcePairs = format === "json"
+        ? (exportSnapshot.sessions ?? []).map(({ session, employee }) => ({ employeeId: employee.id, workDate: String(session.local_work_date ?? "") }))
+        : rows.map((row) => ({ employeeId: row.employeeId, workDate: row.workDate }));
+      const employeeWeekPairs = [...new Map(sourcePairs.map(({ employeeId, workDate }) => ({ employeeId, weekStart: weekStartForDate(workDate) }))
         .map((pair) => [`${pair.employeeId}:${pair.weekStart}`, pair])).values()];
       stage = "report_supplemental_data";
-      const [acknowledgementResult, laborResult] = await Promise.all([
-        loadOwnerDirectAcknowledgementStatuses(admin.scope.supabase, admin.scope.company.companyId, directSessionIds),
-        loadReportLaborWeeks(admin.scope.supabase, admin.scope.company.companyId, employeeNames,
-          employeeWeekPairs, authorizedOvertimeIncluded),
-      ]);
-      if (acknowledgementResult.error || directSessionIds.some((id) => !acknowledgementResult.statuses.has(id))) return apiError("attendance_acknowledgements_unavailable", "No fue posible verificar la conformidad vigente de los registros directos.", 503);
-      for (const row of rows) {
-        if (row.originKind !== "owner_direct") continue;
-        row.employeeAcknowledgementStatus = acknowledgementResult.statuses.get(row.sessionId) ?? null;
-        row.employeeAcknowledgementAvailable = true;
+      if (format === "json") {
+        const laborResult = await loadReportLaborWeeks(admin.scope.supabase, admin.scope.company.companyId,
+          employeeNames, employeeWeekPairs, authorizedOvertimeIncluded);
+        if (laborResult.error) return apiError("labor_week_report_unavailable", "No fue posible consultar la clasificación laboral semanal vigente.", 503);
+        laborWeeks = laborResult.rows;
+      } else {
+        const [acknowledgementResult, laborResult] = await Promise.all([
+          loadOwnerDirectAcknowledgementStatuses(admin.scope.supabase, admin.scope.company.companyId, directSessionIds),
+          loadReportLaborWeeks(admin.scope.supabase, admin.scope.company.companyId, employeeNames,
+            employeeWeekPairs, authorizedOvertimeIncluded),
+        ]);
+        if (acknowledgementResult.error || directSessionIds.some((id) => !acknowledgementResult.statuses.has(id))) return apiError("attendance_acknowledgements_unavailable", "No fue posible verificar la conformidad vigente de los registros directos.", 503);
+        for (const row of rows) {
+          if (row.originKind !== "owner_direct") continue;
+          row.employeeAcknowledgementStatus = acknowledgementResult.statuses.get(row.sessionId) ?? null;
+          row.employeeAcknowledgementAvailable = true;
+        }
+        if (laborResult.error) return apiError("labor_week_report_unavailable", "No fue posible consultar la clasificación laboral semanal vigente.", 503);
+        laborWeeks = laborResult.rows;
       }
-      if (laborResult.error) return apiError("labor_week_report_unavailable", "No fue posible consultar la clasificación laboral semanal vigente.", 503);
-      laborWeeks = laborResult.rows;
     } else {
       for (const row of rows) if (row.originKind === "owner_direct") row.employeeAcknowledgementAvailable = false;
     }

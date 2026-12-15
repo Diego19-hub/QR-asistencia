@@ -55,6 +55,8 @@ test("portal credential response calls the status RPC and never reads token mate
 test("portal presents a generated QR only after requesting the employee-only recovery endpoint", () => {
   const component = readFileSync(new URL("../src/components/employee/employee-portal.tsx", import.meta.url), "utf8");
   assert.match(component, /\/api\/employee\/credential\?employeeId=/);
+  assert.doesNotMatch(component, /import QRCode from ["']qrcode["']/);
+  assert.match(component, /await import\(["']qrcode["']\)/);
   assert.match(component, /QRCode\.toDataURL\(body\.token/);
   assert.match(component, /Mi credencial/);
   assert.match(component, /item\.credential\.status === "not_issued"/);
@@ -102,4 +104,35 @@ test("a deep-linked history request defers its default date to the authenticated
   assert.match(component, /if \(body\.timezone\) setScopeTimezone\(body\.timezone\)/);
   assert.match(historyRoute, /params\.get\("to"\) \|\| dateInTimeZone\(new Date\(\), scope\.timezone\)/);
   assert.match(historyRoute, /timezone: scope\.timezone/);
+});
+
+test("employee overtime portal reads only RLS-protected preauthorizations for linked tenant identities", () => {
+  const portalRoute = readFileSync(new URL("../src/app/api/employee/portal/route.ts", import.meta.url), "utf8");
+  const component = readFileSync(new URL("../src/components/employee/employee-portal.tsx", import.meta.url), "utf8");
+  assert.match(portalRoute, /section: z\.enum\(\["portal", "overtime"\]\)/);
+  assert.match(portalRoute, /if \(parsed\.data\.section === "overtime"\)/);
+  assert.match(portalRoute, /from\("overtime_pre_authorizations"\)\s*\.select\([\s\S]*?\.in\("company_id", companyIds\)\.in\("employee_id", employeeIds\)/);
+  assert.match(portalRoute, /\.limit\(1001\)/);
+  assert.match(portalRoute, /limited: \(preAuthorizations \?\? \[\]\)\.length > 1000/);
+  assert.match(portalRoute, /Cache-Control": "no-store, private", "Vary": "Cookie"/);
+  assert.match(component, /fetch\("\/api\/employee\/portal\?section=overtime"/);
+  assert.match(component, /tab !== "horas-extra"\) return/);
+  assert.match(component, /Se muestran las 1,000 autorizaciones anticipadas más recientes/);
+});
+
+test("Employee overtime separates anticipatory balances, post-work approvals and history without double-counting reviewed rows", () => {
+  const component = readFileSync(new URL("../src/components/employee/employee-portal.tsx", import.meta.url), "utf8");
+  const migration = readFileSync(new URL("../supabase/migrations/20261214180000_qr07319_overtime_pre_authorizations.sql", import.meta.url), "utf8");
+  assert.match(component, /authorization\.status === "authorized"\)\s*\.reduce\(\(sum, authorization\) => sum \+ authorization\.authorized_minutes/);
+  assert.match(component, /Autorizado después de la jornada/);
+  assert.match(component, /Anticipado pendiente de revisión/);
+  assert.match(component, /Próximas autorizaciones/);
+  assert.match(component, /Historial de autorizaciones anticipadas/);
+  assert.match(component, /Revisada después de la jornada/);
+  assert.match(component, /no se suma otra vez al anticipo/);
+  assert.match(component, /tab !== "historial" && Boolean\(payload\)/);
+  assert.match(component, /if \(tab === "horas-extra"\) setOvertimeRefreshKey/);
+  assert.match(migration, /where e\.company_id=new\.company_id and e\.id=new\.employee_id and e\.active/);
+  assert.match(migration, /m\.role='employee' and m\.active/);
+  assert.match(migration, /on conflict \(recipient_user_id,source_table,source_id,event_type\) do nothing/);
 });

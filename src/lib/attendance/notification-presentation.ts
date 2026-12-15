@@ -81,8 +81,9 @@ export function markAttendanceNotificationRead<T extends { id: string; read_at: 
 
 export function getAttendanceNotificationHref(input: {
   employee: boolean; companyId: string; adjustmentId?: string | null;
-  sessionId?: string | null; employeeId?: string; branchId?: string; localWorkDate?: string;
+  sessionId?: string | null; employeeId?: string; branchId?: string; localWorkDate?: string; overtime?: boolean;
 }) {
+  if (input.overtime) return input.employee ? "/mi-qr?tab=horas-extra" : "/admin/horas-extra";
   if (input.sessionId && input.employee) {
     const query = new URLSearchParams({ tab: "historial" });
     if (input.employeeId) query.set("employeeId", input.employeeId);

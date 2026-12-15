@@ -109,6 +109,8 @@ test("portal overview returns status only; QR material is fetched on demand from
   assert.doesNotMatch(portal, /decryptEmployeeQrToken|qrToken\s*,/);
   assert.match(employeePortal, /fetch\(`\/api\/employee\/credential\?employeeId=/);
   assert.match(employeePortal, /response\.status === 401[\s\S]*?router\.replace\(`\/login\?next=/);
+  assert.doesNotMatch(employeePortal, /import QRCode from ["']qrcode["']/);
+  assert.equal((employeePortal.match(/await import\(["']qrcode["']\)/g) ?? []).length, 2);
   assert.match(employeePortal, /QRCode\.toDataURL\(body\.token/);
   assert.match(employeePortal, /Aún no tienes una credencial QR/);
   assert.match(employeePortal, /Esta credencial fue revocada/);

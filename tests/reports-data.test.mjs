@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { fetchAllCursorPages } from "../src/lib/reports/pagination.ts";
-import { canExportReport, getExportFailureMessage, getReportView, reportFiltersMatch } from "../src/lib/reports/request-state.ts";
+import { buildReportExportParams, canExportReport, getExportFailureMessage, getReportView, reportFiltersMatch } from "../src/lib/reports/request-state.ts";
 import { loadReportLaborWeeks, reportLaborWeek, weekStartForDate } from "../src/lib/reports/labor-weeks.ts";
 
 const dataSource = await readFile(new URL("../src/lib/reports/data.ts", import.meta.url), "utf8");
@@ -47,6 +47,40 @@ test("disabled JSON dossier export explains its employee selection requirement a
   assert.match(dashboard, /id="dossier-json-help"[\s\S]*?selecciona un empleado[\s\S]*?pulsa «Consultar»/i);
   assert.match(dashboard, /aria-describedby=\{!applied\.employeeId \? "dossier-json-help" : undefined\}/);
   assert.match(dashboard, /disabled=\{exporting \|\| !exportEnabled \|\| !applied\.employeeId\}/);
+});
+
+test("ordinary employee exports preserve every filter and exclude the electronic dossier by default", () => {
+  const filters = new URLSearchParams({ companyId: "company", from: "2026-12-01", to: "2026-12-14", branchId: "branch", employeeId: "employee", status: "closed", page: "3", pageSize: "50" });
+  for (const format of ["pdf", "xlsx"]) {
+    const params = buildReportExportParams(filters, format);
+    assert.equal(params.get("format"), format);
+    assert.equal(params.get("all"), "true");
+    assert.equal(params.has("page"), false);
+    assert.equal(params.has("pageSize"), false);
+    for (const key of ["companyId", "from", "to", "branchId", "employeeId", "status"]) assert.equal(params.get(key), filters.get(key));
+    assert.equal(params.has("dossier"), false);
+  }
+  assert.equal(buildReportExportParams(filters, "pdf", true).get("dossier"), "true");
+  assert.equal(buildReportExportParams(new URLSearchParams({ format: "pdf" }), "xlsx", true).has("dossier"), false);
+  assert.equal(buildReportExportParams(new URLSearchParams({ employeeId: "" }), "pdf", true).has("dossier"), false);
+  const json = buildReportExportParams(filters, "json");
+  assert.equal(json.get("employeeId"), "employee");
+  assert.equal(json.has("dossier"), false); // JSON is an expediente by contract.
+});
+
+test("PDF and Excel expose an explicit opt-in for the full electronic dossier", () => {
+  assert.match(dashboard, /const \[includeDossierInFile, setIncludeDossierInFile\] = useState\(false\)/);
+  assert.match(dashboard, /Incluir expediente electrónico en PDF y Excel/);
+  assert.match(dashboard, /buildReportExportParams\(params, format,[\s\S]*?includeDossierInFile\)/);
+  assert.match(dashboard, /setIncludeDossierInFile\(false\)/);
+});
+
+test("JSON dossier avoids ordinary row mapping and acknowledgement reads while retaining authorized weekly indicators", () => {
+  assert.match(exportRoute, /const rows = format === "json" \? \[\] : reportFromSnapshot\(exportSnapshot, authorizedOvertimeIncluded\)/);
+  assert.match(exportRoute, /const sourcePairs = format === "json"[\s\S]*?session\.local_work_date/);
+  assert.match(exportRoute, /if \(format === "json"\) \{[\s\S]*?loadReportLaborWeeks[\s\S]*?\} else \{[\s\S]*?loadOwnerDirectAcknowledgementStatuses/);
+  assert.match(exportRoute, /if \(includeDossier && !attendanceStatusAvailable\)/);
+  assert.match(exportRoute, /format === "json" \|\| url\.searchParams\.get\("dossier"\) === "true"/);
 });
 
 test("cursor pagination returns every employee beyond 1,000 rows and verifies the final count", async () => {
@@ -235,7 +269,7 @@ test("Owner and Employee refresh current attendance projections while visible an
   assert.match(visibleRefresh, /addEventListener\("visibilitychange"/);
   assert.match(attendanceManagement, /useVisibleRefresh\(refreshAppliedProjection\)/);
   assert.match(attendanceManagement, /onApplied=\{refreshAppliedProjection\}/);
-  assert.match(employeePortal, /useVisibleRefresh\(\(\) => \{ void load\(page, undefined, true\); \}/);
+  assert.match(employeePortal, /useVisibleRefresh\(\(\) => \{\s*void load\(page, undefined, true\);\s*if \(tab === "horas-extra"\) setOvertimeRefreshKey\(\(value\) => value \+ 1\);\s*\}/);
   assert.match(employeePortal, /onApplied=\{\(\) => \{ void load\(page, undefined, true\); \}\}/);
   assert.match(employeeAdjustments, /if \(result\.applied === true\) onApplied\?\.\(\)/);
 });
