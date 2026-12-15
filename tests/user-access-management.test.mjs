@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -9,12 +10,18 @@ import {
   invitationSchema,
   membershipActionSchema,
   selectInitialMembership,
+  suggestedInvitationEmployeeId,
 } from "../src/lib/access/user-management.ts";
 
-test("invitation email is normalized and employee linking is optional", () => {
-  const parsed = invitationSchema.parse({ email: "  New.User@Example.com ", role: "employee", employeeId: "" });
+test("employee invitations require an expediente while supervisor invitations remain unlinked", () => {
+  const id = "a93815a3-a625-4bb6-8e88-f563819603eb";
+  const parsed = invitationSchema.parse({ email: "  New.User@Example.com ", role: "employee", employeeId: id });
   assert.equal(parsed.email, "new.user@example.com");
-  assert.equal(parsed.employeeId, null);
+  assert.equal(parsed.employeeId, id);
+  assert.equal(invitationSchema.safeParse({ email: "new.user@example.com", role: "employee" }).success, false);
+  assert.equal(invitationSchema.safeParse({ email: "new.user@example.com", role: "employee", employeeId: "" }).success, false);
+  assert.equal(invitationSchema.safeParse({ email: "new.user@example.com", role: "employee", employeeId: null }).success, false);
+  assert.equal(invitationSchema.safeParse({ email: "supervisor@example.com", role: "supervisor", employeeId: null }).success, true);
 });
 
 test("invitations accept only operational roles and only employees can link an expediente", () => {
@@ -24,6 +31,28 @@ test("invitations accept only operational roles and only employees can link an e
   assert.equal(invitationSchema.safeParse({ email: "bad", role: "employee" }).success, false);
   assert.equal(invitationSchema.safeParse({ email: "x@example.com", role: "owner" }).success, false);
   assert.equal(invitationSchema.safeParse({ email: "x@example.com", role: "admin" }).success, false);
+});
+
+test("an exact invitation email suggests only one matching unlinked employee expediente", () => {
+  const employees = [
+    { id: "employee-a", email: " Worker@Example.com " },
+    { id: "employee-b", email: null },
+  ];
+  assert.equal(suggestedInvitationEmployeeId(" worker@example.com ", employees), "employee-a");
+  assert.equal(suggestedInvitationEmployeeId("other@example.com", employees), "");
+  assert.equal(suggestedInvitationEmployeeId("worker@example.com", [...employees, { id: "employee-c", email: "worker@example.com" }]), "");
+  assert.equal(suggestedInvitationEmployeeId("", employees), "");
+});
+
+test("the invitation form requires an expediente and applies a unique match when the email changes", () => {
+  const component = readFileSync(new URL("../src/components/admin/user-access-management.tsx", import.meta.url), "utf8");
+  assert.match(component, /suggestedInvitationEmployeeId\(inviteEmail, employees\)/);
+  assert.match(component, /key=\{inviteEmail\.trim\(\)\.toLowerCase\(\)\}[^\n]*defaultValue=\{suggestedEmployeeId\}/);
+  assert.match(component, /name="employeeId" required/);
+  assert.match(component, /Selecciona el expediente correspondiente/);
+  assert.doesNotMatch(component, /Sin vincular: se podrá usar credencial QR física/);
+  assert.match(component, /No hay un expediente activo y disponible compatible con este correo/);
+  assert.match(component, /El vínculo se activa cuando la persona acepta con esa cuenta/);
 });
 
 test("Owner manages only non-owner operational memberships", () => {

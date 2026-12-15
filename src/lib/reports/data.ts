@@ -6,6 +6,7 @@ import { fetchAllCursorPages, REPORT_PAGE_SIZE, type CursorPage } from "@/lib/re
 import { classifyAttendanceCalendarRows } from "@/lib/attendance/mexican-labor-calendar";
 import { loadOwnerDirectAcknowledgementStatuses } from "@/lib/attendance/owner-direct-acknowledgement";
 import { loadReportLaborWeeks, weekStartForDate, type ReportLaborWeek } from "@/lib/reports/labor-weeks";
+import type { ReportDiagnostics } from "@/lib/observability/report-request-diagnostics";
 
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const uuidSchema = z.string().uuid();
@@ -95,6 +96,11 @@ export type ReportResult =
 
 const fail = (status: number, code: string, message: string): ReportResult => ({ ok: false, status, code, message });
 
+function diagnosticErrorCode(error: unknown) {
+  const code = error && typeof error === "object" && "code" in error ? (error as { code?: unknown }).code : undefined;
+  return typeof code === "string" && /^[A-Za-z0-9_-]{1,32}$/.test(code) ? code : undefined;
+}
+
 function isValidDate(value: string) {
   if (!dateSchema.safeParse(value).success) return false;
   const parsed = new Date(`${value}T00:00:00Z`);
@@ -105,24 +111,30 @@ function inclusiveDays(from: string, to: string) {
   return Math.floor((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
 }
 
-export async function loadReport(request: Request): Promise<ReportResult> {
+export async function loadReport(request: Request, diagnostics?: ReportDiagnostics): Promise<ReportResult> {
+  const scopeStartedAt = performance.now();
   const scopeResult = await resolveAdminScope(request);
+  diagnostics?.dependency("auth", "resolve_admin_scope", performance.now() - scopeStartedAt);
   if (!scopeResult.ok) return scopeResult;
   const scope = scopeResult.scope;
+  const reportPermissionStartedAt = performance.now();
   const permissionResult = await scope.supabase.rpc("current_user_has_company_permission", {
     p_company_id: scope.company.companyId,
     p_permission: "reports.read",
   });
+  diagnostics?.dependency("rpc", "reports_read_permission", performance.now() - reportPermissionStartedAt, permissionResult.error?.code);
   const reportPermission = classifyCompanyPermissionCheck(permissionResult.data, permissionResult.error);
   if (!reportPermission.allowed) {
     return reportPermission.reason === "unavailable"
       ? fail(503, "report_permission_unavailable", "No fue posible validar tus permisos para consultar reportes.")
       : fail(403, "reports_forbidden", "No tienes permiso para consultar reportes en esta empresa.");
   }
+  const overtimePermissionStartedAt = performance.now();
   const overtimePermissionResult = await scope.supabase.rpc("current_user_has_company_permission", {
     p_company_id: scope.company.companyId,
     p_permission: "overtime.manage",
   });
+  diagnostics?.dependency("rpc", "overtime_manage_permission", performance.now() - overtimePermissionStartedAt, overtimePermissionResult.error?.code);
   const overtimePermission = classifyCompanyPermissionCheck(overtimePermissionResult.data, overtimePermissionResult.error);
   if (!overtimePermission.allowed && overtimePermission.reason === "unavailable") return fail(503, "overtime_permission_unavailable", "No fue posible validar el permiso para consultar horas extra autorizadas.");
   const authorizedOvertimeIncluded = overtimePermission.allowed;
@@ -140,9 +152,12 @@ export async function loadReport(request: Request): Promise<ReportResult> {
   if (employeeId && !uuidSchema.safeParse(employeeId).success) return fail(400, "invalid_report_employee", "El empleado seleccionado no es válido.");
   const filters: ReportFilters = { from, to, branchId, employeeId, status: statusValue as ReportFilters["status"] };
 
+  const reportOptionsStartedAt = performance.now();
+  let employeeOptionQueryCount = 0;
   const [{ data: branches, error: branchError }, employeeRowsResult, periodRulesResult] = await Promise.all([
     scope.supabase.from("branches").select("id,name,timezone").eq("company_id", scope.company.companyId).order("name"),
     fetchAllCursorPages(async ({ afterId, pageSize, countOnly }) => {
+      employeeOptionQueryCount += 1;
       const options = countOnly || afterId === null ? { count: "exact" as const, head: countOnly } : undefined;
       let query = scope.supabase.from("employees").select("id,employee_number,first_name,last_name,branch_id,active", options)
         .eq("company_id", scope.company.companyId);
@@ -152,6 +167,9 @@ export async function loadReport(request: Request): Promise<ReportResult> {
     }),
     scope.supabase.from("company_pay_period_rules").select("biweekly_mode,anchor_date,interval_days").eq("company_id", scope.company.companyId).lte("effective_from", to).or(`effective_to.is.null,effective_to.gte.${to}`).order("effective_from", { ascending: false }).limit(1),
   ]);
+  diagnostics?.dependency("query", "report_options", performance.now() - reportOptionsStartedAt,
+    diagnosticErrorCode(branchError) ?? diagnosticErrorCode(employeeRowsResult.error) ?? diagnosticErrorCode(periodRulesResult.error),
+    employeeOptionQueryCount + 2, 3);
   if (branchError || employeeRowsResult.error || periodRulesResult.error) return fail(503, "report_options_failed", "No fue posible validar las sucursales, empleados y periodo de nómina.");
   const branchRows = branches ?? [];
   const employeeRows = employeeRowsResult.data;
@@ -161,6 +179,8 @@ export async function loadReport(request: Request): Promise<ReportResult> {
   if (employeeId && !employeeRows.some((item) => item.id === employeeId && (!branchId || item.branch_id === branchId))) return fail(403, "report_employee_forbidden", "El empleado no pertenece al alcance seleccionado.");
 
   const allTotals: Record<string, unknown>[] = [];
+  let attendanceQueryCount = 0;
+  const attendanceQueriesStartedAt = performance.now();
   for (let start = 0; start <= MAX_ROWS; start += 1000) {
     let query = scope.supabase.from("attendance_session_totals")
       .select("company_id,session_id,employee_id,branch_id,local_work_date,timezone,status,started_at,ended_at,scheduled_start_at,scheduled_end_at,scheduled_minutes,presence_minutes,all_break_minutes,non_work_break_minutes,effective_work_minutes,lateness_minutes,early_departure_minutes,detected_overtime_minutes,has_incomplete_breaks,pending_review,applied_resolution_id,resolution_version,resolution_applied_at,resolution_impact,effective_events,effective_breaks,origin_kind")
@@ -169,10 +189,17 @@ export async function loadReport(request: Request): Promise<ReportResult> {
     if (branchId) query = query.eq("branch_id", branchId);
     if (employeeId) query = query.eq("employee_id", employeeId);
     const { data, error } = await query;
-    if (error) return fail(503, "report_attendance_failed", "No fue posible cargar las jornadas calculadas.");
+    attendanceQueryCount += 1;
+    if (error) {
+      diagnostics?.dependency("query", "attendance_session_totals", performance.now() - attendanceQueriesStartedAt,
+        diagnosticErrorCode(error), attendanceQueryCount);
+      return fail(503, "report_attendance_failed", "No fue posible cargar las jornadas calculadas.");
+    }
     allTotals.push(...(data ?? []) as unknown as Record<string, unknown>[]);
     if (!data || data.length < 1000) break;
   }
+  diagnostics?.dependency("query", "attendance_session_totals", performance.now() - attendanceQueriesStartedAt,
+    undefined, attendanceQueryCount);
   const truncated = allTotals.length > MAX_ROWS;
   const totals = allTotals.slice(0, MAX_ROWS);
   const sessionIds = totals.map((row) => String(row.session_id));
@@ -184,18 +211,28 @@ export async function loadReport(request: Request): Promise<ReportResult> {
     laborWeeks: [], laborWeeksAvailable: true, attendanceStatusAvailable: true, payPeriodRule,
   };
 
+  const attendancePermissionStartedAt = performance.now();
   const attendancePermissionResult = await scope.supabase.rpc("current_user_has_company_permission", {
     p_company_id: scope.company.companyId, p_permission: "attendance.read",
   });
+  diagnostics?.dependency("rpc", "attendance_read_permission", performance.now() - attendancePermissionStartedAt, attendancePermissionResult.error?.code);
   const attendancePermission = classifyCompanyPermissionCheck(attendancePermissionResult.data, attendancePermissionResult.error);
   if (!attendancePermission.allowed && attendancePermission.reason === "unavailable") return fail(503, "attendance_permission_unavailable", "No fue posible validar el acceso a los detalles laborales.");
   const attendanceStatusAvailable = attendancePermission.allowed;
   const directSessionIds = [...new Set(totals.filter((total) => total.origin_kind === "owner_direct").map((total) => String(total.session_id)))];
   const acknowledgementStatuses = new Map<string, "pending" | "confirmed">();
   let laborWeeks: ReportLaborWeek[] = [];
+  let laborWeeksAvailable = false;
   if (attendanceStatusAvailable) {
+    laborWeeksAvailable = true;
     const [acknowledgementResult, laborResult] = await Promise.all([
-      loadOwnerDirectAcknowledgementStatuses(scope.supabase, scope.company.companyId, directSessionIds),
+      (async () => {
+        const startedAt = performance.now();
+        const result = await loadOwnerDirectAcknowledgementStatuses(scope.supabase, scope.company.companyId, directSessionIds);
+        diagnostics?.dependency("query", "owner_direct_acknowledgements", performance.now() - startedAt,
+          diagnosticErrorCode(result.error));
+        return result;
+      })(),
       (async () => {
         const selectedEmployees = new Set(totals.map((total) => String(total.employee_id)));
         const employeeNameById = new Map(employeeRows.filter((employee) => selectedEmployees.has(employee.id))
@@ -205,8 +242,11 @@ export async function loadReport(request: Request): Promise<ReportResult> {
           const weekStart = weekStartForDate(String(total.local_work_date));
           return [`${employeeId}:${weekStart}`, { employeeId, weekStart }];
         })).values()];
-        return loadReportLaborWeeks(scope.supabase, scope.company.companyId, employeeNameById,
+        const result = await loadReportLaborWeeks(scope.supabase, scope.company.companyId, employeeNameById,
           employeeWeekPairs, authorizedOvertimeIncluded);
+        diagnostics?.dependency("query", "attendance_labor_week_totals", result.metrics.wallDurationMs, result.metrics.errorCode,
+          result.metrics.queryCount, result.metrics.peakQueryConcurrency, result.metrics.databaseDurationMs);
+        return result;
       })(),
     ]);
     if (acknowledgementResult.error) return fail(503, "attendance_acknowledgements_unavailable", "No fue posible verificar la conformidad de los registros directos.");
@@ -215,16 +255,23 @@ export async function loadReport(request: Request): Promise<ReportResult> {
       if (!status) return fail(503, "attendance_acknowledgement_missing", "No fue posible verificar la conformidad vigente de un registro directo.");
       acknowledgementStatuses.set(sessionId, status);
     }
-    if (laborResult.error) return fail(503, "labor_week_report_unavailable", "No fue posible consultar la clasificación laboral semanal vigente.");
-    laborWeeks = laborResult.rows;
+    if (laborResult.error) {
+      laborWeeksAvailable = false;
+      diagnostics?.failed("weekly_classification", laborResult.metrics.errorCode ?? "labor_week_query_failed");
+    } else laborWeeks = laborResult.rows;
   }
 
+  const reportDetailsStartedAt = performance.now();
   const [breakResult, eventResult, authorizationResult, rulesResult] = await Promise.all([
     fetchBatched(scope, "attendance_breaks", "session_id,is_incomplete,counts_as_work,started_at,ended_at,break_rule_id", sessionIds),
     fetchBatched(scope, "attendance_events", "session_id,event_type,occurred_at", sessionIds),
     authorizedOvertimeIncluded ? fetchBatched(scope, "overtime_authorizations", "session_id,minutes,status", sessionIds) : Promise.resolve({ data: [], error: null }),
     scope.supabase.from("break_rules").select("id,name,code").eq("company_id", scope.company.companyId),
   ]);
+  diagnostics?.dependency("query", "report_detail_sources", performance.now() - reportDetailsStartedAt,
+    diagnosticErrorCode(breakResult.error) ?? diagnosticErrorCode(eventResult.error)
+      ?? diagnosticErrorCode(authorizationResult.error) ?? diagnosticErrorCode(rulesResult.error),
+    authorizedOvertimeIncluded ? 4 : 3, authorizedOvertimeIncluded ? 4 : 3);
   if (breakResult.error || eventResult.error || authorizationResult.error || rulesResult.error) return fail(503, "report_details_failed", "No fue posible cargar eventos, descansos o autorizaciones.");
   const breakRows = breakResult.data;
   const eventRows = eventResult.data;
@@ -343,7 +390,7 @@ export async function loadReport(request: Request): Promise<ReportResult> {
       byDay: [...dayMap].sort(([a], [b]) => a.localeCompare(b)).map(([date, data]) => ({ date, ...data })),
       byEmployee: [...employeeMap.values()].sort((a, b) => b.latenessMinutes - a.latenessMinutes).slice(0, 12),
       byBranch: [...branchMap.values()].sort((a, b) => a.name.localeCompare(b.name)),
-    }, laborWeeks, laborWeeksAvailable: attendanceStatusAvailable, attendanceStatusAvailable, payPeriodRule,
+    }, laborWeeks, laborWeeksAvailable, attendanceStatusAvailable, payPeriodRule,
   };
 }
 

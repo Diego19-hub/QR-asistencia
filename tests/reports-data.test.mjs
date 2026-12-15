@@ -5,11 +5,14 @@ import test from "node:test";
 import { fetchAllCursorPages } from "../src/lib/reports/pagination.ts";
 import { buildReportExportParams, canExportReport, getExportFailureMessage, getReportView, reportFiltersMatch } from "../src/lib/reports/request-state.ts";
 import { loadReportLaborWeeks, reportLaborWeek, weekStartForDate } from "../src/lib/reports/labor-weeks.ts";
+import { laborClassificationStatusLabel, laborWeeksUnavailableLabel, possibleLaborIssueLabel, reportErrorMessage, workdayClassificationLabel } from "../src/lib/reports/presentation.ts";
 
 const dataSource = await readFile(new URL("../src/lib/reports/data.ts", import.meta.url), "utf8");
 const pagination = await readFile(new URL("../src/lib/reports/pagination.ts", import.meta.url), "utf8");
 const dashboard = await readFile(new URL("../src/components/reports/reports-dashboard.tsx", import.meta.url), "utf8");
+const overtimeDashboard = await readFile(new URL("../src/components/attendance/overtime-management.tsx", import.meta.url), "utf8");
 const exportRoute = await readFile(new URL("../src/app/api/reports/export/route.ts", import.meta.url), "utf8");
+const laborRetryRoute = await readFile(new URL("../src/app/api/reports/labor-weeks/route.ts", import.meta.url), "utf8");
 const snapshotMigration = await readFile(new URL("../supabase/migrations/20261128200000_attendance_export_snapshot.sql", import.meta.url), "utf8");
 const correctionSnapshotMigration = await readFile(new URL("../supabase/migrations/20261206001000_attendance_correction_agreement_projection.sql", import.meta.url), "utf8");
 const unrecordedSnapshotMigration = await readFile(new URL("../supabase/migrations/20261206170139_attendance_correction_unrecorded_days.sql", import.meta.url), "utf8");
@@ -47,6 +50,33 @@ test("disabled JSON dossier export explains its employee selection requirement a
   assert.match(dashboard, /id="dossier-json-help"[\s\S]*?selecciona un empleado[\s\S]*?pulsa «Consultar»/i);
   assert.match(dashboard, /aria-describedby=\{!applied\.employeeId \? "dossier-json-help" : undefined\}/);
   assert.match(dashboard, /disabled=\{exporting \|\| !exportEnabled \|\| !applied\.employeeId\}/);
+});
+
+test("weekly classification codes are translated only at presentation time", () => {
+  assert.equal(laborClassificationStatusLabel("incomplete_week"), "Semana incompleta");
+  assert.equal(laborClassificationStatusLabel("unrecognized_code"), "Estado de cálculo no identificado");
+  assert.equal(workdayClassificationLabel("nocturna"), "Nocturna");
+  assert.equal(workdayClassificationLabel("unrecognized_code"), "Clasificación no disponible");
+  assert.match(possibleLaborIssueLabel("article_66_daily_four_hour_limit"), /límite diario/);
+  assert.equal(laborWeeksUnavailableLabel("query"), "La clasificación laboral semanal no está disponible temporalmente. Los datos ordinarios del reporte sí están disponibles.");
+  assert.match(reportErrorMessage("labor_week_report_unavailable", "fallback"), /clasificación laboral semanal/i);
+  assert.match(overtimeDashboard, /laborClassificationStatusLabel\(item\.legalClassificationStatus\)/);
+  assert.match(overtimeDashboard, /possibleLaborIssueLabel\(flag\)/);
+  assert.doesNotMatch(overtimeDashboard, /legalClassificationStatus\.replaceAll\("_", " "\)/);
+});
+
+test("weekly classification failure preserves ordinary report and dossier export remains fail-closed", () => {
+  assert.match(dataSource, /if \(laborResult\.error\) \{\s*laborWeeksAvailable = false;/);
+  assert.doesNotMatch(dataSource, /if \(laborResult\.error\) return fail\(503, "labor_week_report_unavailable"/);
+  assert.match(exportRoute, /if \(includeDossier\) return apiError\("labor_week_report_unavailable"/);
+  assert.match(exportRoute, /laborWeeksAvailable = false;/);
+  assert.match(dashboard, /fetch\(`\/api\/reports\/labor-weeks\?/);
+  assert.match(dashboard, /setRequestState\(\(current\) => current\?\.key === requestKey/);
+  assert.match(dashboard, /Reintentar clasificación semanal/);
+  assert.match(laborRetryRoute, /resolveAdminScope\(request\)/);
+  assert.match(laborRetryRoute, /p_permission: permission/);
+  assert.match(laborRetryRoute, /eq\("company_id", scope\.company\.companyId\)/);
+  assert.doesNotMatch(laborRetryRoute, /params\.get\("companyId"\)/);
 });
 
 test("ordinary employee exports preserve every filter and exclude the electronic dossier by default", () => {
@@ -155,9 +185,10 @@ test("authorized snapshot failures retain a sanitized RPC code and stage for dia
   const returnedMessage = exportRoute.indexOf("No fue posible crear la instantánea autorizada del reporte.", failureBranch);
   assert.ok(snapshotCall >= 0 && failureBranch > snapshotCall && returnedMessage > failureBranch);
   const diagnosticBranch = exportRoute.slice(failureBranch, returnedMessage);
-  assert.match(diagnosticBranch, /logExportFailure\("snapshot_rpc", snapshotError, requestId, format,[\s\S]*?Math\.round\(performance\.now\(\) - snapshotStartedAt\)\)/);
+  assert.match(diagnosticBranch, /logExportFailure\("snapshot_rpc", snapshotError, requestId, format,[\s\S]*?Math\.round\(performance\.now\(\) - snapshotStartedAt\), snapshotError\.code\)/);
   assert.doesNotMatch(diagnosticBranch, /snapshotError\.(message|details|hint)|snapshotError\.stack/);
-  assert.match(exportRoute, /errorCode = typeof candidate\.code === "string" && \/\^\[A-Za-z0-9_-\]\{1,20\}\$\//);
+  assert.match(exportRoute, /function safeDiagnosticCode\(value: unknown\)/);
+  assert.match(exportRoute, /logExportFailure[\s\S]*?safeDiagnosticCode\(knownErrorCode \?\? candidate\.code\)/);
   assert.doesNotMatch(exportRoute, /console\.(error|info)\([\s\S]{0,500}(?:snapshotError\.message|snapshotError\.details|snapshotError\.hint)/);
 });
 
@@ -182,7 +213,7 @@ test("report acknowledgements and labor weeks are fetched concurrently after the
   assert.match(reportSupplement, /loadOwnerDirectAcknowledgementStatuses\(scope\.supabase, scope\.company\.companyId, directSessionIds\)/);
   assert.match(reportSupplement, /loadReportLaborWeeks\(scope\.supabase, scope\.company\.companyId/);
   assert.match(exportRoute, /const \[acknowledgementResult, laborResult\] = await Promise\.all\(/);
-  assert.match(exportRoute, /stage = "report_supplemental_data"/);
+  assert.match(exportRoute, /stage = "labor_week_query"/);
 });
 
 test("report access distinguishes unavailable authorized overtime from zero and avoids querying restricted rows", () => {
@@ -214,7 +245,7 @@ test("weekly report mapping preserves legal unknowns, authorized zero, and week 
   assert.doesNotMatch(dataSource, /employeeAcknowledgementStatus[^\n]*\?\?\s*0/);
   assert.match(exportRoute, /loadReportLaborWeeks/);
   assert.match(dashboard, /Clasificación laboral semanal/);
-  assert.match(dashboard, /Pendiente de Employee/);
+  assert.match(dashboard, /Pendiente de la persona empleada/);
 });
 
 test("weekly export queries overlap with a bounded fan-out and preserve company, employee, and week scope", async () => {
@@ -261,7 +292,37 @@ test("weekly export queries overlap with a bounded fan-out and preserve company,
   assert.ok(maxActive > 1, "independent weeks are fetched concurrently");
   assert.ok(maxActive <= 4, "parallel database requests stay within the fixed bound");
   assert.equal(queryCalls.length, 4, "one query per unique week, not one query per employee-week pair");
+  assert.equal(result.metrics.queryCount, 4, "weekly classifier exposes query count for structured diagnostics");
+  assert.ok(result.metrics.databaseDurationMs >= result.metrics.maxQueryDurationMs);
+  assert.ok(result.metrics.maxQueryDurationMs >= 10);
+  assert.ok(result.metrics.wallDurationMs >= result.metrics.maxQueryDurationMs);
+  assert.equal(result.metrics.peakQueryConcurrency, maxActive);
+  assert.equal(result.metrics.errorCode, null);
   assert.ok(queryCalls.every(({ table, columns }) => table === "attendance_labor_week_totals" && !columns.includes("authorized_overtime_minutes")));
+});
+
+test("weekly classification returns a sanitized database error code and measured query duration", async () => {
+  const client = {
+    from() {
+      const query = {
+        select() { return this; },
+        eq() { return this; },
+        in() { return this; },
+        order() { return this; },
+        then(resolve) { setTimeout(() => resolve({ data: null, error: { code: "57014", message: "synthetic private query detail" } }), 12); },
+      };
+      return query;
+    },
+  };
+  const result = await loadReportLaborWeeks(client, "company-synthetic", new Map([["employee-synthetic", "Private Name"]]),
+    [{ employeeId: "employee-synthetic", weekStart: "2026-12-07" }]);
+  assert.ok(result.error instanceof Error);
+  assert.equal(result.metrics.queryCount, 1);
+  assert.equal(result.metrics.errorCode, "57014");
+  assert.ok(result.metrics.databaseDurationMs >= 10);
+  assert.ok(result.metrics.wallDurationMs >= result.metrics.maxQueryDurationMs);
+  assert.equal(JSON.stringify(result.metrics).includes("synthetic private query detail"), false);
+  assert.equal(JSON.stringify(result.metrics).includes("Private Name"), false);
 });
 
 test("Owner and Employee refresh current attendance projections while visible and on focus", () => {

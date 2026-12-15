@@ -76,8 +76,8 @@ test("XLSX export identifies Owner direct attendance separately from QR and corr
   const buffer = await createReportWorkbook("Empresa de prueba", new Date("2026-10-11T12:00:00Z"), [], [direct]);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer);
-  assert.equal(workbook.getWorksheet("Asistencias").getRow(2).getCell(6).value, "Registro directo por Owner");
-  assert.equal(workbook.getWorksheet("Asistencias").getRow(2).getCell(28).value, "Pendiente de Employee");
+  assert.equal(workbook.getWorksheet("Asistencias").getRow(2).getCell(6).value, "Registro directo por el propietario");
+  assert.equal(workbook.getWorksheet("Asistencias").getRow(2).getCell(28).value, "Pendiente de la persona empleada");
 });
 
 test("weekly labor exports preserve indeterminate legal values and disclose Owner direct acknowledgement", async () => {
@@ -100,6 +100,27 @@ test("weekly labor exports preserve indeterminate legal values and disclose Owne
   const text = extractPdfText(pdf);
   assert.match(text, /Conformidad[\s\S]*Confirmada/);
   assert.match(text, /No disponible/);
+});
+
+test("PDF and Excel disclose weekly query failure in Spanish without generating a dossier", async () => {
+  const xlsxBytes = await createReportWorkbook("Empresa", new Date("2026-10-11T12:00:00Z"), [], [sample], undefined, true, [], false, undefined, "query");
+  const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(xlsxBytes);
+  assert.match(String(workbook.getWorksheet("Clasificación semanal").getRow(2).getCell(1).value), /no está disponible temporalmente/i);
+
+  const pdfBytes = await createReportPdf("Empresa", new Date("2026-10-11T12:00:00Z"), [], [sample], undefined, true, [], false, undefined, "query");
+  assert.match(extractPdfText(pdfBytes), /clasificación laboral semanal no está disponible temporalmente/i);
+});
+
+test("labor classifications and legal issue codes are presented in Spanish in PDF and Excel", async () => {
+  const week = { employeeId: sample.employeeId, employeeName: "Persona de prueba", weekStart: "2026-10-05", weekEnd: "2026-10-11", timezone: "America/Mexico_City", effectiveWorkMinutes: 480, scheduledMinutes: 480, scheduleExcessMinutes: 0, dailyOvertimeMinutes: 0, weeklyOvertimeMinutes: 0, legalOvertimeMinutes: 0, authorizedOvertimeMinutes: 0, dailyWorkdayClassifications: ["day", "night", "mixed"], possibleNoncomplianceFlags: ["article_66_daily_four_hour_limit"], classificationStatus: "provisional_legal_classification" };
+  const xlsxBytes = await createReportWorkbook("Empresa", new Date("2026-10-11T12:00:00Z"), [], [sample], undefined, true, [week]);
+  const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(xlsxBytes);
+  const weekly = workbook.getWorksheet("Clasificación semanal");
+  assert.equal(weekly.getRow(2).getCell(12).value, "Diurna, Nocturna, Mixta");
+  assert.match(String(weekly.getRow(2).getCell(13).value), /límite diario/i);
+  assert.equal(weekly.getRow(2).getCell(14).value, "Clasificación legal provisional");
+  const pdf = await createReportPdf("Empresa", new Date("2026-10-11T12:00:00Z"), [], [sample], undefined, true, [week]);
+  assert.match(extractPdfText(pdf), /Clasificación legal provisional/);
 });
 
 test("PDF export emits complete base and snapshot documents", async () => {

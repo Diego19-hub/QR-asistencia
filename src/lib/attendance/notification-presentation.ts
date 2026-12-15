@@ -18,7 +18,7 @@ export function presentAttendanceNotification(input: {
   const hasRejection = input.responses.some((response) => response.decision === "rejected");
   let status: string;
   if (input.event === "owner_direct_recorded") status = input.role === "employee" ? "Pendiente de tu conformidad" : "Registro directo informado";
-  else if (input.event === "owner_direct_acknowledged") status = "Employee confirmó la asistencia";
+  else if (input.event === "owner_direct_acknowledged") status = "La persona empleada confirmó la asistencia";
   else if (input.event === "overtime_authorized") status = "Horas extra autorizadas por anticipado";
   else if (input.event === "overtime_reviewed") status = "Tiempo trabajado revisado";
   else if (input.event === "proposal_superseded" || input.superseded) status = "Versión sustituida";
@@ -44,8 +44,8 @@ export function presentAttendanceNotification(input: {
     agreement_rejected: "Se registró un rechazo motivado",
     correction_applied: "La corrección fue aplicada",
     proposal_superseded: "Una propuesta posterior sustituyó esta versión",
-    owner_direct_recorded: "Nueva asistencia registrada por Owner",
-    owner_direct_acknowledged: "Employee confirmó la asistencia",
+    owner_direct_recorded: "Nueva asistencia registrada por el propietario",
+    owner_direct_acknowledged: "La persona empleada confirmó la asistencia",
     overtime_authorized: "Horas extra autorizadas",
     overtime_reviewed: "Revisión de horas extra completada",
   };

@@ -245,10 +245,13 @@ test("Caddy preserves export streaming and grants camera only to this origin", a
 
 test("export telemetry records capacity signals without tenant or credential fields", async () => {
   const route = await readFile(new URL("../src/app/api/reports/export/route.ts", import.meta.url), "utf8");
-  const logEntry = route.split("console.info(JSON.stringify({")[1]?.split("}));")[0];
+  const diagnostics = await readFile(new URL("../src/lib/observability/report-request-diagnostics.ts", import.meta.url), "utf8");
+  assert.match(route, /createReportRequestDiagnostics\("GET \/api\/reports\/export"/);
+  assert.match(route, /diagnostics\.finish\(status, responseErrorCode\)/);
+  const logEntry = diagnostics.split("console.info(JSON.stringify({")[1]?.split("}));")[0];
   assert.ok(logEntry);
-  for (const field of ["requestId", "format", "status", "handlerDurationMs", "rssBytes"]) {
+  for (const field of ["requestId", "format", "status", "durationMs", "phases", "dependencies", "rssBytes"]) {
     assert.match(logEntry, new RegExp(`\\b${field}\\b`));
   }
-  assert.doesNotMatch(logEntry, /companyId|userId|cookie|authorization|pin|token|filters/i);
+  assert.doesNotMatch(logEntry, /companyId|userId|cookie|authorization|pin|token|filters|email|employee/i);
 });

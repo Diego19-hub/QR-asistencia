@@ -44,7 +44,7 @@ async function confirmationUrl(mailpitUrl: URL, email: string, appOrigin: string
   return url.toString();
 }
 
-async function createShareInvitation(page: Page, baseUrl: URL, email: string, role: "employee" | "supervisor", companyName: string) {
+async function createShareInvitation(page: Page, baseUrl: URL, email: string, role: "employee" | "supervisor", companyName: string, employeeId?: string) {
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
   expect(page.url()).toContain(baseUrl.origin);
   const navigation = page.getByRole("button", { name: "Abrir navegación" });
@@ -60,6 +60,12 @@ async function createShareInvitation(page: Page, baseUrl: URL, email: string, ro
   const inviteForm = page.getByLabel("Correo de trabajo").locator("xpath=ancestor::form");
   await inviteForm.getByLabel("Correo de trabajo").fill(email);
   await inviteForm.getByRole("combobox").selectOption(role);
+  if (role === "employee") {
+    expect(employeeId, "Employee WhatsApp invitations must identify their existing expediente").toBeTruthy();
+    const employeeSelector = inviteForm.getByLabel("Expediente a vincular");
+    await expect(employeeSelector).toHaveAttribute("required", "");
+    await expect(employeeSelector).toHaveValue(employeeId!);
+  }
   await inviteForm.getByRole("button", { name: "Enviar invitación" }).click();
   await expect(page.getByText(email, { exact: true })).toBeVisible();
   const invitationRow = page.locator("#usuarios-accesos").locator("div.flex.flex-col.gap-3.p-3").filter({ hasText: email });
@@ -243,7 +249,21 @@ async function acceptNewAccountInvitation(page: Page, shareUrl: string, email: s
   await expect(page).toHaveURL(role === "employee" ? /\/mi-qr(?:\?|$)/ : /\/scanner(?:\?|$)/);
 }
 
-async function acceptExistingAccountInvitation(page: Page, shareUrl: string, email: string, password: string, role: "employee" | "supervisor", companyId: string, companyName: string) {
+async function expectEmployeePortalLinked(page: Page, companyId: string, employeeId: string) {
+  const portal = await page.evaluate(async () => {
+    const response = await fetch("/api/employee/portal?page=1", { cache: "no-store" });
+    return { status: response.status, body: await response.json() };
+  });
+  expect(portal.status).toBe(200);
+  expect(portal.body.linked).toBe(true);
+  expect(portal.body.items.filter((item: { company?: { id?: string } }) => item.company?.id === companyId)).toHaveLength(1);
+  expect(portal.body.items).toContainEqual(expect.objectContaining({
+    company: expect.objectContaining({ id: companyId }),
+    employee: expect.objectContaining({ id: employeeId }),
+  }));
+}
+
+async function acceptExistingAccountInvitation(page: Page, shareUrl: string, email: string, password: string, role: "employee" | "supervisor", companyId: string, companyName: string, employeeId?: string) {
   await page.goto(shareUrl);
   await expect(page.getByRole("heading", { name: `Te invitaron a ${companyName}` })).toBeVisible();
   await expect(page.getByText(`Acceso asignado: ${role === "employee" ? "Empleado" : "Supervisor"}`)).toBeVisible();
@@ -264,6 +284,10 @@ async function acceptExistingAccountInvitation(page: Page, shareUrl: string, ema
     return (body.memberships ?? []).find((membership: { companyId?: string }) => membership.companyId === companyId)?.role ?? null;
   }, { companyId });
   expect(finalMembership).toBe(role);
+  if (role === "employee") {
+    expect(employeeId, "Employee invitation acceptance must resolve to the selected expediente").toBeTruthy();
+    await expectEmployeePortalLinked(page, companyId, employeeId!);
+  }
 }
 
 test("invitación WhatsApp crea una cuenta nueva de supervisor y conserva empresa/rol tras confirmar correo", async ({ browser, qr }) => {
@@ -289,20 +313,25 @@ test("invitación WhatsApp crea una cuenta nueva de supervisor y conserva empres
   } finally { await adminContext.close(); await inviteeContext.close(); }
 });
 
-test("invitación WhatsApp crea una cuenta nueva de empleado y abre su portal", async ({ browser, qr }) => {
+test("invitación WhatsApp incorpora una cuenta nueva y la vincula con el expediente Employee existente", async ({ browser, qr }, testInfo) => {
   const adminContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const inviteeContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
   await qr.guardBrowserOrigins(adminContext);
   await qr.guardBrowserOrigins(inviteeContext);
   const adminPage = await adminContext.newPage();
   const inviteePage = await inviteeContext.newPage();
-  const email = `whatsapp-new-employee-${randomUUID()}@qr-asistencia.invalid`;
+  expect(testInfo.retry).toBeLessThan(2);
+  const retryFixtures = [
+    { email: qr.fixture("WHATSAPP_NEW_EMPLOYEE_EMAIL_RETRY_0"), employeeId: qr.fixture("WHATSAPP_NEW_EMPLOYEE_TARGET_ID_RETRY_0") },
+    { email: qr.fixture("WHATSAPP_NEW_EMPLOYEE_EMAIL_RETRY_1"), employeeId: qr.fixture("WHATSAPP_NEW_EMPLOYEE_TARGET_ID_RETRY_1") },
+  ] as const;
+  const { email, employeeId } = retryFixtures[testInfo.retry];
   try {
     await qr.signIn(adminPage, qr.fixture("ADMIN_EMAIL"), qr.fixture("ADMIN_PASSWORD"));
     const companyName = qr.fixture("COMPANY_A_NAME");
-    const shareUrl = await createShareInvitation(adminPage, qr.baseUrl, email, "employee", companyName);
+    const shareUrl = await createShareInvitation(adminPage, qr.baseUrl, email, "employee", companyName, employeeId);
     await acceptNewAccountInvitation(inviteePage, shareUrl, email, "employee", companyName, qr);
-    await expect(inviteePage.getByRole("heading", { name: "Perfil de empleado no vinculado" })).toBeVisible();
+    await expectEmployeePortalLinked(inviteePage, qr.fixture("COMPANY_A_ID"), employeeId);
   } finally { await adminContext.close(); await inviteeContext.close(); }
 });
 
@@ -316,14 +345,14 @@ test("invitación WhatsApp asigna rol de empleado a una cuenta existente y respe
   const retry = testInfo.retry;
   expect(retry).toBeLessThan(2);
   const retryFixtures = [
-    { email: qr.fixture("WHATSAPP_EXISTING_EMPLOYEE_EMAIL_RETRY_0"), password: qr.fixture("WHATSAPP_EXISTING_EMPLOYEE_PASSWORD_RETRY_0") },
-    { email: qr.fixture("WHATSAPP_EXISTING_EMPLOYEE_EMAIL_RETRY_1"), password: qr.fixture("WHATSAPP_EXISTING_EMPLOYEE_PASSWORD_RETRY_1") },
+    { email: qr.fixture("WHATSAPP_EXISTING_EMPLOYEE_EMAIL_RETRY_0"), password: qr.fixture("WHATSAPP_EXISTING_EMPLOYEE_PASSWORD_RETRY_0"), employeeId: qr.fixture("WHATSAPP_EXISTING_EMPLOYEE_TARGET_ID_RETRY_0") },
+    { email: qr.fixture("WHATSAPP_EXISTING_EMPLOYEE_EMAIL_RETRY_1"), password: qr.fixture("WHATSAPP_EXISTING_EMPLOYEE_PASSWORD_RETRY_1"), employeeId: qr.fixture("WHATSAPP_EXISTING_EMPLOYEE_TARGET_ID_RETRY_1") },
   ];
-  const { email: inviteeEmail, password: inviteePassword } = retryFixtures[retry];
+  const { email: inviteeEmail, password: inviteePassword, employeeId } = retryFixtures[retry];
   try {
     await qr.signIn(adminPage, qr.fixture("ADMIN_B_EMAIL"), qr.fixture("ADMIN_B_PASSWORD"));
-    const shareUrl = await createShareInvitation(adminPage, qr.baseUrl, inviteeEmail, "employee", qr.fixture("COMPANY_B_NAME"));
-    await acceptExistingAccountInvitation(inviteePage, shareUrl, inviteeEmail, inviteePassword, "employee", qr.fixture("COMPANY_B_ID"), qr.fixture("COMPANY_B_NAME"));
+    const shareUrl = await createShareInvitation(adminPage, qr.baseUrl, inviteeEmail, "employee", qr.fixture("COMPANY_B_NAME"), employeeId);
+    await acceptExistingAccountInvitation(inviteePage, shareUrl, inviteeEmail, inviteePassword, "employee", qr.fixture("COMPANY_B_ID"), qr.fixture("COMPANY_B_NAME"), employeeId);
   } finally { await adminContext.close(); await inviteeContext.close(); }
 });
 

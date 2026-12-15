@@ -60,7 +60,7 @@ test("direct attendance is server validated, owner scoped, and version-bound wit
   assert.match(ownerView, /Conformidad pendiente/);
   assert.match(ownerView, /Employee conforme/);
   assert.match(reports, /total\.origin_kind === "owner_direct" \? "owner_direct"/);
-  assert.match(exports, /Registro directo por Owner/);
+  assert.match(exports, /Registro directo por el \$\{reportRoleLabels\.owner\}/);
   assert.doesNotMatch(ownerRoute, /from\("attendance_events"\)\.insert/);
   assert.match(previewRoute, /attendance\.record_direct/);
   assert.match(previewRoute, /loadAssignedCorrectionSchedules/);

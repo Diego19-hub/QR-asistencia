@@ -1366,6 +1366,20 @@ try {
   const otherBranchAResult = await service.from("branches").insert({ company_id: companyA, name: `HTTP Branch A2 ${randomUUID()}`, timezone: "America/Mexico_City" }).select("id").single();
   if (otherBranchAResult.error || !otherBranchAResult.data) throw new Error("failed creating second synthetic branch for branch-scope verification");
   const otherBranchA = otherBranchAResult.data.id;
+  const createInvitationEmployee = async (email, companyId = companyA) => {
+    const employeeBranchId = companyId === companyB ? branchB : branchA;
+    const employee = await service.from("employees").insert({
+      company_id: companyId,
+      branch_id: employeeBranchId,
+      employee_number: `INV-${randomBytes(4).toString("hex")}`,
+      first_name: "Expediente",
+      last_name: "Sintético",
+      email,
+      active: true,
+    }).select("id").single();
+    if (employee.error || !employee.data?.id) throw new Error("failed creating synthetic employee expediente for invitation");
+    return employee.data.id;
+  };
   const ownerA = await createHttpUser("owner-a", "owner", companyA);
   const adminA = await createHttpUser("admin-a", "owner", companyA);
   if (e2eBaseOnly) {
@@ -1405,9 +1419,26 @@ try {
     assert.equal(new Set(scenarioUserIds).size, 24, "each correction and notification transport scenario and retry uses independent synthetic Owner and Employee identities");
   }
   const whatsappExistingAccounts = e2eWhatsappInvitationFixtures ? {
-    employee: await Promise.all([0, 1].map((retry) => createHttpUser(`whatsapp-existing-employee-retry-${retry}`, "employee", companyA, { employee: true, branchId: branchA }))),
+    employee: await Promise.all([0, 1].map(async (retry) => {
+      const account = await createHttpUser(`whatsapp-existing-employee-retry-${retry}`, "employee", companyA, { employee: true, branchId: branchA });
+      const target = await service.from("employees").insert({ company_id: companyB, branch_id: branchB, employee_number: `WA-${randomBytes(4).toString("hex")}`, first_name: "Synthetic", last_name: `WhatsApp Existing ${retry}`, email: account.email, active: true }).select("id").single();
+      if (target.error || !target.data) throw new Error(`could not prepare WhatsApp Employee expediente fixture for retry ${retry}`);
+      return { ...account, invitationEmployeeId: target.data.id };
+    })),
     supervisor: await Promise.all([0, 1].map((retry) => createHttpUser(`whatsapp-existing-supervisor-retry-${retry}`, "supervisor", companyA))),
   } : null;
+  const whatsappNewEmployeeTargets = e2eWhatsappInvitationFixtures ? await Promise.all([0, 1].map(async (retry) => {
+    const email = `whatsapp-new-employee-retry-${retry}-${randomUUID()}@qr-asistencia.invalid`;
+    const target = await service.from("employees").insert({ company_id: companyA, branch_id: branchA, employee_number: `WA-${randomBytes(4).toString("hex")}`, first_name: "Synthetic", last_name: `WhatsApp New ${retry}`, email, active: true }).select("id").single();
+    if (target.error || !target.data) throw new Error(`could not prepare new WhatsApp Employee expediente fixture for retry ${retry}`);
+    return { email, employeeId: target.data.id };
+  })) : null;
+  if (whatsappNewEmployeeTargets) {
+    assert.equal(new Set(whatsappNewEmployeeTargets.map((target) => target.email)).size, 2);
+    assert.equal(new Set(whatsappNewEmployeeTargets.map((target) => target.employeeId)).size, 2);
+    assert.ok(whatsappExistingAccounts);
+    assert.equal(new Set(whatsappExistingAccounts.employee.map((account) => account.invitationEmployeeId)).size, 2);
+  }
   const multiAdmin = await createHttpUser("multi-admin", "owner", companyA, { extraMemberships: [[companyB, "owner"]] });
   const multiEmployee = await createHttpUser("multi-employee", "employee", companyA, { extraMemberships: [[companyB, "employee"]], employee: true });
 
@@ -1962,12 +1993,20 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       ...(whatsappExistingAccounts ? {
         QR005_WHATSAPP_EXISTING_EMPLOYEE_EMAIL_RETRY_0: whatsappExistingAccounts.employee[0].email,
         QR005_WHATSAPP_EXISTING_EMPLOYEE_PASSWORD_RETRY_0: whatsappExistingAccounts.employee[0].password,
+        QR005_WHATSAPP_EXISTING_EMPLOYEE_TARGET_ID_RETRY_0: whatsappExistingAccounts.employee[0].invitationEmployeeId,
         QR005_WHATSAPP_EXISTING_EMPLOYEE_EMAIL_RETRY_1: whatsappExistingAccounts.employee[1].email,
         QR005_WHATSAPP_EXISTING_EMPLOYEE_PASSWORD_RETRY_1: whatsappExistingAccounts.employee[1].password,
+        QR005_WHATSAPP_EXISTING_EMPLOYEE_TARGET_ID_RETRY_1: whatsappExistingAccounts.employee[1].invitationEmployeeId,
         QR005_WHATSAPP_EXISTING_SUPERVISOR_EMAIL_RETRY_0: whatsappExistingAccounts.supervisor[0].email,
         QR005_WHATSAPP_EXISTING_SUPERVISOR_PASSWORD_RETRY_0: whatsappExistingAccounts.supervisor[0].password,
         QR005_WHATSAPP_EXISTING_SUPERVISOR_EMAIL_RETRY_1: whatsappExistingAccounts.supervisor[1].email,
         QR005_WHATSAPP_EXISTING_SUPERVISOR_PASSWORD_RETRY_1: whatsappExistingAccounts.supervisor[1].password,
+      } : {}),
+      ...(whatsappNewEmployeeTargets ? {
+        QR005_WHATSAPP_NEW_EMPLOYEE_EMAIL_RETRY_0: whatsappNewEmployeeTargets[0].email,
+        QR005_WHATSAPP_NEW_EMPLOYEE_TARGET_ID_RETRY_0: whatsappNewEmployeeTargets[0].employeeId,
+        QR005_WHATSAPP_NEW_EMPLOYEE_EMAIL_RETRY_1: whatsappNewEmployeeTargets[1].email,
+        QR005_WHATSAPP_NEW_EMPLOYEE_TARGET_ID_RETRY_1: whatsappNewEmployeeTargets[1].employeeId,
       } : {}),
       ...(passwordRecoveryFixture ? { QR005_RECOVERY_EMAIL: passwordRecoveryFixture.email, QR005_RECOVERY_PASSWORD: passwordRecoveryFixture.password } : {}),
       ...(attendanceCorrectionsE2eOnly || attendanceNotificationMechanismsE2eOnly || attendanceCorrectionAgreementE2eOnly ? {
@@ -3188,7 +3227,8 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     process.stdout.write("PASS real Next Server Actions: tenant selection, Owner role-change denial, role-correct destination and server reauthorization\n");
 
     const raceEmail = `r1005-revocation-race-${randomUUID()}@qr-asistencia.invalid`;
-    const raceInvite = await adminA.client.rpc("create_company_user_invitation", { p_company_id: companyA, p_email: raceEmail, p_role: "employee", p_employee_id: null });
+    const raceEmployeeId = await createInvitationEmployee(raceEmail);
+    const raceInvite = await adminA.client.rpc("create_company_user_invitation", { p_company_id: companyA, p_email: raceEmail, p_role: "employee", p_employee_id: raceEmployeeId });
     verify.equal(raceInvite.error, null, "synthetic invitation is created through the authenticated administrator RPC");
     const raceRecipient = await createHttpIdentity(raceEmail);
     await actionBrowser.close();
@@ -3248,7 +3288,8 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     const setupEmail = `r1005-password-action-${randomUUID()}@qr-asistencia.invalid`;
     const setupIdentity = await createHttpIdentity(setupEmail);
     await dbPool.query("update auth.users set invited_at=clock_timestamp(), raw_app_meta_data=raw_app_meta_data-'access_setup_completed_at' where id=$1", [setupIdentity.userId]);
-    const setupInvite = await adminA.client.rpc("create_company_user_invitation", { p_company_id: companyA, p_email: setupEmail, p_role: "employee", p_employee_id: null });
+    const setupEmployeeId = await createInvitationEmployee(setupEmail);
+    const setupInvite = await adminA.client.rpc("create_company_user_invitation", { p_company_id: companyA, p_email: setupEmail, p_role: "employee", p_employee_id: setupEmployeeId });
     verify.equal(setupInvite.error, null);
     await actionBrowser.close();
     actionBrowser = await launchServerActionBrowser(appUrl);
@@ -4596,9 +4637,15 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     assert.ok([307, 308].includes(response.status), "unassigned Auth user cannot enter administration");
     assert.match(response.headers.get("location") ?? "", /no-company/);
   }
-  const employeeForInvite = await service.from("employees").insert({ company_id: companyA, branch_id: branchA, employee_number: `INV-${randomBytes(4).toString("hex")}`, first_name: "Expediente", last_name: "Autoritativo", email: inviteEmail, active: true }).select("id").single();
-  if (employeeForInvite.error || !employeeForInvite.data?.id) throw new Error("failed creating synthetic employee linked to new-account invitation");
-  response = await request(`/api/admin/access?companyId=${companyA}`, { user: adminA, method: "POST", body: { email: inviteEmail, role: "employee", employeeId: employeeForInvite.data.id } });
+  const employeeForInviteId = await createInvitationEmployee(inviteEmail);
+  const beforeMissingEmployee = await snapshot(companyA);
+  response = await request(`/api/admin/access?companyId=${companyA}`, { user: adminA, method: "POST", body: { email: `missing-id-${randomUUID()}@qr-asistencia.invalid`, role: "employee" } });
+  assert.equal(response.status, 422, "Employee invitation without an employeeId is rejected by the API");
+  assert.deepEqual(await snapshot(companyA), beforeMissingEmployee, "missing-employeeId rejection has no company side effects");
+  response = await request(`/api/admin/access?companyId=${companyA}`, { user: adminA, method: "POST", body: { email: `missing-expediente-${randomUUID()}@qr-asistencia.invalid`, role: "employee", employeeId: null } });
+  assert.equal(response.status, 422, "Employee invitation without a selected expediente is rejected by the API");
+  assert.deepEqual(await snapshot(companyA), beforeMissingEmployee, "rejected Employee invitation creates no invitation or other company side effect");
+  response = await request(`/api/admin/access?companyId=${companyA}`, { user: adminA, method: "POST", body: { email: inviteEmail, role: "employee", employeeId: employeeForInviteId } });
   assert.equal(response.status, 201, `valid invitation with local SMTP available returns HTTP 201, got ${response.status}`);
   await waitForMailpitRecipient(inviteEmail, 1);
   process.stdout.write("PASS valid local invitation returned HTTP 201 and Mailpit captured its synthetic recipient\n");
@@ -4617,7 +4664,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       const newAccountMessage = await getMailpitMessage(inviteEmail, 2);
       const newAccountUrl = extractConfirmationUrl(newAccountMessage);
       assert.equal(new URL(newAccountUrl).searchParams.get("type"), "invite", "new identity receives Supabase Auth invite confirmation");
-      invitationFlowFixtures = { inviteId: inviteBody.invitationId, inviteEmail, employeeId: employeeForInvite.data.id, newAccountUrl };
+      invitationFlowFixtures = { inviteId: inviteBody.invitationId, inviteEmail, employeeId: employeeForInviteId, newAccountUrl };
     }
     process.stdout.write("PASS local invitation resend returned HTTP 200, Mailpit captured both messages, and database state was unchanged\n");
     if (!invitationFlowOnly) {
@@ -4628,19 +4675,21 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   if (invitationFlowOnly) {
     const existingEmail = `existing-invite-${randomUUID()}@qr-asistencia.invalid`;
     const existingIdentity = await createHttpIdentity(existingEmail, { setupCompleted: false });
-    const existingInviteResponse = await request(`/api/admin/access?companyId=${companyA}`, { user: adminA, method: "POST", body: { email: existingEmail, role: "employee", employeeId: null } });
+    const existingEmployeeId = await createInvitationEmployee(existingEmail);
+    const existingInviteResponse = await request(`/api/admin/access?companyId=${companyA}`, { user: adminA, method: "POST", body: { email: existingEmail, role: "employee", employeeId: existingEmployeeId } });
     assert.equal(existingInviteResponse.status, 201, "existing Auth identity receives an invitation through the magic-link delivery path");
     const existingInviteBody = await existingInviteResponse.json();
     assert.equal(existingInviteBody.deliveryMode, "magic-link");
     const existingMessage = resendMessages.findLast((message) => Array.isArray(message.to) && message.to[0] === existingEmail);
     assert.ok(existingMessage, "existing-account magic link is captured by the loopback mail double");
-    invitationFlowFixtures.existing = { email: existingEmail, password: existingIdentity.password, userId: existingIdentity.userId, inviteId: existingInviteBody.invitationId, confirmationUrl: extractConfirmationUrl(existingMessage) };
+    invitationFlowFixtures.existing = { email: existingEmail, password: existingIdentity.password, userId: existingIdentity.userId, employeeId: existingEmployeeId, inviteId: existingInviteBody.invitationId, confirmationUrl: extractConfirmationUrl(existingMessage) };
     assert.equal(new URL(invitationFlowFixtures.existing.confirmationUrl).searchParams.get("type"), "magiclink", "existing identity receives a Supabase magic link");
 
     const failedEmail = `delivery-failure-${randomUUID()}@qr-asistencia.invalid`;
     const failedIdentity = await createHttpIdentity(failedEmail);
+    const failedEmployeeId = await createInvitationEmployee(failedEmail);
     resendFailRecipients.add(failedEmail);
-    const failedResponse = await request(`/api/admin/access?companyId=${companyA}`, { user: adminA, method: "POST", body: { email: failedEmail, role: "employee", employeeId: null } });
+    const failedResponse = await request(`/api/admin/access?companyId=${companyA}`, { user: adminA, method: "POST", body: { email: failedEmail, role: "employee", employeeId: failedEmployeeId } });
     assert.equal(failedResponse.status, 502, "mail-provider failure is reported as delivery failure");
     assert.match((await failedResponse.json()).message, /no se entregó el correo/i, "delivery failure message does not claim the invitee can sign in");
     const failedInvitationResult = await dbPool.query("select id,status from public.company_user_invitations where company_id=$1 and email=$2", [companyA, failedEmail]);
@@ -4723,12 +4772,13 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       u.raw_user_meta_data->>'full_name' full_name,
       u.raw_app_meta_data->>'access_setup_completed_at' marker,
       (select count(*)::int from public.company_memberships m where m.company_id=i.company_id and m.user_id=u.id and m.active) memberships,
+      (select count(*)::int from public.employees e where e.company_id=i.company_id and e.auth_user_id=u.id and e.id=$2) employee_links,
       (select count(*)::int from public.audit_log a where a.company_id=i.company_id and a.entity_id=i.id and a.action='USER_INVITATION_ACCEPTED') accept_audits
-      from public.company_user_invitations i join auth.users u on lower(u.email)=lower(i.email) where i.id=$1`, [existingFlow.inviteId]);
+      from public.company_user_invitations i join auth.users u on lower(u.email)=lower(i.email) where i.id=$1`, [existingFlow.inviteId, existingFlow.employeeId]);
     assert.equal(acceptedExisting.rows[0]?.status, "accepted", "existing account magic link leads to successful one-time invitation acceptance");
     assert.equal(acceptedExisting.rows[0]?.full_name, "Cuenta Existente Sintética", "existing account name is stored in presentation user metadata");
     assert.ok(acceptedExisting.rows[0]?.marker, "existing account receives the server-owned setup marker only after password action");
-    assert.deepEqual([acceptedExisting.rows[0]?.memberships, acceptedExisting.rows[0]?.accept_audits], [1, 1], "existing-account acceptance creates one membership and one audit event");
+    assert.deepEqual([acceptedExisting.rows[0]?.memberships, acceptedExisting.rows[0]?.employee_links, acceptedExisting.rows[0]?.accept_audits], [1, 1, 1], "existing-account acceptance creates one membership, links only the selected expediente, and writes one audit event");
     process.stdout.write("PASS existing account: local magic link, password/name setup, authenticated acceptance and one membership/audit\n");
 
     await actionBrowser.clickButtonText("Cerrar sesión");
@@ -4749,7 +4799,8 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     await actionBrowser.waitForPath("/login");
     const unconfirmedEmail = `unconfirmed-setup-${randomUUID()}@qr-asistencia.invalid`;
     const unconfirmedIdentity = await createHttpIdentity(unconfirmedEmail, { setupCompleted: false });
-    const unconfirmedInvitation = await adminA.client.rpc("create_company_user_invitation", { p_company_id: companyA, p_email: unconfirmedEmail, p_role: "employee", p_employee_id: null });
+    const unconfirmedEmployeeId = await createInvitationEmployee(unconfirmedEmail);
+    const unconfirmedInvitation = await adminA.client.rpc("create_company_user_invitation", { p_company_id: companyA, p_email: unconfirmedEmail, p_role: "employee", p_employee_id: unconfirmedEmployeeId });
     assert.equal(unconfirmedInvitation.error, null, "synthetic admin creates invite for unconfirmed-email scenario");
     await actionBrowser.navigate("/login");
     await actionBrowser.runForm("form", { email: unconfirmedEmail, password: unconfirmedIdentity.password });
@@ -4770,7 +4821,8 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
 
   const createPendingInvite = async (email, companyId = companyA, role = "employee") => {
     const manager = companyId === companyB ? adminB : adminA;
-    const created = await manager.client.rpc("create_company_user_invitation", { p_company_id: companyId, p_email: email, p_role: role, p_employee_id: null });
+    const employeeId = role === "employee" ? await createInvitationEmployee(email, companyId) : null;
+    const created = await manager.client.rpc("create_company_user_invitation", { p_company_id: companyId, p_email: email, p_role: role, p_employee_id: employeeId });
     if (created.error || !created.data) throw new Error("failed creating synthetic invitation for share-link coverage");
     return created.data;
   };
@@ -5283,7 +5335,8 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   // Exercise invitation RPC lifecycle and existing-account compatibility with
   // genuine local Auth JWTs, including recipient, expiry, revocation and replay.
   const lifecycleEmail = `lifecycle-${randomUUID()}@qr-asistencia.invalid`;
-  const createdInvite = await adminA.client.rpc("create_company_user_invitation", { p_company_id: companyA, p_email: lifecycleEmail, p_role: "employee", p_employee_id: null });
+  const lifecycleEmployeeId = await createInvitationEmployee(lifecycleEmail);
+  const createdInvite = await adminA.client.rpc("create_company_user_invitation", { p_company_id: companyA, p_email: lifecycleEmail, p_role: "employee", p_employee_id: lifecycleEmployeeId });
   assert.ok(!createdInvite.error && createdInvite.data);
   const matchingClient = await createAuthOnly(lifecycleEmail);
   const matchingIdentity = await matchingClient.auth.getUser(); assert.ok(matchingIdentity.data.user);
@@ -5294,13 +5347,15 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   const replay = await matchingClient.rpc("accept_company_user_invitation", { p_invitation_id: createdInvite.data }); assert.equal(replay.error?.code, "P0002");
   const auditAcceptance = await dbPool.query("select count(*)::int n from public.audit_log where company_id=$1 and entity_id=$2 and action='USER_INVITATION_ACCEPTED'", [companyA, createdInvite.data]); assert.equal(auditAcceptance.rows[0].n, 1);
   const expiredEmail = `expired-${randomUUID()}@qr-asistencia.invalid`;
-  const expiredInvite = await adminA.client.rpc("create_company_user_invitation", { p_company_id: companyA, p_email: expiredEmail, p_role: "employee", p_employee_id: null }); assert.ok(!expiredInvite.error && expiredInvite.data);
+  const expiredEmployeeId = await createInvitationEmployee(expiredEmail);
+  const expiredInvite = await adminA.client.rpc("create_company_user_invitation", { p_company_id: companyA, p_email: expiredEmail, p_role: "employee", p_employee_id: expiredEmployeeId }); assert.ok(!expiredInvite.error && expiredInvite.data);
   await dbPool.query("update public.company_user_invitations set expires_at=clock_timestamp()-interval '1 minute' where id=$1", [expiredInvite.data]);
   const expiredClient = await createAuthOnly(expiredEmail);
   const expiredAttempt = await expiredClient.rpc("accept_company_user_invitation", { p_invitation_id: expiredInvite.data }); assert.equal(expiredAttempt.error?.code, "P0002");
   const expiredIdentity = await expiredClient.auth.getUser(); assert.equal(Number((await dbPool.query("select count(*) n from public.company_memberships where company_id=$1 and user_id=$2", [companyA, expiredIdentity.data.user.id])).rows[0].n), 0);
   const revokedEmail = `revoked-${randomUUID()}@qr-asistencia.invalid`;
-  const revokedInvite = await adminA.client.rpc("create_company_user_invitation", { p_company_id: companyA, p_email: revokedEmail, p_role: "employee", p_employee_id: null }); assert.ok(!revokedInvite.error && revokedInvite.data);
+  const revokedEmployeeId = await createInvitationEmployee(revokedEmail);
+  const revokedInvite = await adminA.client.rpc("create_company_user_invitation", { p_company_id: companyA, p_email: revokedEmail, p_role: "employee", p_employee_id: revokedEmployeeId }); assert.ok(!revokedInvite.error && revokedInvite.data);
   const revokeResult = await adminA.client.rpc("revoke_company_user_invitation", { p_company_id: companyA, p_invitation_id: revokedInvite.data }); assert.equal(revokeResult.data, true);
   const revokedClient = await createAuthOnly(revokedEmail);
   const revokedAttempt = await revokedClient.rpc("accept_company_user_invitation", { p_invitation_id: revokedInvite.data }); assert.equal(revokedAttempt.error?.code, "P0002");

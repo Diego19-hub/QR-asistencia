@@ -26,6 +26,14 @@ export function weekStartForDate(value: string) {
 
 type RawLaborWeek = Record<string, unknown> & { employee_id: string; week_start: string; week_end: string };
 const QUERY_CONCURRENCY = 4;
+type LaborWeekQueryMetrics = { queryCount: number; wallDurationMs: number; databaseDurationMs: number; maxQueryDurationMs: number; peakQueryConcurrency: number; errorCode: string | null };
+
+function safeErrorCode(error: unknown) {
+  const code = error && typeof error === "object" && "code" in error ? (error as { code?: unknown }).code : null;
+  if (typeof code !== "string") return null;
+  if (/^(?:[A-Z0-9]{5}|PGRST[0-9]{3})$/.test(code)) return code;
+  return code.length <= 48 && /^[a-z][a-z0-9]*(?:_[a-z0-9]+){1,5}$/.test(code) ? code : null;
+}
 
 export function reportLaborWeek(row: RawLaborWeek, employeeName: string): ReportLaborWeek {
   return {
@@ -66,6 +74,7 @@ export async function loadReportLaborWeeks(
     employeesByWeek.set(pair.weekStart, employees);
   }
   const rows: RawLaborWeek[] = [];
+  const metrics: LaborWeekQueryMetrics = { queryCount: 0, wallDurationMs: 0, databaseDurationMs: 0, maxQueryDurationMs: 0, peakQueryConcurrency: 0, errorCode: null };
   const columns = "employee_id,week_start,week_end,timezone,effective_work_minutes,scheduled_minutes,schedule_excess_minutes,daily_overtime_minutes,weekly_overtime_minutes,legal_overtime_minutes,daily_workday_classifications,possible_noncompliance_flags,classification_status"
     + (authorizedOvertimeIncluded ? ",authorized_overtime_minutes" : "");
   const queries = [...employeesByWeek].flatMap(([weekStart, employeeSet]) => {
@@ -78,33 +87,57 @@ export async function loadReportLaborWeeks(
   });
   let nextQuery = 0;
   let queryError: Error | null = null;
+  let activeQueries = 0;
+  const loadStartedAt = performance.now();
   const workers = Array.from({ length: Math.min(QUERY_CONCURRENCY, queries.length) }, async () => {
     while (nextQuery < queries.length && !queryError) {
       const query = queries[nextQuery++];
       const { weekStart, employeeIds } = query;
-      const { data, error } = await supabase.from("attendance_labor_week_totals")
-        .select(columns)
-        .eq("company_id", companyId).in("employee_id", employeeIds)
-        .eq("week_start", weekStart)
-        .order("employee_id", { ascending: true });
+      const queryStartedAt = performance.now();
+      activeQueries += 1;
+      metrics.peakQueryConcurrency = Math.max(metrics.peakQueryConcurrency, activeQueries);
+      let data: unknown[] | null;
+      let error: unknown;
+      try {
+        const result = await supabase.from("attendance_labor_week_totals")
+          .select(columns)
+          .eq("company_id", companyId).in("employee_id", employeeIds)
+          .eq("week_start", weekStart)
+          .order("employee_id", { ascending: true });
+        data = result.data as unknown[] | null;
+        error = result.error;
+      } catch (caught) {
+        error = caught;
+        data = null;
+      } finally {
+        activeQueries -= 1;
+        const queryDurationMs = Math.round(performance.now() - queryStartedAt);
+        metrics.queryCount += 1;
+        metrics.databaseDurationMs += queryDurationMs;
+        metrics.maxQueryDurationMs = Math.max(metrics.maxQueryDurationMs, queryDurationMs);
+      }
       if (error) {
-        queryError = error;
+        queryError = error instanceof Error ? error : new Error("Weekly labor query failed.");
+        metrics.errorCode = safeErrorCode(error);
         return;
       }
       const page = (data ?? []) as unknown as RawLaborWeek[];
       if (page.length > employeeIds.length || page.some((row) => row.week_start !== weekStart || !employeeIds.includes(row.employee_id))) {
         queryError = new Error("Weekly labor report returned duplicate or out-of-scope rows.");
+        metrics.errorCode = "labor_rows_out_of_scope";
         return;
       }
       rows.push(...page);
       if (rows.length > 5_001) {
         queryError = new Error("Weekly labor report exceeds its bounded result size.");
+        metrics.errorCode = "labor_report_too_large";
         return;
       }
     }
   });
   await Promise.all(workers);
-  if (queryError) return { rows: [], error: queryError };
+  metrics.wallDurationMs = Math.round(performance.now() - loadStartedAt);
+  if (queryError) return { rows: [], error: queryError, metrics };
   const pairOrder = new Map([...requestedPairs].map((pair, index) => [pair, index]));
   rows.sort((left, right) => (pairOrder.get(`${left.employee_id}:${left.week_start}`) ?? 0)
     - (pairOrder.get(`${right.employee_id}:${right.week_start}`) ?? 0));
@@ -116,9 +149,9 @@ export async function loadReportLaborWeeks(
   });
   const returnedPairs = new Set(mapped.map((row) => `${row.employeeId}:${row.weekStart}`));
   if (returnedPairs.size !== mapped.length || [...requestedPairs].some((pair) => !returnedPairs.has(pair))) {
-    return { rows: [], error: new Error("Weekly labor report is missing a selected employee week.") };
+    return { rows: [], error: new Error("Weekly labor report is missing a selected employee week."), metrics: { ...metrics, errorCode: "labor_week_missing" } };
   }
-  return { rows: mapped, error: null };
+  return { rows: mapped, error: null, metrics };
 }
 
 function numberOrNull(value: unknown) {

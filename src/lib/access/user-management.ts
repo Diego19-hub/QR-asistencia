@@ -23,10 +23,20 @@ export const invitationSchema = z.object({
   role: managedRoleSchema,
   employeeId: optionalEmployeeId,
 }).strict().superRefine((value, context) => {
+  if (value.role === "employee" && !value.employeeId) {
+    context.addIssue({ code: "custom", path: ["employeeId"], message: "Selecciona el expediente del empleado antes de enviar la invitación." });
+  }
   if (value.role !== "employee" && value.employeeId) {
     context.addIssue({ code: "custom", path: ["employeeId"], message: "Solo una invitación de empleado puede vincular un expediente." });
   }
 });
+
+export function suggestedInvitationEmployeeId(email: string, employees: Array<{ id: string; email: string | null }>) {
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!normalizedEmail) return "";
+  const matches = employees.filter((employee) => employee.email?.trim().toLowerCase() === normalizedEmail);
+  return matches.length === 1 ? matches[0].id : "";
+}
 
 export const membershipActionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("change-role"), membershipId: z.string().uuid(), role: managedRoleSchema }).strict(),

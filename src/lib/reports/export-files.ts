@@ -4,10 +4,11 @@ import type { ReportRow } from "./data";
 import type { AttendanceExportSnapshot } from "./snapshot";
 import type { ReportLaborWeek } from "./labor-weeks";
 import type { EmployeeAttendanceDossier } from "./employee-dossier";
+import { laborClassificationStatusLabel, laborWeeksUnavailableLabel, possibleLaborIssueLabel, reportRecordCodeLabel, reportRoleLabels, workdayClassificationLabel } from "./presentation.ts";
 
 const COLORS = { navy: "14264A", blue: "2563EB", pale: "F1F5F9", stripe: "F7F9FC", border: "D7DFEA", text: "243247", muted: "64748B", white: "FFFFFF" };
 
-export async function createReportWorkbook(company: string, generatedAt: Date, filters: string[], rows: ReportRow[], snapshot?: AttendanceExportSnapshot, authorizedOvertimeIncluded = true, laborWeeks: ReportLaborWeek[] = [], laborWeeksAvailable = true, dossier?: EmployeeAttendanceDossier) {
+export async function createReportWorkbook(company: string, generatedAt: Date, filters: string[], rows: ReportRow[], snapshot?: AttendanceExportSnapshot, authorizedOvertimeIncluded = true, laborWeeks: ReportLaborWeek[] = [], laborWeeksAvailable = true, dossier?: EmployeeAttendanceDossier, laborWeeksUnavailableReason: "permission" | "query" = "permission") {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "QR-asistencia";
   workbook.created = generatedAt;
@@ -86,20 +87,20 @@ export async function createReportWorkbook(company: string, generatedAt: Date, f
 
   const detail = workbook.addWorksheet("Asistencias", { views: [{ state: "frozen", ySplit: 1 }], properties: { tabColor: { argb: "FF64748B" } } });
   const detailColumns: Partial<ExcelJS.Column>[] = [
-    { header: "Empleado", key: "employee", width: 34 }, { header: "Número", key: "number", width: 16 }, { header: "Estado actual", key: "employeeActive", width: 21 }, { header: "Sucursal", key: "branch", width: 30 },
+    { header: "Persona empleada", key: "employee", width: 34 }, { header: "Número", key: "number", width: 16 }, { header: "Estado actual", key: "employeeActive", width: 21 }, { header: "Sucursal", key: "branch", width: 30 },
     { header: "Fecha laboral", key: "date", width: 15 }, { header: "Origen de jornada", key: "origin", width: 36 }, { header: "Horario programado", key: "schedule", width: 30 },
     { header: "Entrada", key: "in", width: 23 }, { header: "Inicio comida", key: "mealStart", width: 23 }, { header: "Fin comida", key: "mealEnd", width: 23 }, { header: "Salida", key: "out", width: 23 },
     { header: "Presencia (min)", key: "presence", width: 17 }, { header: "Presencia (h:mm)", key: "presenceHours", width: 17 },
     { header: "Descanso computable (min)", key: "paid", width: 22 }, { header: "Computable (h:mm)", key: "paidHours", width: 18 },
     { header: "Descanso no computable (min)", key: "unpaid", width: 25 }, { header: "No computable (h:mm)", key: "unpaidHours", width: 19 },
     { header: "Efectivo (min)", key: "effective", width: 17 }, { header: "Efectivo (h:mm)", key: "effectiveHours", width: 17 }, { header: "Retardo (min)", key: "late", width: 16 }, { header: "Salida anticipada (min)", key: "early", width: 22 },
-    { header: "Excedente detectado (min)", key: "detected", width: 23 }, { header: "Autorizado (min)", key: "approved", width: 18 }, { header: "Corrección aplicada", key: "correction", width: 22 }, { header: "Estado", key: "status", width: 16 }, { header: "Incidencias", key: "incidents", width: 42 }, { header: "Calendario laboral", key: "legalCalendar", width: 48 }, { header: "Conformidad Employee", key: "acknowledgement", width: 26 },
+    { header: "Excedente detectado (min)", key: "detected", width: 23 }, { header: "Autorizado (min)", key: "approved", width: 18 }, { header: "Corrección aplicada", key: "correction", width: 22 }, { header: "Estado", key: "status", width: 16 }, { header: "Incidencias", key: "incidents", width: 42 }, { header: "Calendario laboral", key: "legalCalendar", width: 48 }, { header: "Conformidad de la persona empleada", key: "acknowledgement", width: 34 },
   ];
   for (const [index, segment] of splitRows(rows, 500).entries()) {
     const sheet = index === 0 ? detail : workbook.addWorksheet(`Asistencias ${index + 1}`, { views: [{ state: "frozen", ySplit: 1 }] });
     sheet.columns = detailColumns;
     for (const row of segment) {
-      sheet.addRow({ employee: safeText(row.employeeName), number: safeText(row.employeeNumber), employeeActive: row.employeeActive === undefined ? "No disponible" : row.employeeActive ? "Activo actualmente" : "Inactivo actualmente", branch: safeText(row.branchName), date: excelDate(row.workDate), origin: row.originKind === "agreed_correction" ? "Jornada incorporada por acuerdo · sin evidencia QR" : row.originKind === "owner_direct" ? "Registro directo por Owner" : "Registro original por escaneo QR",
+      sheet.addRow({ employee: safeText(row.employeeName), number: safeText(row.employeeNumber), employeeActive: row.employeeActive === undefined ? "No disponible" : row.employeeActive ? "Activo actualmente" : "Inactivo actualmente", branch: safeText(row.branchName), date: excelDate(row.workDate), origin: row.originKind === "agreed_correction" ? "Jornada incorporada por acuerdo · sin evidencia QR" : row.originKind === "owner_direct" ? `Registro directo por el ${reportRoleLabels.owner}` : "Registro original por escaneo QR",
         schedule: row.scheduledMinutes === null ? "Sin horario histórico" : `${time(row.scheduledStartAt, row.timezone)}–${time(row.scheduledEndAt, row.timezone)} (${row.scheduledMinutes} min)`,
         in: dateTime(row.clockIn, row.timezone), mealStart: dateTime(row.mealStart, row.timezone), mealEnd: dateTime(row.mealEnd, row.timezone), out: dateTime(row.clockOut, row.timezone),
         presence: row.presenceMinutes, presenceHours: row.presenceMinutes / 1440, paid: row.paidBreakMinutes, paidHours: row.paidBreakMinutes / 1440, unpaid: row.unpaidBreakMinutes, unpaidHours: row.unpaidBreakMinutes / 1440,
@@ -107,7 +108,7 @@ export async function createReportWorkbook(company: string, generatedAt: Date, f
         correction: row.correctionApplied ? `Aplicada · v${row.resolutionVersion ?? "?"}` : "Sin aplicar",
         status: row.pendingReview ? "Pendiente de revisión" : row.incomplete ? (row.status === "open" ? "En curso" : "Incompleta") : row.unscheduled ? "Sin horario" : "Cerrada", incidents: safeText(row.incidents.join(", ")),
         legalCalendar: safeText([row.legalCalendar.mandatoryRestDay, row.legalCalendar.sundayAttendanceRegistered ? "Registro dominical; no se calcula prima" : null, row.legalCalendar.weeklyRestReview === "possible_consecutive_seven_workdays" ? "Revisar posible descanso insuficiente: registros en siete fechas consecutivas" : null, row.legalCalendar.scheduleReference === "unavailable" ? "Horario histórico no disponible" : null].filter(Boolean).join(" · ") || "Sin señal legal en los registros disponibles"),
-        acknowledgement: row.originKind !== "owner_direct" ? "No aplica" : row.employeeAcknowledgementAvailable === false ? "No disponible" : row.employeeAcknowledgementStatus === "confirmed" ? "Confirmada" : row.employeeAcknowledgementStatus === "pending" ? "Pendiente de Employee" : "No disponible" });
+        acknowledgement: row.originKind !== "owner_direct" ? "No aplica" : row.employeeAcknowledgementAvailable === false ? "No disponible" : row.employeeAcknowledgementStatus === "confirmed" ? "Confirmada" : row.employeeAcknowledgementStatus === "pending" ? `Pendiente de la ${reportRoleLabels.employee}` : "No disponible" });
     }
     styleDataSheet(sheet, COLORS.navy, COLORS.blue);
     sheet.autoFilter = { from: "A1", to: `${columnLetter(detailColumns.length)}${sheet.rowCount}` };
@@ -128,13 +129,13 @@ export async function createReportWorkbook(company: string, generatedAt: Date, f
     { header: "Extra diaria legal (min)", width: 25 }, { header: "Extra semanal legal (min)", width: 27 }, { header: "Extra legal (min)", width: 20 },
     { header: "Extra autorizada (min)", width: 24 }, { header: "Clasificación diaria", width: 38 }, { header: "Alertas posibles", width: 40 }, { header: "Estado de cálculo", width: 27 },
   ];
-  if (!laborWeeksAvailable) laborWeekSheet.addRow(["Clasificación laboral semanal: No disponible por permisos"]);
+  if (!laborWeeksAvailable) laborWeekSheet.addRow([laborWeeksUnavailableLabel(laborWeeksUnavailableReason)]);
   else for (const week of laborWeeks) laborWeekSheet.addRow([
     safeText(week.employeeName), excelDate(week.weekStart), excelDate(week.weekEnd), week.timezone ?? "No disponible",
     week.effectiveWorkMinutes ?? "No disponible", week.scheduledMinutes ?? "No disponible", week.scheduleExcessMinutes ?? "No disponible",
     week.dailyOvertimeMinutes ?? "No disponible", week.weeklyOvertimeMinutes ?? "No disponible", week.legalOvertimeMinutes ?? "No disponible",
-    week.authorizedOvertimeMinutes ?? "No disponible", safeText(week.dailyWorkdayClassifications.join(", ") || "No disponible"),
-    safeText(week.possibleNoncomplianceFlags?.join(", ") || "No disponible"), safeText(week.classificationStatus),
+    week.authorizedOvertimeMinutes ?? "No disponible", safeText(week.dailyWorkdayClassifications.map(workdayClassificationLabel).join(", ") || "No disponible"),
+    safeText(week.possibleNoncomplianceFlags?.map(possibleLaborIssueLabel).join(", ") || "No disponible"), safeText(laborClassificationStatusLabel(week.classificationStatus)),
   ]);
   styleDataSheet(laborWeekSheet, COLORS.navy, COLORS.blue);
   if (laborWeekSheet.rowCount > 1) laborWeekSheet.autoFilter = `A1:N${laborWeekSheet.rowCount}`;
@@ -191,14 +192,14 @@ export async function createReportWorkbook(company: string, generatedAt: Date, f
     for (const [index, segment] of splitRows(rawEvents, 500).entries()) {
       const movements = workbook.addWorksheet(index === 0 ? "Movimientos originales" : `Movimientos ${index + 1}`, { views: [{ state: "frozen", ySplit: 1 }] });
       movements.columns = [{ header: "Jornada", width: 40 }, { header: "Secuencia", width: 14 }, { header: "Movimiento", width: 24 }, { header: "Fecha y hora original", width: 26 }];
-      for (const event of segment) movements.addRow([safeText(event.session_id), event.sequence_no, safeText(event.event_type), event.occurred_at]);
+      for (const event of segment) movements.addRow([safeText(event.session_id), event.sequence_no, reportRecordCodeLabel(event.event_type), event.occurred_at]);
       styleDataSheet(movements, COLORS.navy, COLORS.blue); if (movements.rowCount > 1) movements.autoFilter = `A1:D${movements.rowCount}`;
       for (const row of movements.getRows(2, Math.max(0, movements.rowCount - 1)) ?? []) { row.getCell(4).numFmt = "dd/mm/yyyy hh:mm:ss"; row.height = 22; }
       configurePrint(movements, "landscape", "1:1");
     }
     const exceptionSheet = workbook.addWorksheet("Excepciones", { views: [{ state: "frozen", ySplit: 1 }] });
     exceptionSheet.columns = [{ header: "Tipo", width: 28 }, { header: "Estado", width: 20 }, { header: "Desde", width: 16 }, { header: "Hasta", width: 16 }, { header: "Referencia", width: 28 }];
-    for (const item of snapshot.exceptions ?? []) exceptionSheet.addRow([safeText(item.exception_type), safeText(item.status), excelDate(item.starts_on), excelDate(item.ends_on), safeText(item.reference_code ?? "")]);
+    for (const item of snapshot.exceptions ?? []) exceptionSheet.addRow([reportRecordCodeLabel(item.exception_type), reportRecordCodeLabel(item.status), excelDate(item.starts_on), excelDate(item.ends_on), safeText(item.reference_code ?? "")]);
     styleDataSheet(exceptionSheet, COLORS.navy, COLORS.blue); if (exceptionSheet.rowCount > 1) exceptionSheet.autoFilter = `A1:E${exceptionSheet.rowCount}`;
     for (const row of exceptionSheet.getRows(2, Math.max(0, exceptionSheet.rowCount - 1)) ?? []) { row.getCell(3).numFmt = "dd/mm/yyyy"; row.getCell(4).numFmt = "dd/mm/yyyy"; row.height = 25; }
     configurePrint(exceptionSheet, "landscape", "1:1");
@@ -309,7 +310,7 @@ function configurePrint(sheet: ExcelJS.Worksheet, orientation: "landscape" | "po
   sheet.headerFooter.oddFooter = "QR-asistencia · &A · Página &P de &N";
 }
 
-export async function createReportPdf(company: string, generatedAt: Date, filters: string[], rows: ReportRow[], snapshot?: AttendanceExportSnapshot, authorizedOvertimeIncluded = true, laborWeeks: ReportLaborWeek[] = [], laborWeeksAvailable = true, dossier?: EmployeeAttendanceDossier) {
+export async function createReportPdf(company: string, generatedAt: Date, filters: string[], rows: ReportRow[], snapshot?: AttendanceExportSnapshot, authorizedOvertimeIncluded = true, laborWeeks: ReportLaborWeek[] = [], laborWeeksAvailable = true, dossier?: EmployeeAttendanceDossier, laborWeeksUnavailableReason: "permission" | "query" = "permission") {
   const doc = new PDFDocument({ size: "LETTER", layout: "landscape", margins: { top: 30, bottom: 36, left: 30, right: 30 }, bufferPages: true, info: { Title: `Reporte de asistencia - ${company}`, Author: "QR-asistencia", Subject: "Jornadas laborales" } });
   const chunks: Buffer[] = [];
   const complete = new Promise<Buffer>((resolve, reject) => { doc.on("data", (chunk: Buffer) => chunks.push(chunk)); doc.on("end", () => resolve(Buffer.concat(chunks))); doc.on("error", reject); });
@@ -328,7 +329,7 @@ export async function createReportPdf(company: string, generatedAt: Date, filter
   const employeeRows = buildEmployeeSummary(rows);
   drawSection(doc, "Resumen por empleado", left, width, bottom);
   drawTable(doc, left, width, bottom, [
-    { title: "Empleado", width: 190, value: (item: EmployeeSummary) => item.name }, { title: "Número", width: 70, value: (item: EmployeeSummary) => item.number },
+    { title: "Persona empleada", width: 190, value: (item: EmployeeSummary) => item.name }, { title: "Número", width: 70, value: (item: EmployeeSummary) => item.number },
     { title: "Jornadas", width: 48, value: (item: EmployeeSummary) => String(item.sessions) }, { title: "Presencia", width: 74, value: (item: EmployeeSummary) => human(item.presence) },
     { title: "Efectivo confirmado", width: 74, value: (item: EmployeeSummary) => human(item.effective) }, { title: "Descansos", width: 74, value: (item: EmployeeSummary) => human(item.breaks) },
     { title: "Retardos", width: 74, value: (item: EmployeeSummary) => human(item.lateness) }, { title: "Extra detectada", width: 74, value: (item: EmployeeSummary) => human(item.detected) }, { title: "Extra autorizada", width: 74, value: (item: EmployeeSummary) => human(item.approved) },
@@ -338,10 +339,10 @@ export async function createReportPdf(company: string, generatedAt: Date, filter
   drawSection(doc, "Jornadas", left, width, bottom);
   drawTable(doc, left, width, bottom, [
     { title: "Fecha", width: 54, value: (r: ReportRow) => r.workDate },
-    { title: "Empleado", width: 121, value: (r: ReportRow) => `${r.employeeName}${r.employeeActive === undefined ? "" : r.employeeActive ? " · activo actual" : " · inactivo actual"}` },
+    { title: "Persona empleada", width: 121, value: (r: ReportRow) => `${r.employeeName}${r.employeeActive === undefined ? "" : r.employeeActive ? " · activo actual" : " · inactivo actual"}` },
     { title: "Sucursal", width: 80, value: (r: ReportRow) => r.branchName },
-    { title: "Origen", width: 90, value: (r: ReportRow) => r.originKind === "agreed_correction" ? "Corrección acordada · sin evidencia original" : r.originKind === "owner_direct" ? "Registro directo por Owner" : "Escaneo QR" },
-    { title: "Conformidad", width: 75, value: (r: ReportRow) => r.originKind !== "owner_direct" ? "No aplica" : r.employeeAcknowledgementAvailable === false ? "No disponible" : r.employeeAcknowledgementStatus === "confirmed" ? "Confirmada" : r.employeeAcknowledgementStatus === "pending" ? "Pendiente" : "No disponible" },
+    { title: "Origen", width: 90, value: (r: ReportRow) => r.originKind === "agreed_correction" ? "Corrección acordada · sin evidencia original" : r.originKind === "owner_direct" ? `Registro directo por el ${reportRoleLabels.owner}` : "Escaneo QR" },
+    { title: "Conformidad", width: 75, value: (r: ReportRow) => r.originKind !== "owner_direct" ? "No aplica" : r.employeeAcknowledgementAvailable === false ? "No disponible" : r.employeeAcknowledgementStatus === "confirmed" ? "Confirmada" : r.employeeAcknowledgementStatus === "pending" ? `Pendiente de la ${reportRoleLabels.employee}` : "No disponible" },
     { title: "Horario", width: 105, value: (r: ReportRow) => r.scheduledMinutes === null ? "Sin horario histórico" : `${time(r.scheduledStartAt, r.timezone)} – ${time(r.scheduledEndAt, r.timezone)} (${r.scheduledMinutes} min)` },
     { title: "Movimientos", width: 114, value: (r: ReportRow) => `Entrada: ${time(r.clockIn, r.timezone)}\nComida: ${time(r.mealStart, r.timezone)} – ${time(r.mealEnd, r.timezone)}\nSalida: ${time(r.clockOut, r.timezone)}` },
     { title: "Horas", width: 105, value: (r: ReportRow) => `Presencia ${human(r.presenceMinutes)}\nEfectivo ${r.incomplete ? "No disponible (jornada incompleta)" : human(r.effectiveMinutes)}\nDescanso ${human(r.allBreakMinutes)}` },
@@ -351,7 +352,7 @@ export async function createReportPdf(company: string, generatedAt: Date, filter
   ], rows, "No hay jornadas en el rango seleccionado.");
 
   drawSection(doc, "Clasificación laboral semanal", left, width, bottom);
-  if (!laborWeeksAvailable) paragraph(doc, "No disponible por permisos de consulta laboral.", left + 4, width - 8, { size: 8, color: COLORS.muted });
+  if (!laborWeeksAvailable) paragraph(doc, laborWeeksUnavailableLabel(laborWeeksUnavailableReason), left + 4, width - 8, { size: 8, color: COLORS.muted });
   else drawTable(doc, left, width, bottom, [
     { title: "Empleado", width: 120, value: (week: ReportLaborWeek) => week.employeeName },
     { title: "Semana", width: 72, value: (week: ReportLaborWeek) => `${week.weekStart} a ${week.weekEnd}` },
@@ -362,7 +363,7 @@ export async function createReportPdf(company: string, generatedAt: Date, filter
     { title: "Extra semanal", width: 70, value: (week: ReportLaborWeek) => human(week.weeklyOvertimeMinutes) },
     { title: "Extra legal", width: 64, value: (week: ReportLaborWeek) => human(week.legalOvertimeMinutes) },
     { title: "Autorizada", width: 64, value: (week: ReportLaborWeek) => laborWeeksAvailable ? human(week.authorizedOvertimeMinutes) : "No disponible" },
-    { title: "Clasificación / cálculo", width: 128, value: (week: ReportLaborWeek) => `${week.classificationStatus} · ${week.dailyWorkdayClassifications.join(", ") || "No disponible"}` },
+    { title: "Clasificación / cálculo", width: 128, value: (week: ReportLaborWeek) => `${laborClassificationStatusLabel(week.classificationStatus)} · ${week.dailyWorkdayClassifications.map(workdayClassificationLabel).join(", ") || "No disponible"}` },
   ], laborWeeks, "No hay clasificación semanal en el periodo.");
 
   const corrected = rows.filter((row) => row.correctionApplied);
@@ -384,7 +385,7 @@ export async function createReportPdf(company: string, generatedAt: Date, filter
     drawTable(doc, left, width, bottom, [
       { title: "Jornada", width: 330, value: (event: NonNullable<AttendanceExportSnapshot["events"]>[number]) => event.session_id },
       { title: "Secuencia", width: 70, value: (event: NonNullable<AttendanceExportSnapshot["events"]>[number]) => String(event.sequence_no) },
-      { title: "Movimiento", width: 120, value: (event: NonNullable<AttendanceExportSnapshot["events"]>[number]) => event.event_type },
+      { title: "Movimiento", width: 120, value: (event: NonNullable<AttendanceExportSnapshot["events"]>[number]) => reportRecordCodeLabel(event.event_type) },
       { title: "Fecha y hora original (ISO)", width: width - 520, value: (event: NonNullable<AttendanceExportSnapshot["events"]>[number]) => event.occurred_at },
     ], rawEvents, "No hay movimientos originales en este alcance.");
   }
@@ -392,7 +393,7 @@ export async function createReportPdf(company: string, generatedAt: Date, filter
     drawSection(doc, "Excepciones visibles en este alcance", left, width, bottom);
     drawTable(doc, left, width, bottom, [
       { title: "Tipo", width: 180, value: (item: NonNullable<AttendanceExportSnapshot["exceptions"]>[number]) => item.exception_type },
-      { title: "Estado", width: 120, value: (item: NonNullable<AttendanceExportSnapshot["exceptions"]>[number]) => item.status },
+      { title: "Estado", width: 120, value: (item: NonNullable<AttendanceExportSnapshot["exceptions"]>[number]) => reportRecordCodeLabel(item.status) },
       { title: "Vigencia", width: 200, value: (item: NonNullable<AttendanceExportSnapshot["exceptions"]>[number]) => `${item.starts_on} a ${item.ends_on}` },
       { title: "Referencia", width: width - 500, value: (item: NonNullable<AttendanceExportSnapshot["exceptions"]>[number]) => item.reference_code ?? "—" },
     ], snapshot.exceptions, "No hay excepciones visibles en este alcance.");
@@ -405,23 +406,23 @@ export async function createReportPdf(company: string, generatedAt: Date, filter
     drawTable(doc, left, width, bottom, [
       { title: "Creada", width: 65, value: (item: EmployeeAttendanceDossier["corrections"][number]) => String(item.created_at ?? "") },
       { title: "Versión", width: 45, value: (item: EmployeeAttendanceDossier["corrections"][number]) => String(item.proposal_version ?? "—") },
-      { title: "Proponente", width: 75, value: (item: EmployeeAttendanceDossier["corrections"][number]) => String(item.proposer_party ?? "—") },
+      { title: "Proponente", width: 75, value: (item: EmployeeAttendanceDossier["corrections"][number]) => reportRecordCodeLabel(String(item.proposer_party ?? "")) },
       { title: "Responsable", width: 105, value: (item: EmployeeAttendanceDossier["corrections"][number]) => String(item.requested_by ?? "—") },
-      { title: "Motivo / estado", width: width - 290, value: (item: EmployeeAttendanceDossier["corrections"][number]) => `${String(item.reason ?? "")} · ${String(item.status ?? "")}` },
+      { title: "Motivo / estado", width: width - 290, value: (item: EmployeeAttendanceDossier["corrections"][number]) => `${String(item.reason ?? "")} · ${reportRecordCodeLabel(String(item.status ?? ""))}` },
     ], dossier.corrections, "No hay correcciones vinculadas a estas jornadas.");
     drawTable(doc, left, width, bottom, [
       { title: "Fecha", width: 65, value: (item: EmployeeAttendanceDossier["correctionResponses"][number]) => String(item.created_at ?? "") },
-      { title: "Parte", width: 55, value: (item: EmployeeAttendanceDossier["correctionResponses"][number]) => String(item.party ?? "") },
-      { title: "Decisión", width: 70, value: (item: EmployeeAttendanceDossier["correctionResponses"][number]) => String(item.decision ?? "") },
+      { title: "Parte", width: 55, value: (item: EmployeeAttendanceDossier["correctionResponses"][number]) => reportRecordCodeLabel(String(item.party ?? "")) },
+      { title: "Decisión", width: 70, value: (item: EmployeeAttendanceDossier["correctionResponses"][number]) => reportRecordCodeLabel(String(item.decision ?? "")) },
       { title: "Responsable", width: 120, value: (item: EmployeeAttendanceDossier["correctionResponses"][number]) => String(item.actor_user_id ?? "") },
       { title: "Versión / motivo", width: width - 310, value: (item: EmployeeAttendanceDossier["correctionResponses"][number]) => `v${String(item.proposal_version ?? "—")} · ${String(item.reason ?? "Sin motivo de rechazo")}` },
     ], dossier.correctionResponses, "No hay respuestas registradas.");
     drawTable(doc, left, width, bottom, [
-      { title: "Registro Owner", width: 95, value: (item: EmployeeAttendanceDossier["ownerDirectEntries"][number]) => String(item.id ?? "") },
+      { title: "Registro del propietario", width: 95, value: (item: EmployeeAttendanceDossier["ownerDirectEntries"][number]) => String(item.id ?? "") },
       { title: "Capturado", width: 85, value: (item: EmployeeAttendanceDossier["ownerDirectEntries"][number]) => String(item.captured_at ?? "") },
       { title: "Responsable", width: 120, value: (item: EmployeeAttendanceDossier["ownerDirectEntries"][number]) => String(item.created_by ?? "") },
       { title: "Versión / hash / plantilla", width: width - 300, value: (item: EmployeeAttendanceDossier["ownerDirectEntries"][number]) => `v${String(item.record_version ?? "—")} · ${String(item.record_hash ?? "")} · asignación ${String(item.schedule_assignment_id ?? "No disponible")}` },
-    ], dossier.ownerDirectEntries, "No hay registros directos Owner.");
+    ], dossier.ownerDirectEntries, "No hay registros directos del propietario.");
     drawTable(doc, left, width, bottom, [
       { title: "Acuse", width: 90, value: (item: EmployeeAttendanceDossier["ownerDirectAcknowledgements"][number]) => String(item.id ?? "") },
       { title: "Confirmado", width: 90, value: (item: EmployeeAttendanceDossier["ownerDirectAcknowledgements"][number]) => String(item.acknowledged_at ?? "") },
@@ -436,7 +437,7 @@ export async function createReportPdf(company: string, generatedAt: Date, filter
     ], dossier.correctionResolutions, "No hay resoluciones bilaterales aplicadas.");
     drawTable(doc, left, width, bottom, [
       { title: "Fecha", width: 70, value: (item: EmployeeAttendanceDossier["disputeStatements"][number]) => String(item.created_at ?? "") },
-      { title: "Tipo", width: 75, value: (item: EmployeeAttendanceDossier["disputeStatements"][number]) => String(item.statement_kind ?? "") },
+      { title: "Tipo", width: 75, value: (item: EmployeeAttendanceDossier["disputeStatements"][number]) => reportRecordCodeLabel(String(item.statement_kind ?? "")) },
       { title: "Responsable", width: 120, value: (item: EmployeeAttendanceDossier["disputeStatements"][number]) => String(item.actor_user_id ?? "") },
       { title: "Inconformidad", width: width - 265, value: (item: EmployeeAttendanceDossier["disputeStatements"][number]) => String(item.statement ?? "") },
     ], dossier.disputeStatements, "No hay manifestaciones de inconformidad registradas.");
@@ -538,7 +539,16 @@ function reportTotals(rows: ReportRow[], authorizedOvertimeIncluded = true) {
 }
 function safeText(value: string) { return /^[\s]*[=+@\-\t\r]/.test(value) ? `'${value}` : value; }
 function auditJson(value: unknown) {
-  const json = JSON.stringify(value);
+  const localized = value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Record<string, unknown>) } : value;
+  if (localized && typeof localized === "object" && !Array.isArray(localized)) {
+    for (const key of ["status", "decision", "party", "event_type", "statement_kind", "classification_status", "exception_type"]) {
+      const code = (localized as Record<string, unknown>)[key];
+      if (typeof code !== "string") continue;
+      (localized as Record<string, unknown>)[`${key}_codigo`] = code;
+      (localized as Record<string, unknown>)[key] = reportRecordCodeLabel(code);
+    }
+  }
+  const json = JSON.stringify(localized);
   return safeText(json.length > 32_000 ? `${json.slice(0, 31_950)}… (truncado; contenido completo en Expediente JSON)` : json);
 }
 function solid(color: string): ExcelJS.Fill { return { type: "pattern", pattern: "solid", fgColor: { argb: `FF${color}` } }; }

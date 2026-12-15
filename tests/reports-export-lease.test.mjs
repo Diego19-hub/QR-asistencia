@@ -103,7 +103,7 @@ test("generated response retains the lease through body completion and releases 
 });
 
 test("route takes lease before quota and one-snapshot loading, and releases on every pre-stream return", () => {
-  const lease = routeSource.indexOf("const claim = await acquireDistributedExportLease");
+  const lease = routeSource.indexOf('const claim = await measuredDependency(diagnostics, "rpc", "acquire_report_export_lease"');
   const quota = routeSource.indexOf("consume_report_export_quota");
   const data = routeSource.indexOf('rpc("attendance_export_snapshot"');
   const generation = routeSource.indexOf("createReportWorkbook(");

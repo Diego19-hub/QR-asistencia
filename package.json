@@ -24,7 +24,7 @@
     "test:backup-tool:restore-local": "python3 tests/integration/qr_testing_backup_restore_local.py",
     "test:auth-flow": "node --experimental-strip-types --test tests/auth-email-flow.test.mjs tests/login-credentials.test.mjs tests/session-cookie-policy.test.mjs",
     "test:credentials": "node --experimental-strip-types --test tests/employee-credential-emission.test.mjs tests/credential-api-error.test.mjs tests/qr-token-encryption.test.mjs tests/employee-qr-token-encryption.test.mjs",
-    "test:reports": "npm run verify:pdf-tools && node --experimental-strip-types --test tests/reports-exports.test.mjs tests/reports-data.test.mjs tests/reports-export-lease.test.mjs tests/employee-attendance-dossier.test.mjs",
+    "test:reports": "npm run verify:pdf-tools && node --experimental-strip-types --test tests/reports-exports.test.mjs tests/reports-data.test.mjs tests/reports-export-lease.test.mjs tests/employee-attendance-dossier.test.mjs tests/report-request-diagnostics.test.mjs",
     "test:reports:integration": "npm run verify:pdf-tools && node --test tests/reports-cross-tenant.integration.test.mjs",
     "test:reports:lease:local": "npm run verify:pdf-tools && node tests/reports-export-lease.local.integration.mjs",
     "verify:pdf-tools": "node scripts/verify-pdftotext.mjs",

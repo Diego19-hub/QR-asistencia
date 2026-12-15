@@ -6,6 +6,7 @@ import { RefreshCw, Send, UserPlus, UserRound, Shield, CircleAlert, X } from "lu
 import { useAdminContext } from "@/components/admin/admin-context";
 import { AccessLinksSection } from "@/components/admin/access-links-section";
 import { copyTextToClipboard, createWhatsAppShareUrl } from "@/lib/access/access-links";
+import { suggestedInvitationEmployeeId } from "@/lib/access/user-management";
 
 type Role = "owner" | "supervisor" | "employee";
 type DisplayRole = Role | "legacy";
@@ -23,7 +24,7 @@ const roleName: Record<DisplayRole, string> = { owner: "Propietario", supervisor
 
 function matchingEmployees(email: string | null, employees: Employee[]) {
   const normalizedEmail = email?.trim().toLowerCase();
-  return employees.filter((employee) => !employee.email || (normalizedEmail && employee.email.toLowerCase() === normalizedEmail));
+  return employees.filter((employee) => !employee.email?.trim() || (normalizedEmail && employee.email.trim().toLowerCase() === normalizedEmail));
 }
 
 export function UserAccessManagement({ publicOrigin }: { publicOrigin: string | null }) {
@@ -306,6 +307,7 @@ type InviteFormProps = {
 
 function InviteForm({ role, inviteEmail, employees, busy, onRoleChange, onEmailChange, onSubmit }: InviteFormProps) {
   const matching = matchingEmployees(inviteEmail, employees);
+  const suggestedEmployeeId = suggestedInvitationEmployeeId(inviteEmail, employees);
   return (
     <form onSubmit={onSubmit} className="mt-3 space-y-4 rounded-xl bg-slate-50 p-4">
       <label className={label}>Correo de trabajo
@@ -318,12 +320,18 @@ function InviteForm({ role, inviteEmail, employees, busy, onRoleChange, onEmailC
         </select>
       </label>
       {role === "employee" ? (
-        <label className={label}>Expediente a vincular (opcional)
-          <select name="employeeId" className={`${input} mt-1`} defaultValue="">
-            <option value="">Sin vincular: se podrá usar credencial QR física</option>
+        <label className={label}>Expediente a vincular
+          <select key={inviteEmail.trim().toLowerCase()} name="employeeId" required className={`${input} mt-1`} defaultValue={suggestedEmployeeId}>
+            <option value="" disabled>Selecciona el expediente correspondiente</option>
             {matching.map((employee) => <option key={employee.id} value={employee.id}>{employee.employeeNumber} · {employee.name}{employee.email ? ` · ${employee.email}` : ""}</option>)}
           </select>
-          <span className="mt-1 block font-normal text-slate-500">El vínculo se activa solo cuando la persona acepta desde la cuenta autenticada con ese correo.</span>
+          <span className="mt-1 block font-normal text-slate-500">
+            {suggestedEmployeeId
+              ? "Encontramos un expediente único para este correo y lo seleccionamos. El vínculo se activa cuando la persona acepta con esa cuenta."
+              : matching.length
+                ? "Selecciona el expediente correcto. Si el correo del expediente no está capturado, confirma que corresponde a esta persona."
+                : "No hay un expediente activo y disponible compatible con este correo. Corrige el correo o prepara el expediente antes de invitar."}
+          </span>
         </label>
       ) : null}
       <button disabled={Boolean(busy)} className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-xs font-semibold text-white disabled:opacity-50">

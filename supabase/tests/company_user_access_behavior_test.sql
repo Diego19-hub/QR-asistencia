@@ -1,7 +1,7 @@
 -- Transactional synthetic test for invitation acceptance and tenant boundaries.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(41);
+select plan(42);
 
 insert into auth.users(id,aud,role,email,encrypted_password,email_confirmed_at,created_at,updated_at) values
  ('81000000-0000-4000-8000-000000000001','authenticated','authenticated','owner-a@example.invalid','','now()','now()','now()'),
@@ -28,7 +28,9 @@ insert into public.branches(id,company_id,name,timezone) values
 insert into public.employees(id,company_id,branch_id,employee_number,first_name,last_name,email) values
  ('84000000-0000-4000-8000-000000000001','82000000-0000-4000-8000-000000000001','83000000-0000-4000-8000-000000000001','ACCESS-A','Ana','Empleado','employee-new@example.invalid'),
  ('84000000-0000-4000-8000-000000000002','82000000-0000-4000-8000-000000000002','83000000-0000-4000-8000-000000000002','ACCESS-B','Beto','Empleado','employee-b@example.invalid'),
- ('84000000-0000-4000-8000-000000000003','82000000-0000-4000-8000-000000000001','83000000-0000-4000-8000-000000000001','ACCESS-LINK','Luz','Vinculación','unlinked-worker@example.invalid');
+ ('84000000-0000-4000-8000-000000000003','82000000-0000-4000-8000-000000000001','83000000-0000-4000-8000-000000000001','ACCESS-LINK','Luz','Vinculación','unlinked-worker@example.invalid'),
+ ('84000000-0000-4000-8000-000000000004','82000000-0000-4000-8000-000000000001','83000000-0000-4000-8000-000000000001','ACCESS-SETUP','Uli','Sin Configurar','unconfigured@example.invalid'),
+ ('84000000-0000-4000-8000-000000000005','82000000-0000-4000-8000-000000000001','83000000-0000-4000-8000-000000000001','ACCESS-REVOKE','Rey','Revocado','revoked-invitee@example.invalid');
 select set_config('request.jwt.claim.role','service_role',true);
 insert into public.company_memberships(id,company_id,user_id,role,active) values
  ('85000000-0000-4000-8000-000000000001','82000000-0000-4000-8000-000000000001','81000000-0000-4000-8000-000000000001','owner',true),
@@ -47,7 +49,8 @@ set local role authenticated;
 select is(jsonb_array_length(public.list_company_user_access('82000000-0000-4000-8000-000000000001')->'users'),4,'Owner lists memberships in its company');
 select throws_ok($$select public.list_company_user_access('82000000-0000-4000-8000-000000000002')$$,'42501',null,'Owner cannot list another company');
 insert into _access_test_invites values ('supervisor',public.create_company_user_invitation('82000000-0000-4000-8000-000000000001','supervisor-new@example.invalid','supervisor',null));
-insert into _access_test_invites values ('unconfigured',public.create_company_user_invitation('82000000-0000-4000-8000-000000000001','unconfigured@example.invalid','employee',null));
+select throws_ok($$select public.create_company_user_invitation('82000000-0000-4000-8000-000000000001','unconfigured@example.invalid','employee',null)$$,'23503',null,'Employee invitation without an expediente is rejected before creating a row');
+insert into _access_test_invites values ('unconfigured',public.create_company_user_invitation('82000000-0000-4000-8000-000000000001','unconfigured@example.invalid','employee','84000000-0000-4000-8000-000000000004'));
 select ok((select id is not null from _access_test_invites where kind='supervisor'),'supervisor invitation is created in the active company');
 select throws_ok($$select public.create_company_user_invitation('82000000-0000-4000-8000-000000000001','admin-new@example.invalid','admin',null)$$,'23514',null,'Owner cannot create a pending invitation for the retired role');
 select throws_ok($$select public.create_company_user_invitation('82000000-0000-4000-8000-000000000001','owner-new@example.invalid','owner',null)$$,'22023',null,'owner privilege cannot be granted through invitations');
@@ -135,7 +138,7 @@ select throws_ok($$select public.change_company_membership_role('82000000-0000-4
 select lives_ok(format('select public.deactivate_company_membership(%L,%L)','82000000-0000-4000-8000-000000000001',(select id from _access_test_invites where kind='supervisor-membership')),'Owner may deactivate a supervisor in its own company');
 select throws_ok($$select public.deactivate_company_membership('82000000-0000-4000-8000-000000000002','85000000-0000-4000-8000-000000000003')$$,'42501',null,'Owner cannot deactivate a membership in another company');
 select throws_ok($$select public.deactivate_company_membership('82000000-0000-4000-8000-000000000001','85000000-0000-4000-8000-000000000002')$$,'42501',null,'user cannot deactivate its own access');
-insert into _access_test_invites values ('revoked',public.create_company_user_invitation('82000000-0000-4000-8000-000000000001','revoked-invitee@example.invalid','employee',null));
+insert into _access_test_invites values ('revoked',public.create_company_user_invitation('82000000-0000-4000-8000-000000000001','revoked-invitee@example.invalid','employee','84000000-0000-4000-8000-000000000005'));
 select lives_ok(format('select public.revoke_company_user_invitation(%L,%L)','82000000-0000-4000-8000-000000000001',(select id from _access_test_invites where kind='revoked')),'Owner can revoke a pending invitation');
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"81000000-0000-4000-8000-000000000008","email":"revoked-invitee@example.invalid"}',true);
 select set_config('request.jwt.claim.sub','81000000-0000-4000-8000-000000000008',true);
