@@ -90,6 +90,38 @@ async function createShareInvitation(page: Page, baseUrl: URL, email: string, ro
   return shareUrl;
 }
 
+async function createEmployeeInvitationFromDossier(page: Page, baseUrl: URL, employeeId: string, email: string) {
+  await page.goto(new URL(`/admin/empleados/${employeeId}`, baseUrl).href);
+  const panel = page.getByRole("region", { name: "Acceso del empleado" });
+  await expect(panel).toBeVisible();
+  const popupPromise = page.waitForEvent("popup");
+  const createResponsePromise = page.waitForResponse((response) => response.url().includes("/api/admin/access?") && response.request().method() === "POST");
+  await panel.getByRole("button", { name: "Invitar por WhatsApp" }).click();
+  const [popup, createResponse] = await Promise.all([popupPromise, createResponsePromise]);
+  expect(createResponse.status()).toBe(201);
+  const createBody = await createResponse.json();
+  expect(createBody.delivery).toBe("share");
+  expect(createResponse.request().postDataJSON()).toMatchObject({ email, role: "employee", employeeId, deliveryChannel: "share" });
+  const shareInput = panel.getByLabel("Enlace personal de invitación");
+  await expect(shareInput).toHaveValue(/\/invitacion\/compartida#t=/);
+  let shareUrl = await shareInput.inputValue();
+  expect(shareUrl).not.toContain(`${baseUrl.origin}/mi-qr`);
+  await popup.close();
+
+  await page.context().grantPermissions(["clipboard-read"]);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await panel.getByRole("button", { name: "Copiar enlace de invitación" }).click();
+  await expect(panel.getByRole("status")).toContainText("Enlace de invitación copiado.");
+  const copiedUrl = await page.evaluate(() => navigator.clipboard.readText());
+  await expect(shareInput).toHaveValue(/\/invitacion\/compartida#t=/);
+  shareUrl = await shareInput.inputValue();
+  expect(copiedUrl).toBe(shareUrl);
+
+  await panel.getByRole("button", { name: "Reenviar por correo" }).click();
+  await expect(panel.getByRole("status")).toContainText("Reenviamos la invitación al correo del empleado.");
+  return shareUrl;
+}
+
 async function expectInviteLoginGuidance(page: Page) {
   await expect(page.getByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
   await expect(page).toHaveURL((current) => current.pathname === "/login"
@@ -330,7 +362,7 @@ test("invitación WhatsApp incorpora una cuenta nueva y la vincula con el expedi
   try {
     await qr.signIn(adminPage, qr.fixture("ADMIN_EMAIL"), qr.fixture("ADMIN_PASSWORD"));
     const companyName = qr.fixture("COMPANY_A_NAME");
-    const shareUrl = await createShareInvitation(adminPage, qr.baseUrl, email, "employee", companyName, employeeId);
+    const shareUrl = await createEmployeeInvitationFromDossier(adminPage, qr.baseUrl, employeeId, email);
     await acceptNewAccountInvitation(inviteePage, shareUrl, email, "employee", companyName, qr);
     await expectEmployeePortalLinked(inviteePage, qr.fixture("COMPANY_A_ID"), employeeId);
   } finally { await adminContext.close(); await inviteeContext.close(); }

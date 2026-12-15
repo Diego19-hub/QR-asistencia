@@ -40,12 +40,16 @@ export async function POST(request: Request) {
   if (permissionError) return permissionError;
   let body: unknown;
   try { body = await request.json(); } catch { return apiError("invalid_json", "La solicitud no es JSON válido.", 400); }
-  const parsed = invitationSchema.safeParse(body);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return apiError("invalid_invitation", "Revisa el correo, rol y expediente seleccionado.", 422);
+  const { deliveryChannel = "email", ...invitationInput } = body as Record<string, unknown>;
+  if (deliveryChannel !== "email" && deliveryChannel !== "share") return apiError("invalid_delivery_channel", "Selecciona un medio de invitación válido.", 422);
+  const parsed = invitationSchema.safeParse(invitationInput);
   if (!parsed.success) return Response.json({ error: { code: "invalid_invitation", message: "Revisa el correo, rol y expediente seleccionado." } }, { status: 422, headers: { "Cache-Control": "no-store" } });
 
-  const admin = createAuthAdminClient();
   const redirectTo = getAuthRedirectUrl("confirm");
-  if (!admin || !redirectTo) return apiError("auth_invite_not_configured", "Falta configurar el backend de invitaciones y la URL pública segura. No se creó la invitación.", 503);
+  const admin = deliveryChannel === "email" ? createAuthAdminClient() : null;
+  if (!redirectTo) return apiError(deliveryChannel === "email" ? "auth_invite_not_configured" : "public_origin_unavailable", "No se pudo preparar un enlace público seguro. No se creó la invitación.", 503);
+  if (deliveryChannel === "email" && !admin) return apiError("auth_invite_not_configured", "Falta configurar el backend de invitaciones. No se creó la invitación.", 503);
 
   const { data: invitationId, error: invitationError } = await scope.supabase.rpc("create_company_user_invitation", {
     p_company_id: scope.company.companyId,
@@ -58,7 +62,11 @@ export async function POST(request: Request) {
     return apiError(invitationError?.code === "42501" ? "role_assignment_forbidden" : "invitation_create_failed", invitationError?.code === "42501" ? "Tu rol no puede asignar ese nivel de acceso." : invitationError?.code === "23505" ? "Ya existe acceso o una invitación pendiente para ese correo." : "No fue posible registrar la invitación.", status);
   }
 
-  const delivery = await inviteOrNotifyExisting(admin, parsed.data.email, redirectTo, scope.company.companyName);
+  if (deliveryChannel === "share") {
+    return Response.json({ invitationId, delivery: "share" }, { status: 201, headers: { "Cache-Control": "no-store" } });
+  }
+
+  const delivery = await inviteOrNotifyExisting(admin!, parsed.data.email, redirectTo, scope.company.companyName);
   if (!delivery.sent) {
     const existingAccount = delivery.mode === "existing-account";
     return Response.json({

@@ -96,3 +96,29 @@ test("only Owner enters the administrative workspace", () => {
   assert.equal(isAdministrativeRole("supervisor"), false);
   assert.equal(isAdministrativeRole("employee"), false);
 });
+
+test("employee dossier reuses scoped invitation, resend, and personalized share endpoints", async () => {
+  const [panel, detail, accessRoute, shareRoute, actionClient] = await Promise.all([
+    readFileSync(new URL("../src/components/employees/employee-invitation-actions.tsx", import.meta.url), "utf8"),
+    readFileSync(new URL("../src/components/employees/employee-detail.tsx", import.meta.url), "utf8"),
+    readFileSync(new URL("../src/app/api/admin/access/route.ts", import.meta.url), "utf8"),
+    readFileSync(new URL("../src/app/api/admin/access/invitations/[id]/share-link/route.ts", import.meta.url), "utf8"),
+    readFileSync(new URL("../src/lib/access/invitation-actions.ts", import.meta.url), "utf8"),
+  ]);
+  assert.match(detail, /<EmployeeInvitationActions employee=\{\{ id: employee\.id/);
+  for (const label of ["Invitar por WhatsApp", "Invitar por correo", "Copiar enlace de invitación"]) assert.ok(panel.includes(label));
+  assert.match(panel, /createAccessInvitation\(company\.companyId,[\s\S]*role: "employee", employeeId: employee\.id/);
+  assert.match(panel, /filter\(\(item\) => item\.employeeId === employee\.id && item\.role === "employee"\)/);
+  assert.match(panel, /resendAccessInvitation\(company\.companyId, invitation\.id\)/);
+  assert.match(panel, /createAccessInvitationShareLink\(company\.companyId, invitationId\)/);
+  assert.match(panel, /createWhatsAppShareUrl\([\s\S]*?, link\)/);
+  assert.match(accessRoute, /deliveryChannel !== "email" && deliveryChannel !== "share"/);
+  assert.match(accessRoute, /create_company_user_invitation/);
+  const createHandler = accessRoute.slice(accessRoute.indexOf("export async function POST"), accessRoute.indexOf("export async function PATCH"));
+  assert.ok(createHandler.indexOf('if (deliveryChannel === "share")') < createHandler.indexOf("inviteOrNotifyExisting"), "WhatsApp and copy-link invitations use the same database invitation without sending an unintended email");
+  assert.match(accessRoute, /p_company_id: scope\.company\.companyId/);
+  assert.match(actionClient, /deliveryChannel/);
+  assert.match(actionClient, /\/resend/);
+  assert.match(actionClient, /\/share-link/);
+  assert.match(shareRoute, /set_company_user_invitation_share_link/);
+});

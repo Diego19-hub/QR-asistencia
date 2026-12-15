@@ -6,6 +6,7 @@ import { RefreshCw, Send, UserPlus, UserRound, Shield, CircleAlert, X } from "lu
 import { useAdminContext } from "@/components/admin/admin-context";
 import { AccessLinksSection } from "@/components/admin/access-links-section";
 import { copyTextToClipboard, createWhatsAppShareUrl } from "@/lib/access/access-links";
+import { createAccessInvitation, createAccessInvitationShareLink, resendAccessInvitation } from "@/lib/access/invitation-actions";
 import { suggestedInvitationEmployeeId } from "@/lib/access/user-management";
 
 type Role = "owner" | "supervisor" | "employee";
@@ -60,12 +61,11 @@ export function UserAccessManagement({ publicOrigin }: { publicOrigin: string | 
     const form = new FormData(formElement);
     setBusy("invite"); setError(""); setNotice("");
     try {
-      const response = await fetch(`/api/admin/access?companyId=${encodeURIComponent(company.companyId)}`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: form.get("email"), role, employeeId: role === "employee" ? form.get("employeeId") : null }),
+      const body = await createAccessInvitation(company.companyId, {
+        email: String(form.get("email") ?? ""),
+        role,
+        employeeId: role === "employee" ? String(form.get("employeeId") ?? "") : null,
       });
-      const body = await response.json() as { invitationId?: string; delivery?: string; deliveryMode?: string; message?: string } & ErrorBody;
-      if (!response.ok && response.status !== 202 && !body.invitationId) throw new Error(body.error?.message ?? "No fue posible enviar la invitación.");
       formElement.reset(); setInviteEmail("");
       if (body.delivery === "failed") {
         setError(body.message ?? "El correo no se entregó. La invitación sigue pendiente; reenvíala después de corregir el servicio de correo.");
@@ -104,9 +104,7 @@ export function UserAccessManagement({ publicOrigin }: { publicOrigin: string | 
   async function resend(invitation: Invitation) {
     setBusy(invitation.id); setError(""); setNotice("");
     try {
-      const response = await fetch(`/api/admin/access/invitations/${invitation.id}/resend?companyId=${encodeURIComponent(company.companyId)}`, { method: "POST" });
-      const result = await response.json() as ErrorBody & { deliveryMode?: string };
-      if (!response.ok) throw new Error(result.error?.message ?? "No fue posible reenviar la invitación.");
+      const result = await resendAccessInvitation(company.companyId, invitation.id);
       setNotice(result.deliveryMode === "magic-link"
         ? "Enviamos un enlace seguro. La persona debe abrirlo, completar su cuenta y después aceptar la invitación."
         : "Reenviamos la invitación por correo. La persona debe abrir el enlace, completar su cuenta y después aceptar la invitación.");
@@ -119,9 +117,8 @@ export function UserAccessManagement({ publicOrigin }: { publicOrigin: string | 
     if (invitation.shareLinkCreated && !window.confirm("Generar un enlace nuevo invalidará el enlace de WhatsApp anterior. ¿Continuar?")) return;
     setBusy(`${invitation.id}:share`); setError(""); setNotice("");
     try {
-      const response = await fetch(`/api/admin/access/invitations/${invitation.id}/share-link?companyId=${encodeURIComponent(company.companyId)}`, { method: "POST" });
-      const result = await response.json() as { shareUrl?: string; expiresAt?: string } & ErrorBody;
-      if (!response.ok || !result.shareUrl) throw new Error(result.error?.message ?? "No fue posible generar el enlace.");
+      const result = await createAccessInvitationShareLink(company.companyId, invitation.id);
+      if (!result.shareUrl) throw new Error("No fue posible generar el enlace.");
       setShareLinkState((current) => ({ companyId: company.companyId, links: { ...(current.companyId === company.companyId ? current.links : {}), [invitation.id]: result.shareUrl! } }));
       setData((current) => ({ ...current, invitations: current.invitations.map((item) => item.id === invitation.id ? { ...item, shareLinkCreated: true } : item) }));
       setNotice(`Enlace disponible hasta ${new Date(result.expiresAt ?? invitation.expiresAt).toLocaleDateString("es-MX")}. Compártelo solo con la persona invitada.`);
