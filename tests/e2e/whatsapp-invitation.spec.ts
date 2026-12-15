@@ -69,17 +69,19 @@ async function createShareInvitation(page: Page, baseUrl: URL, email: string, ro
   await inviteForm.getByRole("button", { name: "Enviar invitación" }).click();
   await expect(page.getByText(email, { exact: true })).toBeVisible();
   const invitationRow = page.locator("#usuarios-accesos").locator("div.flex.flex-col.gap-3.p-3").filter({ hasText: email });
-  await invitationRow.getByRole("button", { name: "Crear enlace WhatsApp" }).click();
+  await invitationRow.getByRole("button", { name: "Crear enlace de invitación" }).click();
   const shareInput = page.getByLabel("Enlace individual de invitación");
   await expect(shareInput).toHaveValue(/\/invitacion\/compartida#t=/);
   const shareUrl = await shareInput.inputValue();
-  const whatsappButton = invitationRow.getByRole("link", { name: "Compartir por WhatsApp" });
+  const whatsappButton = invitationRow.getByRole("link", { name: "Enviar invitación por WhatsApp" });
   const whatsappHref = await whatsappButton.getAttribute("href");
   expect(whatsappHref).toBeTruthy();
   const whatsappUrl = new URL(whatsappHref!);
   expect(["wa.me", "api.whatsapp.com"].includes(whatsappUrl.hostname)).toBe(true);
   const message = whatsappUrl.searchParams.get("text") ?? "";
   expect(message).toContain(shareUrl);
+  expect(message).toContain(role === "employee" ? "Empleado" : "Supervisor");
+  expect(message).not.toContain(`${baseUrl.origin}/mi-qr`);
   expect(message).toContain(companyName);
   const popupPromise = page.waitForEvent("popup");
   await whatsappButton.click();
@@ -263,7 +265,7 @@ async function expectEmployeePortalLinked(page: Page, companyId: string, employe
   }));
 }
 
-async function acceptExistingAccountInvitation(page: Page, shareUrl: string, email: string, password: string, role: "employee" | "supervisor", companyId: string, companyName: string, employeeId?: string) {
+async function acceptExistingAccountInvitation(page: Page, shareUrl: string, email: string, password: string, role: "employee" | "supervisor", companyId: string, companyName: string, employeeId?: string, retainedCompanyId?: string) {
   await page.goto(shareUrl);
   await expect(page.getByRole("heading", { name: `Te invitaron a ${companyName}` })).toBeVisible();
   await expect(page.getByText(`Acceso asignado: ${role === "employee" ? "Empleado" : "Supervisor"}`)).toBeVisible();
@@ -273,17 +275,16 @@ async function acceptExistingAccountInvitation(page: Page, shareUrl: string, ema
   await page.getByRole("button", { name: "Entrar" }).click();
   await expect(page).toHaveURL(/\/invitacion\/compartida(?:\?|$)/);
   await page.getByRole("button", { name: "Aceptar invitación" }).click();
-  await expect(page).toHaveURL(/\/seleccionar-empresa(?:\?|$)/);
-  // The destination choice is scoped to the invitation tenant and the role
-  // assigned there; do not assume the user's previously selected company.
-  await page.getByRole("button", { name: new RegExp(`${companyName}.*Continuar`, "i") }).click();
   await expect(page).toHaveURL(role === "employee" ? /\/mi-qr(?:\?|$)/ : /\/scanner(?:\?|$)/);
-  const finalMembership = await page.evaluate(async ({ companyId }) => {
+  const finalMemberships = await page.evaluate(async () => {
     const response = await fetch("/api/me", { cache: "no-store" });
     const body = await response.json();
-    return (body.memberships ?? []).find((membership: { companyId?: string }) => membership.companyId === companyId)?.role ?? null;
-  }, { companyId });
-  expect(finalMembership).toBe(role);
+    return body.memberships ?? [];
+  });
+  expect(finalMemberships).toContainEqual(expect.objectContaining({ companyId, role }));
+  if (retainedCompanyId) {
+    expect(finalMemberships.some((membership: { companyId?: string }) => membership.companyId === retainedCompanyId)).toBe(true);
+  }
   if (role === "employee") {
     expect(employeeId, "Employee invitation acceptance must resolve to the selected expediente").toBeTruthy();
     await expectEmployeePortalLinked(page, companyId, employeeId!);
@@ -335,7 +336,7 @@ test("invitación WhatsApp incorpora una cuenta nueva y la vincula con el expedi
   } finally { await adminContext.close(); await inviteeContext.close(); }
 });
 
-test("invitación WhatsApp asigna rol de empleado a una cuenta existente y respeta selección de empresa", async ({ browser, qr }, testInfo) => {
+test("invitación WhatsApp activa la empresa invitada de una cuenta Employee existente y conserva sus membresías", async ({ browser, qr }, testInfo) => {
   const adminContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const inviteeContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
   await qr.guardBrowserOrigins(adminContext);
@@ -352,11 +353,11 @@ test("invitación WhatsApp asigna rol de empleado a una cuenta existente y respe
   try {
     await qr.signIn(adminPage, qr.fixture("ADMIN_B_EMAIL"), qr.fixture("ADMIN_B_PASSWORD"));
     const shareUrl = await createShareInvitation(adminPage, qr.baseUrl, inviteeEmail, "employee", qr.fixture("COMPANY_B_NAME"), employeeId);
-    await acceptExistingAccountInvitation(inviteePage, shareUrl, inviteeEmail, inviteePassword, "employee", qr.fixture("COMPANY_B_ID"), qr.fixture("COMPANY_B_NAME"), employeeId);
+    await acceptExistingAccountInvitation(inviteePage, shareUrl, inviteeEmail, inviteePassword, "employee", qr.fixture("COMPANY_B_ID"), qr.fixture("COMPANY_B_NAME"), employeeId, qr.fixture("COMPANY_A_ID"));
   } finally { await adminContext.close(); await inviteeContext.close(); }
 });
 
-test("invitación WhatsApp asigna rol de supervisor a una cuenta existente y respeta selección de empresa", async ({ browser, qr }, testInfo) => {
+test("invitación WhatsApp activa la empresa invitada de una cuenta Supervisor existente y conserva sus membresías", async ({ browser, qr }, testInfo) => {
   const adminContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const inviteeContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
   await qr.guardBrowserOrigins(adminContext);
@@ -373,6 +374,6 @@ test("invitación WhatsApp asigna rol de supervisor a una cuenta existente y res
   try {
     await qr.signIn(adminPage, qr.fixture("ADMIN_B_EMAIL"), qr.fixture("ADMIN_B_PASSWORD"));
     const shareUrl = await createShareInvitation(adminPage, qr.baseUrl, inviteeEmail, "supervisor", qr.fixture("COMPANY_B_NAME"));
-    await acceptExistingAccountInvitation(inviteePage, shareUrl, inviteeEmail, inviteePassword, "supervisor", qr.fixture("COMPANY_B_ID"), qr.fixture("COMPANY_B_NAME"));
+    await acceptExistingAccountInvitation(inviteePage, shareUrl, inviteeEmail, inviteePassword, "supervisor", qr.fixture("COMPANY_B_ID"), qr.fixture("COMPANY_B_NAME"), undefined, qr.fixture("COMPANY_A_ID"));
   } finally { await adminContext.close(); await inviteeContext.close(); }
 });

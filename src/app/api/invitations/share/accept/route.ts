@@ -37,7 +37,7 @@ export async function POST(request: Request) {
     : null;
   if (!isShareInvitationToken(token)) return json({ error: { code: "invitation_unavailable", message: "La invitación no está disponible. Verifica que abriste el enlace completo y que siga vigente." } }, 404);
 
-  const { error } = await supabase.rpc("accept_company_user_share_invitation", {
+  const { data: accepted, error } = await supabase.rpc("accept_company_user_share_invitation", {
     p_token_hash: hashShareInvitationToken(token),
   });
   if (error) {
@@ -47,13 +47,22 @@ export async function POST(request: Request) {
     return json({ error: { code: "invitation_accept_failed", message: "No fue posible completar la invitación. Inténtalo de nuevo." } }, 503);
   }
 
-  const { data: memberships, error: membershipError } = await supabase.from("company_memberships")
-    .select("id,role").eq("user_id", auth.user.id).eq("active", true);
-  if (membershipError || !memberships?.length) {
+  const invitation = Array.isArray(accepted) ? accepted[0] : accepted;
+  if (!invitation || typeof invitation.company_id !== "string" || (invitation.role !== "employee" && invitation.role !== "supervisor")) {
     return json({ accepted: true, next: "/seleccionar-empresa" }, 200);
   }
-  if (memberships.length > 1) return json({ accepted: true, next: "/seleccionar-empresa" }, 200);
-  await setActiveMembershipCookie(memberships[0].id);
-  const next = destinationForAccessRole(memberships[0].role as AccessRole);
+
+  const { data: membership, error: membershipError } = await supabase.from("company_memberships")
+    .select("id,role")
+    .eq("user_id", auth.user.id)
+    .eq("company_id", invitation.company_id)
+    .eq("role", invitation.role)
+    .eq("active", true)
+    .maybeSingle();
+  if (membershipError || !membership) {
+    return json({ accepted: true, next: "/seleccionar-empresa" }, 200);
+  }
+  await setActiveMembershipCookie(membership.id);
+  const next = destinationForAccessRole(invitation.role as AccessRole);
   return json({ accepted: true, next }, 200);
 }
