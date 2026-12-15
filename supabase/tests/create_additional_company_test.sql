@@ -1,5 +1,5 @@
 begin;
-select plan(28);
+select plan(32);
 
 select ok(to_regprocedure('public.create_company_for_current_owner(text,text,text,text,text,text)') is not null,
   'typed owner company creation RPC exists');
@@ -89,6 +89,20 @@ select is((select role from public.company_memberships where company_id='f110000
   'creating a tenant preserves the existing Employee membership');
 select is((select count(*)::integer from public.companies where id='f1100000-0000-4000-8000-000000000102'),0,
   'creating a tenant does not expose the unrelated company to the Employee');
+select set_config('qr_test.employee_physical_company',
+  (select company_id::text from public.create_company_for_current_owner('physical_person_business','Employee physical synthetic company','Employee physical legal name','ABCD010101ABC','123 QA Street','RP-EMP-PF')),true);
+select is((select taxpayer_type from public.companies where id=current_setting('qr_test.employee_physical_company')::uuid),
+  'physical_person_business','an Employee account can create a physical-person company using a 13-character RFC');
+select is((select rfc from public.get_company_sensitive_profile(current_setting('qr_test.employee_physical_company')::uuid)),
+  'ABCD010101ABC','the physical-person RFC is stored in the protected company profile');
+select is((select company_id::text from public.create_company_for_current_owner(
+  'physical_person_business','Employee physical synthetic company','Employee physical legal name','ABCD010101ABC','123 QA Street','RP-EMP-PF')),
+  current_setting('qr_test.employee_physical_company'),
+  'an identical retry returns the already-created company instead of failing or duplicating it');
+select is((select count(*)::integer from public.company_memberships
+  where company_id=current_setting('qr_test.employee_physical_company')::uuid
+    and user_id=auth.uid() and role='owner' and active),1,
+  'an identical retry retains exactly one active Owner membership for that synthetic company');
 
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"f1100000-0000-4000-8000-000000000004"}',true);
 select set_config('request.jwt.claim.sub','f1100000-0000-4000-8000-000000000004',true);

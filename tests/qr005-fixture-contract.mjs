@@ -14,6 +14,7 @@ export const QR005_BASE_ONLY_EXCLUDED_TEST_PATTERNS = [
   "credencial QR descarga PNG y PDF decodificables",
   "QR-058 responsive audit",
   "QR-068 lee notificaciones por",
+  "QR-073.34.3 flujo de empresa y roles",
 ];
 export const QR005_BASE_ONLY_GREP_INVERT = QR005_BASE_ONLY_EXCLUDED_TEST_PATTERNS.join("|");
 

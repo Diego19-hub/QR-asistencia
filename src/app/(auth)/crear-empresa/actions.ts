@@ -4,20 +4,22 @@ import { redirect } from "next/navigation";
 
 import {
   companyDetailsSchema,
+  companyRegistrationFieldErrors,
   ownerRegistrationSchema,
   type CompanyDetails,
   type CompanyRegistrationActionState,
 } from "@/lib/access/company-registration";
 import { setActiveMembershipCookie } from "@/lib/access/active-membership-cookie";
+import { logCompanyCreationFailure } from "@/lib/access/company-registration-diagnostics";
 import { clearRememberSessionPreference, setRememberSessionPreference } from "@/lib/supabase/session-cookie-preference";
 import { createClient } from "@/lib/supabase/server";
 
 const invalidState: CompanyRegistrationActionState = {
   status: "error",
-  message: "Revisa los datos obligatorios, el tipo de contribuyente y el formato del RFC.",
+  message: "Revisa los campos marcados.",
 };
 
-function readCompanyDetails(formData: FormData): CompanyDetails | null {
+function readCompanyDetails(formData: FormData) {
   const parsed = companyDetailsSchema.safeParse({
     taxpayerType: formData.get("taxpayerType"),
     companyName: formData.get("companyName"),
@@ -26,7 +28,7 @@ function readCompanyDetails(formData: FormData): CompanyDetails | null {
     employerRegistrationNumber: formData.get("employerRegistrationNumber"),
     rfc: formData.get("rfc"),
   });
-  return parsed.success ? parsed.data : null;
+  return parsed;
 }
 
 async function createCompanyForCurrentUser(details: CompanyDetails) {
@@ -40,14 +42,21 @@ async function createCompanyForCurrentUser(details: CompanyDetails) {
     p_employer_registration_number: details.employerRegistrationNumber,
   });
   if (error) {
-    if (error.code === "22023") return { state: invalidState };
-    if (error.code === "23505") return { state: { status: "error", message: "No fue posible guardar el RFC porque ya existe un registro coincidente. Revisa el dato." } satisfies CompanyRegistrationActionState };
+    if (error.code === "22023" && error.message === "invalid company RFC format") {
+      return { state: { status: "error", message: "Revisa el RFC indicado.", fieldErrors: { rfc: `El RFC debe tener ${details.taxpayerType === "physical_person_business" ? 13 : 12} caracteres y un formato válido.` } } satisfies CompanyRegistrationActionState };
+    }
+    if (error.code === "22023" && error.message === "invalid taxpayer type") {
+      return { state: { status: "error", message: "Revisa los campos marcados.", fieldErrors: { taxpayerType: "Selecciona el tipo de contribuyente." } } satisfies CompanyRegistrationActionState };
+    }
+    if (error.code === "23505") return { state: { status: "error", message: "Revisa el RFC indicado.", fieldErrors: { rfc: "Ya existe un registro con ese RFC. Verifica el dato." } } satisfies CompanyRegistrationActionState };
     if (error.code === "42501") return { state: { status: "error", message: "Tu sesión no tiene autorización para crear la empresa. Actualiza la página e inténtalo de nuevo." } satisfies CompanyRegistrationActionState };
+    logCompanyCreationFailure("rpc", error.code);
     return { state: { status: "error", message: "No fue posible completar el alta. Puedes volver a intentarlo; no se guardó una empresa incompleta." } satisfies CompanyRegistrationActionState };
   }
 
   const created = Array.isArray(data) ? data[0] : null;
   if (!created?.company_id || !created?.membership_id) {
+    logCompanyCreationFailure("rpc", "EMPTY_RESULT");
     return { state: { status: "error", message: "No fue posible confirmar el alta. Inicia sesión de nuevo para continuar." } satisfies CompanyRegistrationActionState };
   }
   await setActiveMembershipCookie(created.membership_id);
@@ -71,8 +80,7 @@ export async function registerOwner(
     taxpayerType: formData.get("taxpayerType"),
   });
   if (!parsed.success) {
-    const confirmationIssue = parsed.error.issues.some((issue) => issue.path[0] === "confirmation");
-    return { status: "error", message: confirmationIssue ? "Las contraseñas no coinciden o no cumplen la longitud requerida." : invalidState.message };
+    return { ...invalidState, fieldErrors: companyRegistrationFieldErrors(parsed.error.issues) };
   }
 
   let redirectTo: string | undefined;
@@ -115,6 +123,7 @@ export async function registerOwner(
       resultState = result.state;
     }
   } catch {
+    logCompanyCreationFailure("registration_action");
     return { status: "error", message: "No fue posible completar el registro. Inicia sesión para intentarlo de nuevo o contacta a la administración." };
   }
 
@@ -126,18 +135,19 @@ export async function completeFirstCompany(
   _previous: CompanyRegistrationActionState,
   formData: FormData,
 ): Promise<CompanyRegistrationActionState> {
-  const details = readCompanyDetails(formData);
-  if (!details) return invalidState;
+  const parsed = readCompanyDetails(formData);
+  if (!parsed.success) return { ...invalidState, fieldErrors: companyRegistrationFieldErrors(parsed.error.issues) };
   let redirectTo: string | undefined;
   let state: CompanyRegistrationActionState | undefined;
   try {
     const supabase = await createClient();
     const { data: auth, error } = await supabase.auth.getUser();
     if (error || !auth.user) return { status: "error", message: "Inicia sesión para terminar el alta." };
-    const result = await createCompanyForCurrentUser(details);
+    const result = await createCompanyForCurrentUser(parsed.data);
     redirectTo = result.redirectTo;
     state = result.state;
   } catch {
+    logCompanyCreationFailure("authenticated_action");
     return { status: "error", message: "No fue posible terminar el alta. Inténtalo de nuevo; no se guardó una empresa incompleta." };
   }
   if (redirectTo) redirect(redirectTo);

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { companyDetailsSchema, ownerRegistrationSchema } from "../src/lib/access/company-registration.ts";
+import { companyDetailsSchema, companyRegistrationFieldErrors, ownerRegistrationSchema } from "../src/lib/access/company-registration.ts";
 import { requiredCompanyLegalNameSchema } from "../src/lib/company/legal-name.ts";
 
 const root = new URL("../", import.meta.url);
@@ -57,6 +57,35 @@ test("registration rejects invalid names, emails, password mismatch, short passw
   assert.equal(companyDetailsSchema.safeParse({ ...physicalPerson, rfc: "ABCD010203XY" }).success, false);
 });
 
+test("personas físicas y morales comparten las mismas reglas de RFC y errores de campo", () => {
+  const common = { companyName: "Empresa QA", legalName: "Razón social QA", address: "Domicilio QA", employerRegistrationNumber: "RP-123" };
+  const physical = companyDetailsSchema.safeParse({ ...common, taxpayerType: "physical_person_business", rfc: "abcd010101abc" });
+  const legal = companyDetailsSchema.safeParse({ ...common, taxpayerType: "legal_entity", rfc: "abc010101abc" });
+  assert.equal(physical.success, true);
+  assert.equal(physical.data?.rfc, "ABCD010101ABC");
+  assert.equal(legal.success, true);
+  assert.equal(legal.data?.rfc, "ABC010101ABC");
+
+  const invalid = companyDetailsSchema.safeParse({ ...common, taxpayerType: "physical_person_business", rfc: "ABC010101ABC" });
+  assert.equal(invalid.success, false);
+  if (!invalid.success) {
+    assert.match(companyRegistrationFieldErrors(invalid.error.issues).rfc ?? "", /13 caracteres/);
+  }
+  const missingFields = companyDetailsSchema.safeParse({ ...common, companyName: "", taxpayerType: "legal_entity", rfc: "ABC010101ABC" });
+  assert.equal(missingFields.success, false);
+  if (!missingFields.success) assert.ok(companyRegistrationFieldErrors(missingFields.error.issues).companyName);
+
+  const invalidOwner = ownerRegistrationSchema.safeParse({ ...common, taxpayerType: "legal_entity", rfc: "ABC010101ABC" });
+  assert.equal(invalidOwner.success, false);
+  if (!invalidOwner.success) {
+    const errors = companyRegistrationFieldErrors(invalidOwner.error.issues);
+    assert.match(errors.fullName ?? "", /nombre completo/i);
+    assert.match(errors.email ?? "", /correo electrónico/i);
+    assert.match(errors.password ?? "", /contraseña/i);
+    assert.match(errors.confirmation ?? "", /confirma|confirmación/i);
+  }
+});
+
 test("login links to first-company registration and no-membership login continues onboarding", async () => {
   const [loginPage, loginAction, registrationPage] = await Promise.all([
     readFile(new URL("src/app/(auth)/login/page.tsx", root), "utf8"),
@@ -71,7 +100,7 @@ test("login links to first-company registration and no-membership login continue
 });
 
 test("first-company signup keeps an authenticated session for 30 days and persists company for that identity", async () => {
-  const [actions, form, adminShell, companySettings, cookiePreference, cookiePolicy, authConfig] = await Promise.all([
+  const [actions, form, adminShell, companySettings, cookiePreference, cookiePolicy, authConfig, diagnostics] = await Promise.all([
     readFile(new URL("src/app/(auth)/crear-empresa/actions.ts", root), "utf8"),
     readFile(new URL("src/app/(auth)/crear-empresa/registration-form.tsx", root), "utf8"),
     readFile(new URL("src/components/admin/admin-shell.tsx", root), "utf8"),
@@ -79,6 +108,7 @@ test("first-company signup keeps an authenticated session for 30 days and persis
     readFile(new URL("src/lib/supabase/session-cookie-preference.ts", root), "utf8"),
     readFile(new URL("src/lib/supabase/session-cookie-policy.ts", root), "utf8"),
     readFile(new URL("supabase/config.toml", root), "utf8"),
+    readFile(new URL("src/lib/access/company-registration-diagnostics.ts", root), "utf8"),
   ]);
   assert.match(actions, /signupClient\.auth\.signUp\(\{[\s\S]*?email: parsed\.data\.email,[\s\S]*?password: parsed\.data\.password/);
   assert.match(actions, /data: \{ full_name: parsed\.data\.fullName \}/);
@@ -94,8 +124,15 @@ test("first-company signup keeps an authenticated session for 30 days and persis
   assert.match(actions, /p_legal_name: details\.legalName/);
   assert.match(actions, /p_employer_registration_number: details\.employerRegistrationNumber/);
   assert.match(actions, /p_taxpayer_type: details\.taxpayerType/);
+  assert.match(actions, /await setActiveMembershipCookie\(created\.membership_id\)/);
+  assert.match(actions, /if \(redirectTo\) redirect\(redirectTo\)/);
+  assert.match(actions, /fieldErrors: companyRegistrationFieldErrors\(parsed\.error\.issues\)/);
+  assert.match(actions, /fieldErrors: \{ rfc:/);
+  assert.match(actions, /logCompanyCreationFailure\("rpc", error\.code\)/);
   assert.doesNotMatch(actions, /user_id\s*:\s*parsed|p_user_id|role\s*:\s*["']owner["']/);
-  assert.doesNotMatch(actions, /console\.(?:log|warn|error)|JSON\.stringify\(formData/);
+  assert.doesNotMatch(actions, /console\.error\([^\n]*(?:error\.message|parsed\.data|formData|email|rfc)/i);
+  assert.match(diagnostics, /console\.error\("company_creation_failed", \{ phase, code: safeCode \}\)/);
+  assert.doesNotMatch(diagnostics, /message|email|rfc|token|payload/i);
   assert.doesNotMatch(actions, /resendOwnerConfirmation|auth\.resend/);
   assert.doesNotMatch(actions, /emailRedirectTo/);
   assert.match(form, /iniciarás sesión automáticamente/);
@@ -103,6 +140,14 @@ test("first-company signup keeps an authenticated session for 30 days and persis
   assert.match(form, /¿A nombre de quién opera el negocio\?/);
   assert.match(form, /Persona física con actividad empresarial/);
   assert.match(form, /Persona moral/);
+  assert.match(form, /noValidate onSubmit/);
+  assert.match(form, /schema\.safeParse\(Object\.fromEntries/);
+  assert.match(form, /validateBeforeSubmit\(event, setClientErrors, \(\) => setDismissedErrors\(\{\}\), companyDetailsSchema\)/);
+  assert.match(form, /validateBeforeSubmit\(event, setClientErrors, \(\) => setDismissedErrors\(\{\}\), ownerRegistrationSchema\)/);
+  assert.match(form, /aria-describedby=\{inputDescription\("rfc", errors\.rfc\)\}/);
+  assert.match(form, /value=\{details\.companyName\}/);
+  assert.match(form, /value=\{details\.address\}/);
+  assert.match(form, /href="\/seleccionar-empresa" prefetch=\{false\}[^>]*>Volver a mis empresas y roles/);
   assert.match(form, /href="\/login\?next=%2Fcrear-empresa"[^>]*>Ya tengo una cuenta · Iniciar sesión/);
   const authenticatedForm = form.slice(form.indexOf("export function FirstCompanyCompletionForm"));
   assert.doesNotMatch(authenticatedForm, /name="(?:email|password|confirmation)"/);
@@ -111,7 +156,7 @@ test("first-company signup keeps an authenticated session for 30 days and persis
   assert.match(cookiePolicy, /REMEMBER_SESSION_MAX_AGE_SECONDS\s*=\s*30\s*\*\s*24\s*\*\s*60\s*\*\s*60/);
   assert.match(cookiePolicy, /maxAge:\s*REMEMBER_SESSION_MAX_AGE_SECONDS/);
   assert.match(authConfig, /^jwt_expiry = 3600$/m);
-  assert.match(form, /Razón social \*[\s\S]*?<input name="legalName"[^>]*required/);
+  assert.match(form, /Razón social \*[\s\S]*?<input id="legalName" name="legalName"[^>]*required/);
   assert.match(adminShell, /href="\/crear-empresa"/);
   assert.doesNotMatch(adminShell, /createCompanyOpen|createCompany\(|name="legalName"/);
   assert.match(companySettings, /Razón social \*<input name="legalName" required/);

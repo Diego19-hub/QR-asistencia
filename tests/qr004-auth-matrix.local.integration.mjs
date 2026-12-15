@@ -24,6 +24,7 @@ const e2eListOnly = process.argv.includes("--e2e-list-only");
 const e2eConfirmationsDisabled = process.argv.includes("--e2e-confirmations-disabled");
 const e2eGrepIndex = process.argv.indexOf("--e2e-grep");
 const e2eGrep = e2eGrepIndex >= 0 ? process.argv[e2eGrepIndex + 1] : undefined;
+const companyCreationFlowE2eOnly = e2eOnly && /QR-073\.34\.3 flujo de empresa y roles/i.test(e2eGrep ?? "");
 const e2eAuthRealExpiryOnly = e2eOnly && /sesión recupera tras expiración real del JWT/i.test(e2eGrep ?? "");
 const e2eWhatsappInvitationOnly = e2eOnly && /invitación WhatsApp/i.test(e2eGrep ?? "");
 const e2eWhatsappInvitationFixtures = e2eWhatsappInvitationOnly || e2eBaseOnly;
@@ -826,7 +827,8 @@ async function runPlaywrightLocal(env, secrets) {
   if (autonomousTerminalOfflineE2eOnly) playwrightArgs.push("tests/e2e/autonomous-terminal-offline.spec.ts");
   if (responsiveAuditE2eOnly) playwrightArgs.push("tests/e2e/responsive-audit.spec.ts");
   if (e2eBaseOnly) playwrightArgs.push("--grep-invert", QR005_BASE_ONLY_GREP_INVERT);
-  if (e2eConfirmationsDisabled) playwrightArgs.push("tests/e2e/company-registration.spec.ts", "--grep", "registro|reintentar un correo existente");
+  if (e2eConfirmationsDisabled) playwrightArgs.push("tests/e2e/company-registration.spec.ts", "--grep", "registro|reintentar un correo existente|QR-073\.34\.3 flujo de empresa y roles");
+  if (companyCreationFlowE2eOnly) playwrightArgs.push("tests/e2e/company-registration.spec.ts");
   if (e2eGrep) playwrightArgs.push("--grep", e2eGrep);
   if (process.argv.includes("--ui")) playwrightArgs.push("--ui");
   const child = spawn(process.execPath, playwrightArgs, {
@@ -1773,6 +1775,9 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       process.stdout.write("PASS seeded one inactive dossier employee only in the disposable database\n");
     }
     const unlinkedEmployee = await createHttpUser("e2e-unlinked-employee", "employee", companyA);
+    const companyCreationEmployee = e2eOnly && (!e2eGrep || companyCreationFlowE2eOnly || e2eConfirmationsDisabled)
+      ? await createHttpUser("e2e-company-creation-employee", "employee", companyA, { employee: true, branchId: branchA })
+      : null;
     if (employeeCredentialExportE2eOnly || responsiveAuditE2eOnly) {
       const issuedCredential = await request(`/api/employees/${employeeA.employeeId}/qr?companyId=${companyA}`, { user: adminA, method: "POST", body: {} });
       assert.equal(issuedCredential.status, 200, "authorized test owner issues one synthetic QR before the credential-export browser test");
@@ -1990,6 +1995,10 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       QR005_EMPLOYEE_EMAIL: employeeA.email,
       QR005_EMPLOYEE_PASSWORD: employeeA.password,
       QR005_EMPLOYEE_A_ID: employeeA.employeeId,
+      ...(companyCreationEmployee ? {
+        QR005_COMPANY_CREATION_EMPLOYEE_EMAIL: companyCreationEmployee.email,
+        QR005_COMPANY_CREATION_EMPLOYEE_PASSWORD: companyCreationEmployee.password,
+      } : {}),
       ...(whatsappExistingAccounts ? {
         QR005_WHATSAPP_EXISTING_EMPLOYEE_EMAIL_RETRY_0: whatsappExistingAccounts.employee[0].email,
         QR005_WHATSAPP_EXISTING_EMPLOYEE_PASSWORD_RETRY_0: whatsappExistingAccounts.employee[0].password,
@@ -5366,7 +5375,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
 
   // Keep company creation last: it adds a new Owner membership to each creator.
   const beforeAdditionalCompanyB = await companyAndDataSnapshot(companyB);
-  const validNewCompanyPayload = (name, rfc) => ({ taxpayerType: "legal_entity", name, legalName: "Synthetic legal name", address: "123 Synthetic QA Avenue", employerRegistrationNumber: "RP-QA-456", rfc });
+  const validNewCompanyPayload = (name, rfc, taxpayerType = "legal_entity") => ({ taxpayerType, name, legalName: "Synthetic legal name", address: "123 Synthetic QA Avenue", employerRegistrationNumber: "RP-QA-456", rfc });
   response = await request("/api/companies", { method: "POST", body: validNewCompanyPayload("Synthetic unauthenticated company", "UNA010101ABC") }); assert.equal(response.status, 401);
 
   const originalSupervisorRole = (await dbPool.query("select role,active from public.company_memberships where company_id=$1 and user_id=$2", [companyA, supervisorA.userId])).rows[0];
@@ -5384,6 +5393,11 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   assert.deepEqual((await dbPool.query("select role,active from public.company_memberships where company_id=$1 and user_id=$2", [companyA, employeeA.userId])).rows[0], originalEmployeeRole, "creating a tenant preserves the existing Employee membership");
   response = await request(`/api/admin/permissions?companyId=${companyA}`, { user: employeeA }); assert.equal(response.status, 403, "the new Owner membership does not elevate the Employee in a previous company");
   response = await request(`/api/company?companyId=${companyB}`, { user: employeeA }); assert.equal(response.status, 403, "Employee cannot enter an unrelated company after creating one");
+  response = await request("/api/companies", { user: employeeA, method: "POST", body: validNewCompanyPayload(`Synthetic employee physical company ${randomUUID()}`, "ABCD010101ABC", "physical_person_business") }); assert.equal(response.status, 201, "an existing Employee account can create a physical-person company with a 13-character RFC");
+  const employeePhysicalCompany = (await response.json()).item;
+  assert.equal((await dbPool.query("select taxpayer_type from public.companies where id=$1", [employeePhysicalCompany.id])).rows[0].taxpayer_type, "physical_person_business");
+  assert.deepEqual((await dbPool.query("select role,active from public.company_memberships where company_id=$1 and user_id=$2", [companyA, employeeA.userId])).rows[0], originalEmployeeRole, "creating a physical-person company preserves the existing Employee membership");
+  response = await request(`/api/company?companyId=${companyB}`, { user: employeeA }); assert.equal(response.status, 403, "physical-person company creation does not grant access to an unrelated tenant");
 
   response = await request("/api/companies", { user: ownerA, method: "POST", body: validNewCompanyPayload(`Synthetic second company ${randomUUID()}`, "QAQ010101ABC") }); assert.equal(response.status, 201);
   const newlyCreatedCompany = (await response.json()).item;
@@ -5393,7 +5407,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   response = await request(`/api/company?companyId=${newlyCreatedCompany.id}`, { user: supervisorA }); assert.equal(response.status, 403, "another member cannot enter the newly created company");
   response = await request("/api/companies", { user: ownerA, method: "POST", body: { name: "Invalid synthetic company", address: "123 Synthetic QA Avenue", employerRegistrationNumber: "RP-QA-INVALID", rfc: "INVALID" } }); assert.equal(response.status, 422);
   assert.deepEqual(await companyAndDataSnapshot(companyB), beforeAdditionalCompanyB, "company creation leaves the unrelated tenant unchanged");
-  for (const [created, identity] of [[supervisorCompany, supervisorA], [employeeCompany, employeeA], [newlyCreatedCompany, ownerA]]) {
+  for (const [created, identity] of [[supervisorCompany, supervisorA], [employeeCompany, employeeA], [employeePhysicalCompany, employeeA], [newlyCreatedCompany, ownerA]]) {
     const membership = await identity.client.from("company_memberships").select("role,active").eq("company_id", created.id).eq("user_id", identity.userId).maybeSingle();
     assert.deepEqual(membership.data, { role: "owner", active: true }, "only the authenticated creator receives Owner membership in the new tenant");
     assert.ok((await snapshot(created.id)).audit.some((entry) => entry.actor_user_id === identity.userId && entry.entity_table === "companies" && entry.action === "INSERT"), "company creation is audited");

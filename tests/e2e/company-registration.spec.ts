@@ -99,3 +99,75 @@ test("reintentar un correo existente no revela la cuenta ni cambia su contraseñ
   await qr.signIn(page, qr.fixture("ADMIN_EMAIL"), qr.fixture("ADMIN_PASSWORD"));
   await expect(page).toHaveURL(/\/admin(?:\?|$)/);
 });
+
+test("QR-073.34.3 flujo de empresa y roles conserva la membresía Employee y activa Owner", async ({ page, qr }) => {
+  await qr.signIn(page, qr.fixture("COMPANY_CREATION_EMPLOYEE_EMAIL"), qr.fixture("COMPANY_CREATION_EMPLOYEE_PASSWORD"));
+  await expect(page).toHaveURL(/\/mi-qr(?:\?|$)/);
+  await page.goto("/crear-empresa");
+  await expect(page.getByRole("heading", { name: "Crear una empresa" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Volver a mis empresas y roles" }).click();
+  // With one membership, the selector deliberately returns to that role. The
+  // old prefetched redirect must not trap the user after a second membership is added.
+  await expect(page).toHaveURL(/\/mi-qr(?:\?|$)/);
+  await page.getByRole("link", { name: "Crear empresa" }).click();
+  await expect(page.getByRole("heading", { name: "Crear una empresa" })).toBeVisible();
+
+  const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 3).toUpperCase();
+  const details = {
+    taxpayerType: "physical_person_business",
+    name: `Empresa Employee QA ${crypto.randomUUID()}`,
+    legalName: "Titular de prueba sintético",
+    address: "Domicilio de prueba, sin datos reales",
+    employerRegistrationNumber: `RP-QA-${suffix}`,
+    rfc: `QAAA010101${suffix}`,
+  };
+  await page.getByLabel("Nombre de la empresa").fill(details.name);
+  await page.getByRole("radio", { name: "Persona física con actividad empresarial" }).check();
+  await page.getByLabel("Razón social *").fill(details.legalName);
+  await page.getByLabel("Domicilio de la empresa *").fill(details.address);
+  await page.getByLabel("RFC *").fill(details.rfc);
+  await page.getByLabel("Número de registro patronal *").fill(details.employerRegistrationNumber);
+  await page.getByRole("button", { name: "Crear empresa" }).click();
+
+  await expect(page).toHaveURL(/\/admin(?:\?|$)/);
+  await expect(page.getByRole("main").getByText(details.name, { exact: true })).toBeVisible();
+  const identity = await page.evaluate(async () => {
+    const response = await fetch("/api/me", { cache: "no-store" });
+    return { status: response.status, body: await response.json() };
+  }) as { status: number; body: { memberships?: { companyId: string; companyName: string; role: string }[] } };
+  expect(identity.status).toBe(200);
+  expect(identity.body.memberships).toHaveLength(2);
+  expect(identity.body.memberships).toEqual(expect.arrayContaining([
+    expect.objectContaining({ companyName: details.name, role: "owner", companyId: expect.any(String) }),
+    expect.objectContaining({ companyName: qr.fixture("COMPANY_A_NAME"), role: "employee" }),
+  ]));
+  const createdCompanyId = identity.body.memberships?.find((membership) => membership.companyName === details.name)?.companyId;
+  expect(createdCompanyId).toBeTruthy();
+
+  const duplicateSubmissions = await page.evaluate(async (body) => Promise.all([1, 2].map(async () => {
+    const response = await fetch("/api/companies", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, body: await response.json() };
+  })), details);
+  expect(duplicateSubmissions.map((result) => result.status)).toEqual([201, 201]);
+  expect(duplicateSubmissions.map((result) => result.body.item?.id)).toEqual([createdCompanyId, createdCompanyId]);
+
+  await page.getByRole("link", { name: "Cambiar empresa o rol" }).click();
+  await expect(page.getByRole("heading", { name: "Elige empresa y rol" })).toBeVisible();
+  const employeeMembership = page.getByRole("button").filter({ hasText: qr.fixture("COMPANY_A_NAME") }).filter({ hasText: "Empleado" });
+  await expect(employeeMembership).toHaveCount(1);
+  await employeeMembership.click();
+  await expect(page).toHaveURL(/\/mi-qr(?:\?|$)/);
+
+  await page.getByRole("link", { name: "Cambiar empresa o rol" }).click();
+  await expect(page.getByRole("heading", { name: "Elige empresa y rol" })).toBeVisible();
+  const ownerMembership = page.getByRole("button").filter({ hasText: details.name }).filter({ hasText: "Propietario" });
+  await expect(ownerMembership).toHaveCount(1);
+  await ownerMembership.click();
+  await expect(page).toHaveURL(/\/admin(?:\?|$)/);
+  await expect(page.getByRole("main").getByText(details.name, { exact: true })).toBeVisible();
+});

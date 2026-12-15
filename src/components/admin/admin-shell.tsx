@@ -105,7 +105,7 @@ export function AdminShell({
             </Link>;
           })}
         </nav>
-        <Link href="/seleccionar-empresa" className="mt-2 flex min-h-10 items-center rounded-xl px-3 text-xs font-medium text-slate-300 hover:bg-white/8 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300">Cambiar empresa o rol</Link>
+        <Link href="/seleccionar-empresa" prefetch={false} className="mt-2 flex min-h-10 items-center rounded-xl px-3 text-xs font-medium text-slate-300 hover:bg-white/8 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300">Cambiar empresa o rol</Link>
       </div>
       <div className="mt-auto border-t border-white/10 p-4">
         <LegalDocumentLinks enabled={legalDocumentsAvailable} inverse className="mb-3 justify-start" />
