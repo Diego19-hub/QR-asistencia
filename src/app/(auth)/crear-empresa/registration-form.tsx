@@ -53,6 +53,7 @@ function CompanyFields({ pending }: { pending: boolean }) {
 export function OwnerRegistrationForm({ fullName = "", legalDocumentsAvailable = false }: { fullName?: string; legalDocumentsAvailable?: boolean }) {
   const [state, action, pending] = useActionState(registerOwner, initialState);
   return <form action={action} className="space-y-4">
+    <Link href="/login?next=%2Fcrear-empresa" className="flex min-h-12 w-full items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-4 text-sm font-semibold text-blue-800 transition hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-600/20">Ya tengo una cuenta · Iniciar sesión</Link>
     <Message state={state} />
     <label className="block text-sm font-medium text-slate-800">Nombre completo del propietario
       <input name="fullName" type="text" autoComplete="name" minLength={COMPANY_REGISTRATION_FULL_NAME_MIN_LENGTH} maxLength={COMPANY_REGISTRATION_FULL_NAME_MAX_LENGTH} defaultValue={fullName} required disabled={pending} className="mt-1.5 h-12 w-full rounded-xl border border-slate-300 px-3.5 text-base text-slate-950 outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 disabled:bg-slate-100" />
@@ -69,7 +70,6 @@ export function OwnerRegistrationForm({ fullName = "", legalDocumentsAvailable =
     <CompanyFields pending={pending} />
     <p className="text-xs leading-5 text-slate-600">Al crear la cuenta, iniciarás sesión automáticamente. No necesitas confirmar tu correo; la empresa y tu rol de propietaria se guardan juntos.</p>
     <button type="submit" disabled={pending} className="min-h-12 w-full rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white transition hover:bg-blue-800 active:bg-blue-900 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-600/30 disabled:cursor-wait disabled:opacity-60">{pending ? "Creando cuenta…" : "Crear cuenta y empresa"}</button>
-    <p className="text-center text-sm text-slate-600">¿Ya tienes cuenta? <Link href="/login" className="font-semibold text-blue-700 underline underline-offset-2">Inicia sesión</Link></p>
     <LegalDocumentLinks enabled={legalDocumentsAvailable} />
   </form>;
 }

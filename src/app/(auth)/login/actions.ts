@@ -35,6 +35,8 @@ export async function signIn(formData: FormData) {
     if (!error && data.user) {
       if (requestedNext === "/invitacion/compartida") {
         destination = requestedNext;
+      } else if (requestedNext === "/crear-empresa") {
+        destination = requestedNext;
       } else {
         const { data: memberships, error: membershipError } = await supabase
           .from("company_memberships")

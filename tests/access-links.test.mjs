@@ -54,12 +54,16 @@ test("login return destinations are a closed set and must match the membership r
   assert.equal(accessReturnDestination("/scanner"), "/scanner");
   assert.equal(accessReturnDestination("/mi-qr"), "/mi-qr");
   assert.equal(accessReturnDestination("/invitacion/compartida"), "/invitacion/compartida");
+  assert.equal(accessReturnDestination("/crear-empresa"), "/crear-empresa");
   for (const unsafe of ["//attacker.example", "https://attacker.example", "/scanner?companyId=secret", "/admin", "\\\\attacker.example"]) {
     assert.equal(accessReturnDestination(unsafe), null);
   }
   assert.equal(destinationForAccessRole("supervisor", "/scanner"), "/scanner");
   assert.equal(destinationForAccessRole("employee", "/scanner"), "/mi-qr");
   assert.equal(destinationForAccessRole("employee", "/mi-qr"), "/mi-qr");
+  assert.equal(destinationForAccessRole("owner", "/crear-empresa"), "/crear-empresa");
+  assert.equal(destinationForAccessRole("supervisor", "/crear-empresa"), "/crear-empresa");
+  assert.equal(destinationForAccessRole("employee", "/crear-empresa"), "/crear-empresa");
   assert.equal(destinationForAccessRole("admin", "/invitacion/compartida"), "/login?error=no-company");
   assert.equal(destinationForAccessRole("admin", "/scanner"), "/login?error=no-company");
 });
@@ -117,6 +121,8 @@ test("access routes retain server-side role, active membership, employee linkage
   assert.match(settingsPage, /getAuthRedirectUrl\("confirm"\)\?\.origin/);
   assert.ok(loginAction.indexOf("pending.length") < loginAction.indexOf("const choices"), "pending invitations keep precedence over access-link return routing");
   assert.match(loginAction, /requestedNext === "\/invitacion\/compartida"/);
+  assert.match(loginAction, /requestedNext === "\/crear-empresa"/);
+  assert.ok(loginAction.indexOf('requestedNext === "/crear-empresa"') < loginAction.indexOf('from("company_memberships")'), "explicit company creation return goes to its form without a company-role gate");
 });
 
 test("access link controls remain usable in a narrow mobile layout", async () => {
@@ -133,6 +139,8 @@ test("access link controls remain usable in a narrow mobile layout", async () =>
   assert.match(invitationForm, /confirmar su identidad y completar su nombre y contraseña antes de aceptar/);
   assert.doesNotMatch(invitationForm, /Supabase Auth/);
   assert.match(loginPage, /next === "\/invitacion\/compartida"/);
+  assert.match(loginPage, /next === "\/crear-empresa"/);
+  assert.match(loginPage, /volverás al formulario para crear tu empresa/);
   assert.match(loginPage, /No necesitas crear una empresa/);
   assert.match(loginPage, /href="\/crear-empresa"/);
   assert.match(sharedInvitationPage, /Revisa la empresa y el acceso asignado abajo/);

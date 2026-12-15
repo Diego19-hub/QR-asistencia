@@ -37,6 +37,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
       const { data: auth, error: authError } = await supabase.auth.getUser();
       if (!authError && auth.user) {
         if (next === "/invitacion/compartida") redirect(next);
+        if (next === "/crear-empresa") redirect(next);
 
         const { data: memberships, error: membershipError } = await supabase.from("company_memberships")
           .select("id,company_id,role").eq("user_id", auth.user.id).eq("active", true);
@@ -79,7 +80,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
             Iniciar sesión
           </h1>
           <p className="mt-2 text-sm leading-6 text-slate-600">
-            Accede con el correo y la contraseña de tu cuenta de trabajo.
+            {next === "/crear-empresa" ? "Inicia sesión y volverás al formulario para crear tu empresa con esta cuenta." : "Accede con el correo y la contraseña de tu cuenta de trabajo."}
           </p>
         </div>
 
@@ -161,13 +162,15 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
             <>
               Estás continuando una invitación. Si aún no tienes cuenta, abre el correo de invitación de Asistencia QR y confirma tu correo; después podrás completar y aceptar el acceso asignado. No necesitas crear una empresa. <Link href="/invitacion/compartida" className="font-semibold text-blue-700 underline underline-offset-2">Volver a la invitación</Link>
             </>
+          ) : next === "/crear-empresa" ? (
+            <>Después de iniciar sesión podrás crear tu empresa con esta cuenta. <Link href="/crear-empresa" className="font-semibold text-blue-700 underline underline-offset-2">Volver al formulario</Link></>
           ) : (
             <>¿No tienes empresa? <Link href="/crear-empresa" className="font-semibold text-blue-700 underline underline-offset-2">Crear empresa</Link></>
           )}
         </p>
-        <p className="mt-3 text-center text-xs leading-5 text-slate-500">
+        {next === "/crear-empresa" ? null : <p className="mt-3 text-center text-xs leading-5 text-slate-500">
           Si ya perteneces a una empresa, solicita acceso a la persona propietaria.
-        </p>
+        </p>}
         <div className="mt-6 border-t border-slate-100 pt-4">
           <LegalDocumentLinks enabled={legalDocumentsAvailable} />
         </div>

@@ -1,6 +1,6 @@
 import type { MembershipRole } from "@/lib/access/user-management";
 
-export type AccessReturnDestination = "/scanner" | "/mi-qr" | "/invitacion/compartida";
+export type AccessReturnDestination = "/scanner" | "/mi-qr" | "/invitacion/compartida" | "/crear-empresa";
 export type AccessRole = MembershipRole;
 
 export function getPermanentAccessLinks(appOrigin: string) {
@@ -26,13 +26,14 @@ export function createWhatsAppShareUrl(message: string, accessUrl: string) {
 }
 
 export function accessReturnDestination(value: unknown): AccessReturnDestination | null {
-  return value === "/scanner" || value === "/mi-qr" || value === "/invitacion/compartida" ? value : null;
+  return value === "/scanner" || value === "/mi-qr" || value === "/invitacion/compartida" || value === "/crear-empresa" ? value : null;
 }
 
 export function destinationForAccessRole(role: AccessRole | string, requested?: AccessReturnDestination | null) {
   if (role !== "owner" && role !== "supervisor" && role !== "employee") return "/login?error=no-company";
   if (role !== "owner" && role !== "supervisor" && role !== "employee") return "/login?error=no-company";
   if (requested === "/invitacion/compartida") return requested;
+  if (requested === "/crear-empresa") return requested;
   if (requested === "/scanner" && role === "supervisor") return requested;
   if (requested === "/mi-qr" && role === "employee") return requested;
   if (role === "owner") return "/admin";

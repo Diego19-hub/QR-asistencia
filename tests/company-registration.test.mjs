@@ -89,6 +89,7 @@ test("first-company signup keeps an authenticated session for 30 days and persis
   assert.doesNotMatch(actions, /emailRedirectTo|auth\.resend/);
   assert.match(actions, /create_company_for_current_owner/);
   assert.doesNotMatch(actions, /create_first_company_for_current_user|from\("company_memberships"\)/);
+  assert.equal(actions.split("No fue posible completar el registro. Revisa los datos o, si ya tienes cuenta, inicia sesión.").length - 1, 3, "existing-account signup collisions share the same generic message as other signup failures");
   assert.match(actions, /p_address: details\.address/);
   assert.match(actions, /p_legal_name: details\.legalName/);
   assert.match(actions, /p_employer_registration_number: details\.employerRegistrationNumber/);
@@ -102,6 +103,9 @@ test("first-company signup keeps an authenticated session for 30 days and persis
   assert.match(form, /¿A nombre de quién opera el negocio\?/);
   assert.match(form, /Persona física con actividad empresarial/);
   assert.match(form, /Persona moral/);
+  assert.match(form, /href="\/login\?next=%2Fcrear-empresa"[^>]*>Ya tengo una cuenta · Iniciar sesión/);
+  const authenticatedForm = form.slice(form.indexOf("export function FirstCompanyCompletionForm"));
+  assert.doesNotMatch(authenticatedForm, /name="(?:email|password|confirmation)"/);
   assert.match(form, /no su vigencia ante el SAT/);
   assert.match(cookiePreference, /from "\.\/session-cookie-policy"/);
   assert.match(cookiePolicy, /REMEMBER_SESSION_MAX_AGE_SECONDS\s*=\s*30\s*\*\s*24\s*\*\s*60\s*\*\s*60/);
