@@ -34,8 +34,8 @@ async function scannerContext(request: Request, enableBrowser: boolean) {
   const selectedMembership = selectedId ? memberships.find((membership) => membership.id === selectedId) : null;
   const soleEligible = allMemberships?.length === 1 && memberships.length === 1 ? memberships[0] : null;
   const actorMembership = selectedMembership ?? soleEligible;
-  if (!actorMembership && (allMemberships ?? []).length > 1) return contextError("company_selection_required", "Selecciona una empresa y una membresía Owner o Supervisor antes de abrir el escáner.", 409);
-  if (!actorMembership) return contextError("scanner_forbidden", "El escáner solo está disponible para Owner y Supervisor.", 403);
+  if (!actorMembership && (allMemberships ?? []).length > 1) return contextError("company_selection_required", "Selecciona una empresa y una membresía de propietaria o supervisión antes de abrir el escáner.", 409);
+  if (!actorMembership) return contextError("scanner_forbidden", "El escáner solo está disponible para personas propietarias y supervisoras.", 403);
   const requestedCompany = new URL(request.url).searchParams.get("companyId");
   const companyId = actorMembership.company_id;
   const actorRole = actorMembership.role;

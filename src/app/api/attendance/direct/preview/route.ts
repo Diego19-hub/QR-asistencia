@@ -26,7 +26,7 @@ export async function POST(request: Request) {
   if (!resolved.ok) return scopeError(resolved);
   const { scope } = resolved;
   const permission = await checkAdminCompanyPermission(scope, "attendance.record_direct");
-  const denied = permissionCheckError(permission, "Solo un Owner autorizado puede preparar registros directos.");
+  const denied = permissionCheckError(permission, "Solo una persona propietaria autorizada puede preparar registros directos.");
   if (denied) return denied;
 
   const body = await readBoundedJson(request, 32_000);

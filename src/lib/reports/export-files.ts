@@ -100,7 +100,7 @@ export async function createReportWorkbook(company: string, generatedAt: Date, f
     const sheet = index === 0 ? detail : workbook.addWorksheet(`Asistencias ${index + 1}`, { views: [{ state: "frozen", ySplit: 1 }] });
     sheet.columns = detailColumns;
     for (const row of segment) {
-      sheet.addRow({ employee: safeText(row.employeeName), number: safeText(row.employeeNumber), employeeActive: row.employeeActive === undefined ? "No disponible" : row.employeeActive ? "Activo actualmente" : "Inactivo actualmente", branch: safeText(row.branchName), date: excelDate(row.workDate), origin: row.originKind === "agreed_correction" ? "Jornada incorporada por acuerdo · sin evidencia QR" : row.originKind === "owner_direct" ? `Registro directo por el ${reportRoleLabels.owner}` : "Registro original por escaneo QR",
+      sheet.addRow({ employee: safeText(row.employeeName), number: safeText(row.employeeNumber), employeeActive: row.employeeActive === undefined ? "No disponible" : row.employeeActive ? "Activo actualmente" : "Inactivo actualmente", branch: safeText(row.branchName), date: excelDate(row.workDate), origin: row.originKind === "agreed_correction" ? "Jornada incorporada por acuerdo · sin evidencia QR" : row.originKind === "owner_direct" ? `Registro directo de la ${reportRoleLabels.owner}` : "Registro original por escaneo QR",
         schedule: row.scheduledMinutes === null ? "Sin horario histórico" : `${time(row.scheduledStartAt, row.timezone)}–${time(row.scheduledEndAt, row.timezone)} (${row.scheduledMinutes} min)`,
         in: dateTime(row.clockIn, row.timezone), mealStart: dateTime(row.mealStart, row.timezone), mealEnd: dateTime(row.mealEnd, row.timezone), out: dateTime(row.clockOut, row.timezone),
         presence: row.presenceMinutes, presenceHours: row.presenceMinutes / 1440, paid: row.paidBreakMinutes, paidHours: row.paidBreakMinutes / 1440, unpaid: row.unpaidBreakMinutes, unpaidHours: row.unpaidBreakMinutes / 1440,
@@ -341,7 +341,7 @@ export async function createReportPdf(company: string, generatedAt: Date, filter
     { title: "Fecha", width: 54, value: (r: ReportRow) => r.workDate },
     { title: "Persona empleada", width: 121, value: (r: ReportRow) => `${r.employeeName}${r.employeeActive === undefined ? "" : r.employeeActive ? " · activo actual" : " · inactivo actual"}` },
     { title: "Sucursal", width: 80, value: (r: ReportRow) => r.branchName },
-    { title: "Origen", width: 90, value: (r: ReportRow) => r.originKind === "agreed_correction" ? "Corrección acordada · sin evidencia original" : r.originKind === "owner_direct" ? `Registro directo por el ${reportRoleLabels.owner}` : "Escaneo QR" },
+    { title: "Origen", width: 90, value: (r: ReportRow) => r.originKind === "agreed_correction" ? "Corrección acordada · sin evidencia original" : r.originKind === "owner_direct" ? `Registro directo de la ${reportRoleLabels.owner}` : "Escaneo QR" },
     { title: "Conformidad", width: 75, value: (r: ReportRow) => r.originKind !== "owner_direct" ? "No aplica" : r.employeeAcknowledgementAvailable === false ? "No disponible" : r.employeeAcknowledgementStatus === "confirmed" ? "Confirmada" : r.employeeAcknowledgementStatus === "pending" ? `Pendiente de la ${reportRoleLabels.employee}` : "No disponible" },
     { title: "Horario", width: 105, value: (r: ReportRow) => r.scheduledMinutes === null ? "Sin horario histórico" : `${time(r.scheduledStartAt, r.timezone)} – ${time(r.scheduledEndAt, r.timezone)} (${r.scheduledMinutes} min)` },
     { title: "Movimientos", width: 114, value: (r: ReportRow) => `Entrada: ${time(r.clockIn, r.timezone)}\nComida: ${time(r.mealStart, r.timezone)} – ${time(r.mealEnd, r.timezone)}\nSalida: ${time(r.clockOut, r.timezone)}` },
@@ -401,7 +401,7 @@ export async function createReportPdf(company: string, generatedAt: Date, filter
   if (dossier) {
     drawSection(doc, "Expediente laboral · trazabilidad", left, width, bottom);
     paragraph(doc, `Empleado: ${dossier.employee.number} · ${dossier.employee.name} · Periodo: ${dossier.period.from} a ${dossier.period.to} · Jornadas: ${dossier.sessions.length}.`, left + 4, width - 8, { size: 8, color: COLORS.text });
-    paragraph(doc, `Movimientos originales: ${dossier.originalEvents.length} · Descansos originales: ${dossier.originalBreaks.length} · Capturas Owner: ${dossier.ownerDirectEntries.length} · Conformidades: ${dossier.ownerDirectAcknowledgements.length}.`, left + 4, width - 8, { size: 8, color: COLORS.text });
+    paragraph(doc, `Movimientos originales: ${dossier.originalEvents.length} · Descansos originales: ${dossier.originalBreaks.length} · Registros directos de la persona propietaria: ${dossier.ownerDirectEntries.length} · Conformidades: ${dossier.ownerDirectAcknowledgements.length}.`, left + 4, width - 8, { size: 8, color: COLORS.text });
     paragraph(doc, `Hora de captura de movimientos QR: ${dossier.captureAuditComplete ? "disponible en bitácora" : dossier.captureAuditAvailable ? "parcial; verificar cada movimiento" : "No disponible por permisos"}. Hora del movimiento y hora de captura son datos distintos.`, left + 4, width - 8, { size: 7.5, color: COLORS.muted });
     drawTable(doc, left, width, bottom, [
       { title: "Creada", width: 65, value: (item: EmployeeAttendanceDossier["corrections"][number]) => String(item.created_at ?? "") },

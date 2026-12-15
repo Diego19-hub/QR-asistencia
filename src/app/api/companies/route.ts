@@ -41,7 +41,7 @@ export async function POST(request: Request) {
     p_address: parsed.data.address,
     p_employer_registration_number: parsed.data.employerRegistrationNumber,
   });
-  if (rpcError?.code === "42501") return error("owner_required", "Solo un propietario activo puede crear otra empresa.", 403);
+  if (rpcError?.code === "42501") return error("owner_required", "Tu sesión no está autorizada para crear esta empresa.", 403);
   if (rpcError?.code === "22023") return error("validation_failed", "Revisa los datos de la empresa.", 422);
   if (rpcError?.code === "23505") return error("company_conflict", "El RFC ya está registrado.", 409);
   if (rpcError || !Array.isArray(data) || !data[0]?.company_id || !data[0]?.membership_id) {

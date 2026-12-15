@@ -67,7 +67,7 @@ export function OwnerRegistrationForm({ fullName = "", legalDocumentsAvailable =
       <input name="confirmation" type="password" autoComplete="new-password" minLength={COMPANY_REGISTRATION_PASSWORD_MIN_LENGTH} maxLength={COMPANY_REGISTRATION_PASSWORD_MAX_LENGTH} required disabled={pending} className="mt-1.5 h-12 w-full rounded-xl border border-slate-300 px-3.5 text-base text-slate-950 outline-none focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10 disabled:bg-slate-100" />
     </label>
     <CompanyFields pending={pending} />
-    <p className="text-xs leading-5 text-slate-600">Al crear la cuenta, iniciarás sesión automáticamente. No necesitas confirmar tu correo; la empresa y la membresía Owner se guardan juntas.</p>
+    <p className="text-xs leading-5 text-slate-600">Al crear la cuenta, iniciarás sesión automáticamente. No necesitas confirmar tu correo; la empresa y tu rol de propietaria se guardan juntos.</p>
     <button type="submit" disabled={pending} className="min-h-12 w-full rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white transition hover:bg-blue-800 active:bg-blue-900 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-600/30 disabled:cursor-wait disabled:opacity-60">{pending ? "Creando cuenta…" : "Crear cuenta y empresa"}</button>
     <p className="text-center text-sm text-slate-600">¿Ya tienes cuenta? <Link href="/login" className="font-semibold text-blue-700 underline underline-offset-2">Inicia sesión</Link></p>
     <LegalDocumentLinks enabled={legalDocumentsAvailable} />
@@ -80,9 +80,9 @@ export function FirstCompanyCompletionForm({ fullName = "", legalDocumentsAvaila
     {fullName ? <p className="rounded-xl bg-blue-50 px-4 py-3 text-sm text-blue-950">Sesión lista para <strong>{fullName}</strong>. El nombre solo se usa como dato de presentación.</p> : null}
     <Message state={state} />
     <CompanyFields pending={pending} />
-    <p className="text-xs leading-5 text-slate-600">La empresa y la primera membresía Owner se crean juntas con tu sesión autenticada.</p>
-    <button type="submit" disabled={pending} className="min-h-12 w-full rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white transition hover:bg-blue-800 active:bg-blue-900 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-600/30 disabled:cursor-wait disabled:opacity-60">{pending ? "Completando alta…" : "Crear empresa como Owner"}</button>
-    <p className="text-center text-sm text-slate-600"><Link href="/login" className="font-semibold text-blue-700 underline underline-offset-2">Volver al inicio de sesión</Link></p>
+    <p className="text-xs leading-5 text-slate-600">La empresa y tu rol de propietaria se crearán juntos con la sesión actual. Tus otras membresías no cambiarán.</p>
+    <button type="submit" disabled={pending} className="min-h-12 w-full rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white transition hover:bg-blue-800 active:bg-blue-900 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-600/30 disabled:cursor-wait disabled:opacity-60">{pending ? "Creando empresa…" : "Crear empresa"}</button>
+    <p className="text-center text-sm text-slate-600"><Link href="/seleccionar-empresa" className="font-semibold text-blue-700 underline underline-offset-2">Volver a mis empresas y roles</Link></p>
     <LegalDocumentLinks enabled={legalDocumentsAvailable} />
   </form>;
 }

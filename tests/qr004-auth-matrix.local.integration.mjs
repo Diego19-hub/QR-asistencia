@@ -122,7 +122,7 @@ const rpcSecurityCiSuites = [
   "qr004_phase9_rpc_authorization_test.sql",
 ];
 const phase10ResidualSuites = ["qr004_phase10_residual_authorization_test.sql"];
-const companyRegistrationSuites = ["first_company_registration_test.sql"];
+const companyRegistrationSuites = ["first_company_registration_test.sql", "create_additional_company_test.sql"];
 const companySensitiveDataSuites = [
   "first_company_registration_test.sql",
   "create_additional_company_test.sql",
@@ -1241,7 +1241,7 @@ try {
 
   if (companyRegistrationOnly) {
     assert.deepEqual(suites, companyRegistrationSuites, "company registration mode runs only its dedicated pgTAP suite");
-    process.stdout.write("PASS isolated first-company registration RLS/RPC suite only; no remote project, HTTP Auth, QR, PIN, scan, or attendance flow started\n");
+    process.stdout.write("PASS isolated company registration and additional-tenant RLS/RPC suites only; no remote project, HTTP Auth, QR, PIN, scan, or attendance flow started\n");
   } else if (companySensitiveDataOnly) {
     assert.deepEqual(suites, companySensitiveDataSuites, "sensitive-data mode runs only its dedicated pgTAP suite");
     process.stdout.write("PASS isolated company/employee sensitive-data RLS/RPC suite only; no remote project, HTTP Auth, QR, PIN, scan, or attendance flow started\n");
@@ -1316,7 +1316,7 @@ try {
   } else if (phase10ResidualOnly) {
     process.stdout.write("PASS isolated QR-004 Phase 10.2 authorization/audit suite only; no HTTP Auth, Next.js, QR processing, PIN, scan, or attendance flow started\n");
   } else if (companyRegistrationOnly) {
-    process.stdout.write("PASS isolated first-company registration suite used only a disposable local PostgreSQL stack and synthetic Auth rows\n");
+    process.stdout.write("PASS isolated company registration and additional-tenant suites used only a disposable local PostgreSQL stack and synthetic Auth rows\n");
   } else if (companySensitiveDataOnly) {
     process.stdout.write("PASS isolated company/employee sensitive-data suite used only a disposable local PostgreSQL stack and synthetic Auth rows\n");
   } else if (attendanceImmutabilityOnly) {
@@ -2232,7 +2232,8 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     verify.equal(response.status, 503, "missing key blocks QR issuance");
     let errorPayload = await response.json();
     verify.equal(errorPayload.error?.code, "credential_encryption_unavailable");
-    verify.match(errorPayload.error?.message ?? "", /QR_CREDENTIAL_ENCRYPTION_KEY.*64 caracteres hexadecimales/);
+    verify.match(errorPayload.error?.message ?? "", /No se puede recuperar la credencial en este momento/);
+    verify.doesNotMatch(errorPayload.error?.message ?? "", /QR_CREDENTIAL_ENCRYPTION_KEY|hexadecimales|32 bytes/);
     response = await request(qrPath, { user: adminA, method: "POST", body: { action: "recover" } });
     verify.equal(response.status, 503, "missing key blocks recovery");
     verify.deepEqual(await qrSnapshot(), before, "missing key does not mutate QR or audit state");
@@ -4719,7 +4720,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     let onboardingPage = await actionBrowser.bodyText();
     assert.match(onboardingPage, /Completar cuenta y aceptar invitación/);
     assert.match(onboardingPage, new RegExp(invitationFlowFixtures.inviteEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    assert.match(onboardingPage, /Correo confirmado por Supabase Auth/);
+    assert.match(onboardingPage, /Correo confirmado/);
     assert.match(onboardingPage, /Nombre completo/);
     assert.doesNotMatch(onboardingPage, /<input[^>]+name="email"/i);
     const newAccountBeforeInvalid = await snapshot(companyA);
@@ -5363,25 +5364,41 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   const auditRevoke = await dbPool.query("select count(*)::int n from public.audit_log where company_id=$1 and entity_id=$2 and action='USER_INVITATION_REVOKED'", [companyA, revokedInvite.data]); assert.equal(auditRevoke.rows[0].n, 1);
   process.stdout.write("PASS invitation RPC enforces recipient, expiry, revocation, single-use and audit semantics with local JWT identities\n");
 
-  // Keep owner company creation last: it adds another owner membership and
-  // would otherwise change single-company selection assumptions above.
+  // Keep company creation last: it adds a new Owner membership to each creator.
   const beforeAdditionalCompanyB = await companyAndDataSnapshot(companyB);
-  const validNewCompanyPayload = { taxpayerType: "legal_entity", name: "Synthetic denied company", legalName: "Synthetic legal name", address: "123 Synthetic QA Avenue", employerRegistrationNumber: "RP-QA-456", rfc: "QAQ010101ABC" };
-  response = await request("/api/companies", { method: "POST", body: validNewCompanyPayload }); assert.equal(response.status, 401);
-  response = await request("/api/companies", { user: supervisorA, method: "POST", body: validNewCompanyPayload }); assert.equal(response.status, 403);
-  response = await request("/api/companies", { user: ownerA, method: "POST", body: { taxpayerType: "legal_entity", name: `Synthetic second company ${randomUUID()}`, legalName: "Synthetic legal name", address: "123 Synthetic QA Avenue", employerRegistrationNumber: "RP-QA-456", rfc: "QAQ010101ABC" } }); assert.equal(response.status, 201);
+  const validNewCompanyPayload = (name, rfc) => ({ taxpayerType: "legal_entity", name, legalName: "Synthetic legal name", address: "123 Synthetic QA Avenue", employerRegistrationNumber: "RP-QA-456", rfc });
+  response = await request("/api/companies", { method: "POST", body: validNewCompanyPayload("Synthetic unauthenticated company", "UNA010101ABC") }); assert.equal(response.status, 401);
+
+  const originalSupervisorRole = (await dbPool.query("select role,active from public.company_memberships where company_id=$1 and user_id=$2", [companyA, supervisorA.userId])).rows[0];
+  response = await request("/api/companies", { user: supervisorA, method: "POST", body: validNewCompanyPayload(`Synthetic supervisor company ${randomUUID()}`, "SUP010101ABC") }); assert.equal(response.status, 201);
+  const supervisorCompany = (await response.json()).item;
+  assert.equal((await dbPool.query("select role from public.company_memberships where company_id=$1 and user_id=$2", [supervisorCompany.id, supervisorA.userId])).rows[0].role, "owner");
+  assert.deepEqual((await dbPool.query("select role,active from public.company_memberships where company_id=$1 and user_id=$2", [companyA, supervisorA.userId])).rows[0], originalSupervisorRole, "creating a tenant preserves the existing Supervisor membership");
+  response = await request(`/api/admin/permissions?companyId=${companyA}`, { user: supervisorA }); assert.equal(response.status, 403, "the new Owner membership does not elevate the Supervisor in a previous company");
+  response = await request(`/api/company?companyId=${companyB}`, { user: supervisorA }); assert.equal(response.status, 403, "creating a tenant does not grant access to another company");
+
+  const originalEmployeeRole = (await dbPool.query("select role,active from public.company_memberships where company_id=$1 and user_id=$2", [companyA, employeeA.userId])).rows[0];
+  response = await request("/api/companies", { user: employeeA, method: "POST", body: validNewCompanyPayload(`Synthetic employee company ${randomUUID()}`, "EMP010101ABC") }); assert.equal(response.status, 201);
+  const employeeCompany = (await response.json()).item;
+  assert.equal((await dbPool.query("select role from public.company_memberships where company_id=$1 and user_id=$2", [employeeCompany.id, employeeA.userId])).rows[0].role, "owner");
+  assert.deepEqual((await dbPool.query("select role,active from public.company_memberships where company_id=$1 and user_id=$2", [companyA, employeeA.userId])).rows[0], originalEmployeeRole, "creating a tenant preserves the existing Employee membership");
+  response = await request(`/api/admin/permissions?companyId=${companyA}`, { user: employeeA }); assert.equal(response.status, 403, "the new Owner membership does not elevate the Employee in a previous company");
+  response = await request(`/api/company?companyId=${companyB}`, { user: employeeA }); assert.equal(response.status, 403, "Employee cannot enter an unrelated company after creating one");
+
+  response = await request("/api/companies", { user: ownerA, method: "POST", body: validNewCompanyPayload(`Synthetic second company ${randomUUID()}`, "QAQ010101ABC") }); assert.equal(response.status, 201);
   const newlyCreatedCompany = (await response.json()).item;
   assert.ok(newlyCreatedCompany.id && newlyCreatedCompany.name.startsWith("Synthetic second company"));
   response = await request(`/api/company?companyId=${newlyCreatedCompany.id}`, { user: ownerA }); assert.equal(response.status, 200);
-  assert.equal((await response.json()).item.id, newlyCreatedCompany.id, "owner can switch to the newly created company");
-  response = await request(`/api/company?companyId=${newlyCreatedCompany.id}`, { user: supervisorA }); assert.equal(response.status, 403, "Supervisor cannot enter a company outside its membership");
-  response = await request("/api/companies", { user: employeeA, method: "POST", body: validNewCompanyPayload }); assert.equal(response.status, 403);
+  assert.equal((await response.json()).item.id, newlyCreatedCompany.id, "creator can switch to the newly created company without signing out");
+  response = await request(`/api/company?companyId=${newlyCreatedCompany.id}`, { user: supervisorA }); assert.equal(response.status, 403, "another member cannot enter the newly created company");
   response = await request("/api/companies", { user: ownerA, method: "POST", body: { name: "Invalid synthetic company", address: "123 Synthetic QA Avenue", employerRegistrationNumber: "RP-QA-INVALID", rfc: "INVALID" } }); assert.equal(response.status, 422);
-  assert.deepEqual(await companyAndDataSnapshot(companyB), beforeAdditionalCompanyB, "company creation denials preserve the unrelated tenant snapshot");
-  const newCompanyMembership = await ownerA.client.from("company_memberships").select("role,active").eq("company_id", newlyCreatedCompany.id).eq("user_id", ownerA.userId).maybeSingle();
-  assert.deepEqual(newCompanyMembership.data, { role: "owner", active: true }, "only the authenticated owner receives an active membership");
-  assert.ok((await snapshot(newlyCreatedCompany.id)).audit.some((entry) => entry.actor_user_id === ownerA.userId && entry.entity_table === "companies" && entry.action === "INSERT"), "company creation is audited");
-  process.stdout.write("PASS owner-only company creation, validation, tenant isolation, audit and company switching\n");
+  assert.deepEqual(await companyAndDataSnapshot(companyB), beforeAdditionalCompanyB, "company creation leaves the unrelated tenant unchanged");
+  for (const [created, identity] of [[supervisorCompany, supervisorA], [employeeCompany, employeeA], [newlyCreatedCompany, ownerA]]) {
+    const membership = await identity.client.from("company_memberships").select("role,active").eq("company_id", created.id).eq("user_id", identity.userId).maybeSingle();
+    assert.deepEqual(membership.data, { role: "owner", active: true }, "only the authenticated creator receives Owner membership in the new tenant");
+    assert.ok((await snapshot(created.id)).audit.some((entry) => entry.actor_user_id === identity.userId && entry.entity_table === "companies" && entry.action === "INSERT"), "company creation is audited");
+  }
+  process.stdout.write("PASS authenticated company creation for Owner, Supervisor and Employee; existing roles and tenant isolation preserved\n");
 
   // Exercise the real paginated history API with more than 500 records for an
   // inactive employee. Keep this last so the large fixture cannot affect other

@@ -227,7 +227,7 @@ async function acceptNewAccountInvitation(page: Page, shareUrl: string, email: s
   await expect(confirmationPage).toHaveURL(/\/auth\/confirm\?/);
   await confirmationPage.getByRole("button", { name: "Confirmar invitación" }).click();
   await expect(confirmationPage.getByRole("heading", { name: "Completar cuenta y aceptar invitación" })).toBeVisible();
-  await expect(confirmationPage.getByText("Correo confirmado por Supabase Auth", { exact: true })).toBeVisible();
+  await expect(confirmationPage.getByText("Correo confirmado", { exact: true })).toBeVisible();
   await expect(confirmationPage.getByText(companyName, { exact: true })).toBeVisible();
   await expect(confirmationPage.getByText(`Acceso: ${role === "employee" ? "Empleado" : "Supervisor"}`)).toBeVisible();
   await confirmationPage.getByLabel("Nombre completo").fill(`Persona ${role} WhatsApp Sintética`);

@@ -79,7 +79,7 @@ const eventText: Record<string, string> = { clock_in: "Entrada", break_start: "I
 function classify(item: AttendanceItem) {
   const status = statusText[getAttendanceStatus({ status: item.status, incompleteBreaks: item.hasIncompleteBreaks, scheduledMinutes: item.scheduled_minutes })];
   if (item.sourceKind !== "owner_direct") return status;
-  return `${status} · ${item.employeeAcknowledgementStatus === "confirmed" ? "Employee conforme" : "Conformidad pendiente"}`;
+  return `${status} · ${item.employeeAcknowledgementStatus === "confirmed" ? "Persona empleada conforme" : "Conformidad pendiente"}`;
 }
 
 export function AttendanceManagement() {

@@ -1,3 +1,5 @@
+import { esMxRoleLabels } from "../i18n/es-mx.ts";
+
 const classificationStatusLabels: Record<string, string> = {
   law_profile_unavailable: "Perfil normativo no disponible",
   crosses_statutory_change_review_required: "Requiere revisión por cambio normativo",
@@ -70,4 +72,4 @@ export function laborWeeksUnavailableLabel(reason: "permission" | "query") {
     : "La clasificación laboral semanal no está disponible temporalmente. Los datos ordinarios del reporte sí están disponibles.";
 }
 
-export const reportRoleLabels = { owner: "propietario", employee: "persona empleada" } as const;
+export const reportRoleLabels = { owner: esMxRoleLabels.owner, employee: esMxRoleLabels.employee } as const;

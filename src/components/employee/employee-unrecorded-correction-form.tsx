@@ -52,7 +52,7 @@ export function EmployeeUnrecordedCorrectionForm({ today, timezone }: { today: s
     if (!workDate || reason.trim().length < 5 || events.length < 2 || events.length > 20 || !events.every((event) => /(?:Z|[+-]\d{2}:\d{2})$/.test(event.occurred_at) && !Number.isNaN(Date.parse(event.occurred_at))) || contextLoading || contextError) {
       setError("Indica fecha laboral, motivo y una secuencia de entrada y salida."); return;
     }
-    if (!window.confirm("Esta solicitud declara una jornada sin registros originales. Solo se considerará después del acuerdo expreso del Owner y no crea eventos QR.")) return;
+    if (!window.confirm("Esta solicitud declara una jornada sin registros originales. Solo se considerará después del acuerdo expreso de la persona propietaria y no crea eventos QR.")) return;
     const id = requestId || crypto.randomUUID(); setRequestId(id); setBusy(true);
     try {
       const response = await fetch("/api/employee/adjustments", {

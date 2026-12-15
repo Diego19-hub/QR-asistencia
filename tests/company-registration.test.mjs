@@ -65,8 +65,9 @@ test("login links to first-company registration and no-membership login continue
   ]);
   assert.match(loginPage, /¿No tienes empresa\?\s*<Link href="\/crear-empresa"[^>]*>Crear empresa/);
   assert.match(loginAction, /selected\.kind === "none"\) destination = "\/crear-empresa"/);
-  assert.match(registrationPage, /Completar alta de empresa/);
-  assert.match(registrationPage, /Crear otra empresa/);
+  assert.match(registrationPage, /Crear una empresa/);
+  assert.match(registrationPage, /Tu cuenta será propietaria únicamente de la nueva empresa/);
+  assert.doesNotMatch(registrationPage, /role === "owner"|email_confirmed_at|company_memberships/);
 });
 
 test("first-company signup keeps an authenticated session for 30 days and persists company for that identity", async () => {
@@ -81,11 +82,13 @@ test("first-company signup keeps an authenticated session for 30 days and persis
   ]);
   assert.match(actions, /signupClient\.auth\.signUp\(\{[\s\S]*?email: parsed\.data\.email,[\s\S]*?password: parsed\.data\.password/);
   assert.match(actions, /data: \{ full_name: parsed\.data\.fullName \}/);
-  assert.match(actions, /if \(!data\.session\)[\s\S]*?Desactiva la confirmación de correo/);
+  assert.match(actions, /if \(!data\.session\)[\s\S]*?No se pudo iniciar la sesión/);
+  assert.doesNotMatch(actions, /Supabase Auth|Desactiva la confirmación de correo/);
   assert.match(actions, /await setRememberSessionPreference\(true\);[\s\S]*?const signupClient = await createClient\(\);[\s\S]*?signupClient\.auth\.signUp/);
   assert.match(actions, /await clearRememberSessionPreference\(\)/);
   assert.doesNotMatch(actions, /emailRedirectTo|auth\.resend/);
-  assert.match(actions, /create_first_company_for_current_user/);
+  assert.match(actions, /create_company_for_current_owner/);
+  assert.doesNotMatch(actions, /create_first_company_for_current_user|from\("company_memberships"\)/);
   assert.match(actions, /p_address: details\.address/);
   assert.match(actions, /p_legal_name: details\.legalName/);
   assert.match(actions, /p_employer_registration_number: details\.employerRegistrationNumber/);
@@ -105,8 +108,7 @@ test("first-company signup keeps an authenticated session for 30 days and persis
   assert.match(cookiePolicy, /maxAge:\s*REMEMBER_SESSION_MAX_AGE_SECONDS/);
   assert.match(authConfig, /^jwt_expiry = 3600$/m);
   assert.match(form, /Razón social \*[\s\S]*?<input name="legalName"[^>]*required/);
-  assert.match(adminShell, /Razón social \*<input name="legalName" required/);
-  assert.match(adminShell, /taxpayerType: form\.get\("taxpayerType"\)/);
-  assert.match(adminShell, /¿A nombre de quién opera el negocio\?/);
+  assert.match(adminShell, /href="\/crear-empresa"/);
+  assert.doesNotMatch(adminShell, /createCompanyOpen|createCompany\(|name="legalName"/);
   assert.match(companySettings, /Razón social \*<input name="legalName" required/);
 });

@@ -51,11 +51,11 @@ function cameraErrorMessage(reason: unknown) {
 
 function contextErrorMessage(reason: unknown, retriesExhausted = false) {
   if (!(reason instanceof ApiResponseError)) return "No fue posible validar el dispositivo. Revisa tu conexión e inténtalo de nuevo.";
-  if (reason.code === "scanner_schema_not_ready") return "La configuración de autorización del escáner requiere una actualización de base de datos. El acceso seguirá bloqueado hasta que Owner la aplique.";
-  if (reason.status === 404) return "La ruta de autorización del escáner no está disponible en esta versión de Testing. Contacta a Owner para actualizarla.";
+  if (reason.code === "scanner_schema_not_ready") return "La configuración de autorización del escáner requiere una actualización de base de datos. El acceso seguirá bloqueado hasta que la persona propietaria la aplique.";
+  if (reason.status === 404) return "La ruta de autorización del escáner no está disponible en esta versión de Testing. Contacta a la persona propietaria para actualizarla.";
   if (reason.status === 401) return "Tu sesión expiró. Inicia sesión nuevamente para validar el escáner.";
   if (reason.status === 403) return reason.code === "supervisor_forbidden"
-    ? "El acceso del dispositivo o de la membresía fue revocado. Contacta a Owner."
+    ? "El acceso del dispositivo o de la membresía fue revocado. Contacta a la persona propietaria."
     : "El dispositivo no está autorizado para esta empresa.";
   if (reason.status === 409) return "Selecciona una empresa y el rol de supervisor antes de abrir el escáner.";
   if (reason.status === 429) return "Hay demasiadas comprobaciones. Espera un momento y vuelve a validar el escáner.";
@@ -328,7 +328,7 @@ export function MobileScanner() {
     {!contexts.length && contextLoadState === "loaded" ? <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900"><strong>Sin acceso al escáner.</strong><p className="mt-1">Se requiere una membresía activa de propietario o supervisor.</p></section> : null}
     {context?.actorRole === "owner" && context.branches.length > 0 ? <label className="block text-xs font-medium text-slate-600">Sucursal para registrar asistencia<select value={selectedBranchId} onChange={(event) => { const nextBranchId = event.target.value; selectedBranchIdRef.current = nextBranchId; setSelectedBranchId(nextBranchId); setContextLoadState(nextBranchId ? "loading" : "loaded"); contextAuthorizedRef.current = false; setContexts((current) => current.map((item) => item.actorRole === "owner" ? { ...item, authorized: false, branchId: null, branchName: null, recentMovements: [] } : item)); clearScannedEmployee(false); contextRequestIdRef.current += 1; contextRequestRef.current?.abort(); contextRequestRef.current = null; void loadContext(nextBranchId); }} className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="">Selecciona una sucursal</option>{context.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label> : null}
     {context && !context.branches.length ? <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900"><strong>Sin sucursales activas.</strong><p className="mt-1">No hay sucursales disponibles para registrar asistencia.</p></section> : null}
-    {context?.actorRole === "supervisor" && context.branches.length > 0 && !context.authorized ? <section role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No fue posible habilitar automáticamente este navegador. Actualiza la página o contacta a Owner si se revocó su acceso.</section> : null}
+    {context?.actorRole === "supervisor" && context.branches.length > 0 && !context.authorized ? <section role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No fue posible habilitar automáticamente este navegador. Actualiza la página o contacta a la persona propietaria si se revocó su acceso.</section> : null}
     {context?.actorRole === "owner" && selectedBranchId && contextLoadState === "loading" ? <p role="status" aria-live="polite" className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">Validando el acceso del navegador a esta sucursal…</p> : null}
     {context?.actorRole === "owner" && selectedBranchId && contextLoadState === "loaded" && !context.authorized ? <section role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No fue posible autorizar el navegador para esta sucursal. Actualiza la página o vuelve a seleccionarla.</section> : null}
     {context?.authorized ? <>

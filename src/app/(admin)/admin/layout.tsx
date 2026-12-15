@@ -47,5 +47,5 @@ export default async function AdminLayout({ children }: { children: ReactNode })
 
   const initialCompany = companies.find((company) => company.companyId === activeAdminMembership.company_id);
   if (!initialCompany) redirect("/seleccionar-empresa");
-  return <AdminShell userName={user.email ?? "Owner"} companies={companies} initialCompany={initialCompany} legalDocumentsAvailable={arePublicLegalDocumentsAvailable()}>{children}</AdminShell>;
+  return <AdminShell userName={user.email ?? "Propietario"} companies={companies} initialCompany={initialCompany} legalDocumentsAvailable={arePublicLegalDocumentsAvailable()}>{children}</AdminShell>;
 }

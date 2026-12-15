@@ -75,7 +75,7 @@ export function UserAccessManagement({ publicOrigin }: { publicOrigin: string | 
       } else {
         setNotice(body.deliveryMode === "magic-link"
           ? "Enviamos un enlace seguro de inicio de sesión. La persona debe abrirlo, completar su cuenta y después aceptar la invitación."
-          : "Enviamos la invitación de Supabase Auth. La persona debe abrir el enlace, completar su cuenta y después aceptar la invitación.");
+          : "Enviamos la invitación por correo. La persona debe abrir el enlace, completar su cuenta y después aceptar la invitación.");
         setNoticeTone("success");
       }
       await load();
@@ -109,7 +109,7 @@ export function UserAccessManagement({ publicOrigin }: { publicOrigin: string | 
       if (!response.ok) throw new Error(result.error?.message ?? "No fue posible reenviar la invitación.");
       setNotice(result.deliveryMode === "magic-link"
         ? "Enviamos un enlace seguro. La persona debe abrirlo, completar su cuenta y después aceptar la invitación."
-        : "Reenviamos la invitación de Supabase Auth. La persona debe abrir el enlace, completar su cuenta y después aceptar la invitación.");
+        : "Reenviamos la invitación por correo. La persona debe abrir el enlace, completar su cuenta y después aceptar la invitación.");
       setNoticeTone("success"); await load();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "No fue posible reenviar la invitación."); }
     finally { setBusy(""); }
@@ -337,7 +337,7 @@ function InviteForm({ role, inviteEmail, employees, busy, onRoleChange, onEmailC
       <button disabled={Boolean(busy)} className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 text-xs font-semibold text-white disabled:opacity-50">
         <Send size={15} />{busy === "invite" ? "Enviando invitación…" : "Enviar invitación"}
       </button>
-      <p className="text-[11px] leading-5 text-slate-500">No se crean ni muestran contraseñas. La persona debe abrir el correo de Supabase Auth, confirmar su identidad y completar su nombre y contraseña antes de aceptar. Si falla la entrega, la invitación queda pendiente y debe reenviarse.</p>
+      <p className="text-[11px] leading-5 text-slate-500">No se crean ni muestran contraseñas. La persona debe abrir el correo de invitación, confirmar su identidad y completar su nombre y contraseña antes de aceptar. Si no recibe el mensaje, la invitación queda pendiente y se puede reenviar.</p>
     </form>
   );
 }

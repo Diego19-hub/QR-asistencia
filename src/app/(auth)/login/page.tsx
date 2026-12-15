@@ -166,7 +166,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
           )}
         </p>
         <p className="mt-3 text-center text-xs leading-5 text-slate-500">
-          Si ya perteneces a una empresa, solicita acceso a Owner.
+          Si ya perteneces a una empresa, solicita acceso a la persona propietaria.
         </p>
         <div className="mt-6 border-t border-slate-100 pt-4">
           <LegalDocumentLinks enabled={legalDocumentsAvailable} />

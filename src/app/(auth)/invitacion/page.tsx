@@ -19,7 +19,7 @@ export default async function InvitationPage({ searchParams }: { searchParams: P
   const invitations = Array.isArray(data) ? data as Array<{ id: string; companyId: string; companyName: string; role: string; email: string; expiresAt: string; shareLinkAvailable?: boolean }> : [];
   const errors: Record<string, string> = {
     invalid: "La invitación no es válida.",
-    forbidden: "La invitación ya no puede aceptarse. Contacta a Owner de la empresa.",
+    forbidden: "La invitación ya no puede aceptarse. Contacta a la persona propietaria de la empresa.",
     expired: "La invitación venció o fue revocada. Solicita una nueva.",
     invitation: "No encontramos una invitación pendiente para este correo. Solicita que revisen o reenvíen la invitación.",
     email: "Confirma el correo desde el enlace recibido antes de configurar tu cuenta.",
@@ -46,7 +46,7 @@ export default async function InvitationPage({ searchParams }: { searchParams: P
       <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3" aria-label="Correo de la invitación">
         <p className="text-xs font-semibold text-slate-600">Correo de la invitación</p>
         <p className="mt-1 break-all text-sm font-medium text-slate-900">{auth.user.email ?? "Correo no disponible"}</p>
-        <p className="mt-1 text-xs text-slate-500">{emailVerified ? "Correo confirmado por Supabase Auth" : "El correo todavía debe confirmarse desde el enlace recibido"}</p>
+        <p className="mt-1 text-xs text-slate-500">{emailVerified ? "Correo confirmado" : "El correo todavía debe confirmarse desde el enlace recibido"}</p>
       </div>
       {errorMessage ? <p role="alert" className="mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{errorMessage}</p> : null}
       {query.accepted ? <p role="status" className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Invitación aceptada.</p> : null}

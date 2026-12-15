@@ -75,7 +75,7 @@ export async function PATCH(request: Request) {
   const parsed = companySchema.safeParse(payload);
   if (!parsed.success) return Response.json({ error: { code: "validation_failed", message: "Completa los datos obligatorios de la empresa, incluida la razón social, y revisa su formato.", fields: parsed.error.flatten().fieldErrors } }, { status: 422, headers: { "Cache-Control": "no-store" } });
 
-  const permissionError = permissionCheckError(await checkAdminCompanyPermission(scope, "company.manage"), "Tu membresía no tiene el permiso company.manage para modificar esta empresa.");
+  const permissionError = permissionCheckError(await checkAdminCompanyPermission(scope, "company.manage"), "Tu membresía no tiene permiso para modificar esta empresa.");
   if (permissionError) return permissionError;
 
   const profileProvided = ["name", "legalName", "address", "rfc", "employerRegistrationNumber"].some((field) => Object.hasOwn(parsed.data, field));

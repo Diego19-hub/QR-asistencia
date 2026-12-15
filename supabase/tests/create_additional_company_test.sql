@@ -1,12 +1,12 @@
 begin;
-select plan(20);
+select plan(28);
 
 select ok(to_regprocedure('public.create_company_for_current_owner(text,text,text,text,text,text)') is not null,
   'typed owner company creation RPC exists');
 select ok((select prosecdef from pg_proc where oid='public.create_company_for_current_owner(text,text,text,text,text,text)'::regprocedure),
   'company creation is checked by a SECURITY DEFINER RPC');
 select ok(has_function_privilege('authenticated','public.create_company_for_current_owner(text,text,text,text,text,text)','EXECUTE'),
-  'authenticated users can request typed owner-checked company creation');
+  'authenticated users can request creation of a new tenant');
 select ok(not has_function_privilege('anon','public.create_company_for_current_owner(text,text,text,text,text,text)','EXECUTE'),
   'anonymous users cannot invoke company creation');
 select ok(not has_function_privilege('authenticated','public.create_company_for_current_owner(text,text,text,text,text)','EXECUTE'),
@@ -14,7 +14,9 @@ select ok(not has_function_privilege('authenticated','public.create_company_for_
 
 insert into auth.users(id,aud,role,email,encrypted_password,email_confirmed_at,created_at,updated_at) values
  ('f1100000-0000-4000-8000-000000000001','authenticated','authenticated','owner-a@synthetic.invalid','x',now(),now(),now()),
- ('f1100000-0000-4000-8000-000000000002','authenticated','authenticated','member-b@synthetic.invalid','x',now(),now(),now());
+ ('f1100000-0000-4000-8000-000000000002','authenticated','authenticated','supervisor@synthetic.invalid','x',now(),now(),now()),
+ ('f1100000-0000-4000-8000-000000000003','authenticated','authenticated','employee@synthetic.invalid','x',now(),now(),now()),
+ ('f1100000-0000-4000-8000-000000000004','authenticated','authenticated','new-user@synthetic.invalid','x',now(),now(),now());
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
 select set_config('request.jwt.claim.role','service_role',true);
 insert into public.companies(id,name,legal_name) values
@@ -22,7 +24,8 @@ insert into public.companies(id,name,legal_name) values
  ('f1100000-0000-4000-8000-000000000102','Synthetic unrelated company','QA legal name - Synthetic unrelated company');
 insert into public.company_memberships(company_id,user_id,role,active) values
  ('f1100000-0000-4000-8000-000000000101','f1100000-0000-4000-8000-000000000001','owner',true),
- ('f1100000-0000-4000-8000-000000000102','f1100000-0000-4000-8000-000000000002','supervisor',true);
+ ('f1100000-0000-4000-8000-000000000101','f1100000-0000-4000-8000-000000000002','supervisor',true),
+ ('f1100000-0000-4000-8000-000000000101','f1100000-0000-4000-8000-000000000003','employee',true);
 
 select set_config('request.jwt.claims','{}',true);
 select set_config('request.jwt.claim.role','',true);
@@ -65,10 +68,38 @@ select is((select count(*)::integer from public.companies where name='Bad RFC'),
 
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"f1100000-0000-4000-8000-000000000002"}',true);
 select set_config('request.jwt.claim.sub','f1100000-0000-4000-8000-000000000002',true);
-select throws_ok($$select * from public.create_company_for_current_owner('legal_entity','Unauthorized company',null,'SYN010101ABC','Address','RP-123')$$,
-  '42501',null,'non-owner cannot create a company');
-select is((select count(*)::integer from public.companies where name='Unauthorized company'),0,
-  'denied creation leaves no company row');
+select set_config('qr_test.supervisor_company',
+  (select company_id::text from public.create_company_for_current_owner('legal_entity','Supervisor-owned synthetic company','Supervisor legal name','SUP010101ABC','123 QA Street','RP-SUP')),true);
+select is((select count(*)::integer from public.company_memberships where company_id=current_setting('qr_test.supervisor_company')::uuid and user_id=auth.uid() and role='owner' and active),1,
+  'a Supervisor account receives Owner only in the newly created tenant');
+select is((select role from public.company_memberships where company_id='f1100000-0000-4000-8000-000000000101' and user_id=auth.uid()),'supervisor',
+  'creating a tenant preserves the existing Supervisor membership');
+select is((select count(*)::integer from public.companies where id='f1100000-0000-4000-8000-000000000102'),0,
+  'creating a tenant does not expose the unrelated company to the Supervisor');
+select is((select count(*)::integer from public.company_memberships where company_id='f1100000-0000-4000-8000-000000000102' and user_id=auth.uid()),0,
+  'creating a tenant does not add a membership to the unrelated company');
+
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"f1100000-0000-4000-8000-000000000003"}',true);
+select set_config('request.jwt.claim.sub','f1100000-0000-4000-8000-000000000003',true);
+select set_config('qr_test.employee_company',
+  (select company_id::text from public.create_company_for_current_owner('legal_entity','Employee-owned synthetic company','Employee legal name','EMP010101ABC','123 QA Street','RP-EMP')),true);
+select is((select count(*)::integer from public.company_memberships where company_id=current_setting('qr_test.employee_company')::uuid and user_id=auth.uid() and role='owner' and active),1,
+  'an Employee account receives Owner only in the newly created tenant');
+select is((select role from public.company_memberships where company_id='f1100000-0000-4000-8000-000000000101' and user_id=auth.uid()),'employee',
+  'creating a tenant preserves the existing Employee membership');
+select is((select count(*)::integer from public.companies where id='f1100000-0000-4000-8000-000000000102'),0,
+  'creating a tenant does not expose the unrelated company to the Employee');
+
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"f1100000-0000-4000-8000-000000000004"}',true);
+select set_config('request.jwt.claim.sub','f1100000-0000-4000-8000-000000000004',true);
+select set_config('qr_test.new_user_company',
+  (select company_id::text from public.create_company_for_current_owner('legal_entity','New-user synthetic company','New-user legal name','NEW010101ABC','123 QA Street','RP-NEW')),true);
+select is((select count(*)::integer from public.company_memberships where company_id=current_setting('qr_test.new_user_company')::uuid and user_id=auth.uid() and role='owner' and active),1,
+  'an authenticated account without previous memberships can create its first tenant');
+select is((select count(*)::integer from public.company_memberships where company_id='f1100000-0000-4000-8000-000000000101' and user_id=auth.uid()),0,
+  'first-tenant creation does not add membership to an existing company');
+select is((select count(*)::integer from public.companies where id='f1100000-0000-4000-8000-000000000102'),0,
+  'an authenticated new user cannot read an unrelated tenant');
 
 select * from finish();
 rollback;

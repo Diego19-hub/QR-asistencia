@@ -58,9 +58,9 @@ test("direct attendance is server validated, owner scoped, and version-bound wit
   assert.match(employeePortal, /portal_attendance_acknowledgement_missing/);
   assert.match(employeeRoute, /error\.code === "42501" \? 403 : error\.code === "40001" \? 409/);
   assert.match(ownerView, /Conformidad pendiente/);
-  assert.match(ownerView, /Employee conforme/);
+  assert.match(ownerView, /Persona empleada conforme/);
   assert.match(reports, /total\.origin_kind === "owner_direct" \? "owner_direct"/);
-  assert.match(exports, /Registro directo por el \$\{reportRoleLabels\.owner\}/);
+  assert.match(exports, /Registro directo de la \$\{reportRoleLabels\.owner\}/);
   assert.doesNotMatch(ownerRoute, /from\("attendance_events"\)\.insert/);
   assert.match(previewRoute, /attendance\.record_direct/);
   assert.match(previewRoute, /loadAssignedCorrectionSchedules/);

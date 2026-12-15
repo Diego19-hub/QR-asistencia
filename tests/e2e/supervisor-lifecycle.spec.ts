@@ -76,14 +76,14 @@ test("invitación de supervisor, sucursal y dispositivo completan su ciclo sin r
     await inviteForm.getByLabel("Correo de trabajo").fill(email);
     await inviteForm.getByLabel("Acceso").selectOption("supervisor");
     await inviteForm.getByRole("button", { name: "Enviar invitación" }).click();
-    await expect(adminPage.getByRole("status")).toContainText("Enviamos la invitación de Supabase Auth. La persona debe abrir el enlace, completar su cuenta y después aceptar la invitación.");
+    await expect(adminPage.getByRole("status")).toContainText("Enviamos la invitación. La persona debe abrir el enlace, completar su cuenta y después aceptar la invitación.");
 
     const confirmationUrl = await invitationConfirmationUrl(qr.mailpitUrl, email, qr.baseUrl.origin);
     await inviteePage.goto(confirmationUrl);
     await expect(inviteePage.getByRole("button", { name: "Confirmar invitación" })).toBeVisible();
     await inviteePage.getByRole("button", { name: "Confirmar invitación" }).click();
     await expect(inviteePage.getByRole("heading", { name: "Completar cuenta y aceptar invitación" })).toBeVisible();
-    await expect(inviteePage.getByText("Correo confirmado por Supabase Auth", { exact: true })).toBeVisible();
+    await expect(inviteePage.getByText("Correo confirmado", { exact: true })).toBeVisible();
     const password = "Qr7-" + randomUUID() + "-Aa9";
     await inviteePage.getByLabel("Nombre completo").fill("Supervisora Sintética QR");
     await inviteePage.getByLabel("Contraseña", { exact: true }).fill(password);

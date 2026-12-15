@@ -97,7 +97,7 @@ export async function GET(request: Request) {
       employeeAcknowledgementStatus: total.origin_kind === "owner_direct" ? acknowledgementResult.statuses.get(total.session_id) ?? "pending" : null,
       directAttendance: total.origin_kind === "owner_direct" ? {
         ...acknowledgementResult.records.get(total.session_id)!,
-        responsible: "Owner autorizado",
+        responsible: "Persona propietaria autorizada",
         branchName: directBranchById.get(total.branch_id) ?? "Sucursal no disponible",
       } : null,
       originalStatus: session.status,

@@ -116,7 +116,7 @@ export function summarizeOwnerDirectMovements(
   return { movements: movements.map((item) => ({ ...item })), entryAt, exitAt, presenceMinutes, breakMinutes, nonWorkingBreakMinutes, effectiveWorkMinutes: Math.floor((presenceMs - nonWorkingBreakMilliseconds) / 60_000) };
 }
 
-/** Produces the exact API item only after an explicit Owner confirmation of the actual movements. */
+/** Prepara el elemento de API después de que la persona propietaria confirma los movimientos reales. */
 export function confirmOwnerDirectBatchItem(input: {
   employeeId: string;
   workDate: string;

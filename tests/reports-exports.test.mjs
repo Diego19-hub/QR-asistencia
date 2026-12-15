@@ -76,7 +76,7 @@ test("XLSX export identifies Owner direct attendance separately from QR and corr
   const buffer = await createReportWorkbook("Empresa de prueba", new Date("2026-10-11T12:00:00Z"), [], [direct]);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer);
-  assert.equal(workbook.getWorksheet("Asistencias").getRow(2).getCell(6).value, "Registro directo por el propietario");
+  assert.equal(workbook.getWorksheet("Asistencias").getRow(2).getCell(6).value, "Registro directo de la persona propietaria");
   assert.equal(workbook.getWorksheet("Asistencias").getRow(2).getCell(28).value, "Pendiente de la persona empleada");
 });
 

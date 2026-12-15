@@ -15,7 +15,8 @@ test("Invitation setup validates the configured password bounds and a presentati
   ]);
   assert.match(page, /Completar cuenta y aceptar invitación/);
   assert.match(page, /Correo de la invitación/);
-  assert.match(page, /Correo confirmado por Supabase Auth/);
+  assert.match(page, /Correo confirmado/);
+  assert.doesNotMatch(page, /Supabase Auth/);
   assert.match(page, /needsPasswordSetup && emailVerified \? <InvitationAccountSetupForm/);
   assert.match(setupForm, /name="fullName"/);
   assert.match(setupForm, /Nombre completo/);
@@ -132,10 +133,12 @@ test("first-company signup creates a session without confirmation and retains in
   assert.match(companyPage, /FirstCompanyCompletionForm/);
   assert.match(companyActions, /signupClient\.auth\.signUp\(/);
   assert.match(companyActions, /!data\.session/);
+  assert.match(companyActions, /supabase\.auth\.getUser\(\)/);
   assert.match(companyActions, /setRememberSessionPreference\(true\)/);
   assert.doesNotMatch(companyActions, /emailRedirectTo|auth\.resend/);
-  assert.match(companyActions, /email_confirmed_at/);
-  assert.match(companyActions, /create_first_company_for_current_user/);
+  assert.doesNotMatch(companyActions, /email_confirmed_at/);
+  assert.match(companyActions, /create_company_for_current_owner/);
+  assert.doesNotMatch(companyActions, /create_first_company_for_current_user/);
   assert.doesNotMatch(companyActions, /service_role|SUPABASE_SERVICE_ROLE_KEY|console\.(?:log|error).*formData/);
   assert.match(migration, /email_confirmed_at/);
   assert.match(migration, /auth\.uid\(\)/);

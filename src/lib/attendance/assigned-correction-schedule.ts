@@ -96,7 +96,7 @@ export async function loadAssignedCorrectionSchedules(
   return result;
 }
 
-/** Single-Employee adapter shared by Owner and Employee correction preparation. */
+/** Adapter individual compartido por los flujos de corrección de Owner y Employee. */
 export async function loadAssignedCorrectionSchedule(supabase: SupabaseClient, companyId: string, employeeId: string, workDate: string): Promise<AssignedScheduleLoad> {
   return (await loadAssignedCorrectionSchedules(supabase, companyId, [employeeId], workDate)).get(employeeId) ?? { status: "unavailable" };
 }

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
@@ -15,9 +16,9 @@ export default async function SelectCompanyPage({ searchParams }: { searchParams
   const { data: memberships, error } = await supabase.from("company_memberships")
     .select("id,company_id,role").eq("user_id", auth.user.id).eq("active", true);
   if (error) redirect("/login?error=service");
-  if (!memberships?.length) redirect("/login?error=no-company");
+  if (!memberships?.length) redirect("/crear-empresa");
   const supportedMemberships = memberships.filter((membership) => ["owner", "supervisor", "employee"].includes(membership.role));
-  if (!supportedMemberships.length) redirect("/login?error=no-company");
+  if (!supportedMemberships.length) redirect("/crear-empresa");
   if (supportedMemberships.length === 1) redirect(destinationForAccessRole(supportedMemberships[0].role, next));
   const { data: companies, error: companyError } = await supabase.from("companies").select("id,name").in("id", supportedMemberships.map((item) => item.company_id));
   if (companyError) redirect("/login?error=service");
@@ -36,6 +37,7 @@ export default async function SelectCompanyPage({ searchParams }: { searchParams
           <span className="text-sm font-semibold text-blue-700">Continuar →</span>
         </button>
       </form>)}</div>
+      <div className="mt-6 border-t border-slate-100 pt-5"><p className="text-sm text-slate-600">¿Necesitas un espacio empresarial propio?</p><Link href="/crear-empresa" className="mt-3 inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-4 text-sm font-semibold text-blue-800 hover:bg-blue-100">Crear empresa</Link></div>
     </section>
   </main>;
 }

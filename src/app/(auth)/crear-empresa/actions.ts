@@ -29,21 +29,9 @@ function readCompanyDetails(formData: FormData): CompanyDetails | null {
   return parsed.success ? parsed.data : null;
 }
 
-async function createFirstCompany(details: CompanyDetails, user: { id: string; email_confirmed_at?: string | null }) {
-  if (!user.email_confirmed_at) {
-    return { state: { status: "error", message: "La autenticación no inició una sesión lista para el registro. Contacta a Owner; este flujo no requiere confirmar el correo." } satisfies CompanyRegistrationActionState };
-  }
-
+async function createCompanyForCurrentUser(details: CompanyDetails) {
   const supabase = await createClient();
-  const { data: memberships, error: membershipError } = await supabase.from("company_memberships")
-    .select("id,role,active").eq("user_id", user.id).limit(1);
-  if (membershipError) return { state: { status: "error", message: "No fue posible comprobar si la cuenta ya tiene una empresa. Inténtalo de nuevo." } satisfies CompanyRegistrationActionState };
-  if (memberships?.length) {
-    if (memberships[0].active && memberships[0].role === "owner") return { redirectTo: "/admin" };
-    return { state: { status: "account-has-company", message: "Esta cuenta ya está vinculada a una empresa. Inicia sesión con una cuenta Owner y usa “Crear otra empresa” desde el panel." } satisfies CompanyRegistrationActionState };
-  }
-
-  const { data, error } = await supabase.rpc("create_first_company_for_current_user", {
+  const { data, error } = await supabase.rpc("create_company_for_current_owner", {
     p_taxpayer_type: details.taxpayerType,
     p_name: details.companyName,
     p_legal_name: details.legalName,
@@ -54,7 +42,7 @@ async function createFirstCompany(details: CompanyDetails, user: { id: string; e
   if (error) {
     if (error.code === "22023") return { state: invalidState };
     if (error.code === "23505") return { state: { status: "error", message: "No fue posible guardar el RFC porque ya existe un registro coincidente. Revisa el dato." } satisfies CompanyRegistrationActionState };
-    if (error.code === "42501") return { state: { status: "account-has-company", message: "La cuenta no puede crear una primera empresa. Si ya pertenece a una, inicia sesión con su Owner para crear otra desde el panel." } satisfies CompanyRegistrationActionState };
+    if (error.code === "42501") return { state: { status: "error", message: "Tu sesión no tiene autorización para crear la empresa. Actualiza la página e inténtalo de nuevo." } satisfies CompanyRegistrationActionState };
     return { state: { status: "error", message: "No fue posible completar el alta. Puedes volver a intentarlo; no se guardó una empresa incompleta." } satisfies CompanyRegistrationActionState };
   }
 
@@ -94,7 +82,7 @@ export async function registerOwner(
     const { data: current } = await supabase.auth.getUser();
     if (current.user) {
       await setRememberSessionPreference(true);
-      const result = await createFirstCompany(parsed.data, current.user);
+      const result = await createCompanyForCurrentUser(parsed.data);
       redirectTo = result.redirectTo;
       resultState = result.state;
     } else {
@@ -107,7 +95,7 @@ export async function registerOwner(
       });
       if (error) {
         await clearRememberSessionPreference();
-        if (error.code === "weak_password") return { status: "error", message: "La contraseña no cumple la política configurada en Supabase Auth." };
+        if (error.code === "weak_password") return { status: "error", message: "La contraseña no cumple los requisitos de seguridad. Elige otra e inténtalo de nuevo." };
         return { status: "error", message: "No fue posible completar el registro. Revisa los datos o, si ya tienes cuenta, inicia sesión." };
       }
       if (!data.user) {
@@ -120,14 +108,14 @@ export async function registerOwner(
       }
       if (!data.session) {
         await clearRememberSessionPreference();
-        return { status: "error", message: "Supabase Auth no inició sesión. Desactiva la confirmación de correo para el registro y vuelve a intentarlo; no se creó la empresa." };
+        return { status: "error", message: "No se pudo iniciar la sesión. Inténtalo de nuevo; no se creó la empresa." };
       }
-      const result = await createFirstCompany(parsed.data, data.user);
+      const result = await createCompanyForCurrentUser(parsed.data);
       redirectTo = result.redirectTo;
       resultState = result.state;
     }
   } catch {
-    return { status: "error", message: "No fue posible completar el registro. Inicia sesión para reintentar el alta o contacta a Owner." };
+    return { status: "error", message: "No fue posible completar el registro. Inicia sesión para intentarlo de nuevo o contacta a la administración." };
   }
 
   if (redirectTo) redirect(redirectTo);
@@ -146,7 +134,7 @@ export async function completeFirstCompany(
     const supabase = await createClient();
     const { data: auth, error } = await supabase.auth.getUser();
     if (error || !auth.user) return { status: "error", message: "Inicia sesión para terminar el alta." };
-    const result = await createFirstCompany(details, auth.user);
+    const result = await createCompanyForCurrentUser(details);
     redirectTo = result.redirectTo;
     state = result.state;
   } catch {

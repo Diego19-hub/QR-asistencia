@@ -20,6 +20,14 @@ QR-asistencia es una aplicación empresarial construida con Next.js App Router, 
 - Documenta decisiones duraderas en español. Conserva nombres de APIs, tablas y términos propios en su forma técnica.
 - No hagas refactorizaciones masivas sin necesidad demostrada ni cambies comportamientos fuera del alcance acordado.
 
+## Idioma de la aplicación
+
+- El español de México (`es-MX`) es el idioma obligatorio de todo contenido visible para las personas usuarias: interfaz, nombres accesibles, validaciones, errores, notificaciones, correos, mensajes de WhatsApp, reportes y exportaciones.
+- Usa lenguaje claro y profesional. No muestres códigos internos, nombres de proveedores, trazas, mensajes crudos de infraestructura ni identificadores técnicos; conserva esos datos en contratos y registros internos cuando sean necesarios.
+- Centraliza etiquetas y mensajes reutilizables en `src/lib/i18n/` o en el catálogo especializado ya existente. Conserva sin traducir nombres de rutas, campos, tablas, roles/códigos internos, permisos, eventos y contratos API.
+- Para fechas, horas, números y moneda visibles usa `Intl` con locale `es-MX` y la zona horaria laboral/empresarial correspondiente; no sustituyas una fecha local por la zona horaria del dispositivo.
+- Añade o actualiza pruebas que detecten textos visibles en inglés y exposición accidental de códigos técnicos en interfaces, correos y exportaciones. Revisa manualmente falsos positivos de términos técnicos que formen parte legítima de una API o marca.
+
 ## Seguridad y aislamiento multiempresa
 
 - Trata cada empresa como un límite de seguridad. Deriva la empresa activa de la sesión/membresía autorizada en servidor; no confíes en `company_id`, rol, permisos, sucursal o identidad enviados por el cliente.

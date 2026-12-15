@@ -33,7 +33,7 @@ const eventNames: Record<string, string> = { clock_in: "Entrada", break_start: "
 const stateNames: Record<string, string> = {
   superseded: "Versión sustituida", applied_superseded: "Aplicada · versión posterior registrada", disputed: "Disputa abierta", applied: "Acuerdo aplicado",
   rejected: "Propuesta rechazada", pending_employee: "Pendiente de respuesta del empleado",
-  pending_owner: "Pendiente de respuesta del Owner", pending_application: "Acuerdo aceptado · pendiente de aplicación",
+  pending_owner: "Pendiente de respuesta de la persona propietaria", pending_application: "Acuerdo aceptado · pendiente de aplicación",
   awaiting_response: "Pendiente de respuesta", ineligible: "Sin acuerdo bilateral disponible",
 };
 const formatTime = (value: string) => value && !Number.isNaN(Date.parse(value))
@@ -65,7 +65,7 @@ export function AttendanceCorrectionAgreementView(props: Props) {
           const response = props.responses.find((entry) => entry.party === party);
           const isProposer = props.proposer === party;
           const waitingForParty = (actions.state === "pending_employee" && party === "employee") || (actions.state === "pending_owner" && party === "owner");
-          return <p key={party} className="text-slate-600">{party === "employee" ? "Empleado" : "Owner"}: {response ? response.decision === "accepted" ? "confirmó esta versión" : `rechazó con motivo${response.reason ? `: ${response.reason}` : ""}` : isProposer ? "presentó la propuesta" : waitingForParty ? "debe responder" : "sin respuesta registrada"}</p>;
+          return <p key={party} className="text-slate-600">{party === "employee" ? "Persona empleada" : "Persona propietaria"}: {response ? response.decision === "accepted" ? "confirmó esta versión" : `rechazó con motivo${response.reason ? `: ${response.reason}` : ""}` : isProposer ? "presentó la propuesta" : waitingForParty ? "debe responder" : "sin respuesta registrada"}</p>;
         })}
       </div>
       {actions.state === "pending_application" ? <p className="mt-2 text-xs font-semibold text-amber-900">Ambas partes la aceptaron, pero aún no hay una resolución aplicada.</p> : null}

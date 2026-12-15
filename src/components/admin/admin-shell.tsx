@@ -37,6 +37,7 @@ const settingsNavigation = [
   { href: "/admin/supervisores", label: "Supervisores y dispositivos", icon: ShieldCheck },
   { href: "/admin/configuracion#avanzada", label: "Configuración avanzada", icon: Settings2 },
 ];
+const CREATE_COMPANY_OPTION = "__create_company__";
 
 export function AdminShell({
   userName,
@@ -59,11 +60,6 @@ export function AdminShell({
   const [activeHash, setActiveHash] = useState("");
   const [changingCompany, setChangingCompany] = useState(false);
   const [companyError, setCompanyError] = useState("");
-  const [createCompanyOpen, setCreateCompanyOpen] = useState(false);
-  const [creatingCompany, setCreatingCompany] = useState(false);
-  const [createCompanyError, setCreateCompanyError] = useState("");
-  const [createTaxpayerType, setCreateTaxpayerType] = useState("physical_person_business");
-  const [createRfcLength, setCreateRfcLength] = useState(13);
   useEffect(() => {
     if (!mobileOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setMobileOpen(false); };
@@ -94,30 +90,6 @@ export function AdminShell({
       : navigation.find((item) => currentLink(item.href))?.label ?? "Inicio";
   const tabQuery = searchParams.toString();
 
-  async function createCompany(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (creatingCompany) return;
-    setCreatingCompany(true);
-    setCreateCompanyError("");
-    const form = new FormData(event.currentTarget);
-    try {
-      const response = await fetch("/api/companies", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ taxpayerType: form.get("taxpayerType"), name: form.get("name"), legalName: form.get("legalName"), address: form.get("address"), rfc: form.get("rfc"), employerRegistrationNumber: form.get("employerRegistrationNumber") }),
-      });
-      const body = await response.json() as { item?: { id: string }; error?: { message?: string } };
-      if (!response.ok || !body.item?.id) throw new Error(body.error?.message ?? "No fue posible crear la empresa.");
-      setCompanyId(body.item.id);
-      setCreateCompanyOpen(false);
-      router.refresh();
-    } catch (error) {
-      setCreateCompanyError(error instanceof Error ? error.message : "No fue posible crear la empresa.");
-    } finally {
-      setCreatingCompany(false);
-    }
-  }
-
   const sidebar = (
     <div className="flex h-full flex-col bg-[#101c35] text-white">
       <div className="flex items-center gap-3 px-6 py-6">
@@ -133,6 +105,7 @@ export function AdminShell({
             </Link>;
           })}
         </nav>
+        <Link href="/seleccionar-empresa" className="mt-2 flex min-h-10 items-center rounded-xl px-3 text-xs font-medium text-slate-300 hover:bg-white/8 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300">Cambiar empresa o rol</Link>
       </div>
       <div className="mt-auto border-t border-white/10 p-4">
         <LegalDocumentLinks enabled={legalDocumentsAvailable} inverse className="mb-3 justify-start" />
@@ -160,6 +133,7 @@ export function AdminShell({
             <label className="flex h-10 min-w-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 text-xs text-slate-600 sm:px-3">
               <Building2 size={15} className="text-blue-700" />
               <select aria-label="Empresa activa" value={companyId} disabled={changingCompany} onChange={async (event) => {
+                if (event.target.value === CREATE_COMPANY_OPTION) { router.push("/crear-empresa"); return; }
                 const selected = companies.find((item) => item.companyId === event.target.value);
                 if (!selected || selected.companyId === companyId) return;
                 setChangingCompany(true);
@@ -177,9 +151,10 @@ export function AdminShell({
                 }
               }} className="max-w-24 min-w-0 cursor-pointer truncate appearance-none bg-transparent pr-1 text-xs font-semibold text-slate-800 outline-none disabled:cursor-wait disabled:opacity-60 sm:max-w-44">
                 {companies.map((item) => <option key={item.companyId} value={item.companyId}>{item.companyName}</option>)}
+                <option value={CREATE_COMPANY_OPTION}>Crear empresa</option>
               </select><ChevronDown size={13} className="text-slate-400" />
             </label>
-            {company.role === "owner" ? <button type="button" aria-label="Crear otra empresa" onClick={() => { setCreateCompanyError(""); setCreateCompanyOpen(true); }} className="inline-flex min-h-10 shrink-0 items-center rounded-xl border border-blue-200 bg-blue-50 px-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 sm:px-3"><span className="sm:hidden">Crear</span><span className="hidden sm:inline">Crear otra empresa</span></button> : null}
+            <Link href="/crear-empresa" className="inline-flex min-h-10 shrink-0 items-center rounded-xl border border-blue-200 bg-blue-50 px-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 sm:px-3"><span className="sm:hidden">Crear</span><span className="hidden sm:inline">Crear empresa</span></Link>
             <div className="hidden size-9 place-items-center rounded-full bg-[#e8efff] text-xs font-bold text-blue-800 sm:grid">{userName.slice(0, 2).toUpperCase()}</div>
           </div>
         </header>
@@ -195,7 +170,6 @@ export function AdminShell({
         {companyError ? <div role="alert" className="mx-4 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 sm:mx-7">{companyError}</div> : null}
         <main className="mx-auto min-h-[calc(100vh-72px)] max-w-[1500px] px-4 py-6 sm:px-7 sm:py-8">{children}</main>
       </div>
-      {createCompanyOpen ? <div className="fixed inset-0 z-[90] grid place-items-center overflow-y-auto bg-slate-950/55 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !creatingCompany) setCreateCompanyOpen(false); }}><section role="dialog" aria-modal="true" aria-labelledby="create-company-title" className="my-auto w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl sm:p-7"><div className="flex items-start justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-700">Nueva empresa</p><h2 id="create-company-title" className="mt-1 text-xl font-bold text-slate-950">Crear otra empresa</h2><p className="mt-2 text-sm leading-6 text-slate-600">Tu cuenta quedará registrada como propietaria. Podrás cambiar entre tus empresas desde el selector.</p></div><button type="button" aria-label="Cerrar" disabled={creatingCompany} onClick={() => setCreateCompanyOpen(false)} className="grid size-10 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:opacity-50">×</button></div><form onSubmit={(event) => void createCompany(event)} className="mt-5 space-y-4"><fieldset className="space-y-2"><legend className="text-sm font-medium text-slate-700">¿A nombre de quién opera el negocio? *</legend><label className="flex gap-2 text-sm"><input type="radio" name="taxpayerType" value="physical_person_business" checked={createTaxpayerType === "physical_person_business"} onChange={() => { setCreateTaxpayerType("physical_person_business"); setCreateRfcLength(13); }} required disabled={creatingCompany} />Persona física con actividad empresarial</label><label className="flex gap-2 text-sm"><input type="radio" name="taxpayerType" value="legal_entity" checked={createTaxpayerType === "legal_entity"} onChange={() => { setCreateTaxpayerType("legal_entity"); setCreateRfcLength(12); }} required disabled={creatingCompany} />Persona moral</label></fieldset><label className="block text-sm font-medium text-slate-700">Nombre de la empresa *<input name="name" required maxLength={180} className="mt-1.5 h-11 w-full rounded-xl border border-slate-300 px-3 text-base text-slate-950 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" /></label><label className="block text-sm font-medium text-slate-700">Razón social *<input name="legalName" required maxLength={240} className="mt-1.5 h-11 w-full rounded-xl border border-slate-300 px-3 text-base text-slate-950 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" /></label><label className="block text-sm font-medium text-slate-700">Domicilio *<textarea name="address" required maxLength={500} className="mt-1.5 min-h-24 w-full rounded-xl border border-slate-300 px-3 py-3 text-base text-slate-950 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" /></label><label className="block text-sm font-medium text-slate-700">RFC *<input name="rfc" required minLength={createRfcLength} maxLength={createRfcLength} className="mt-1.5 h-11 w-full rounded-xl border border-slate-300 px-3 text-base uppercase text-slate-950 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" placeholder={`${createRfcLength} caracteres`} /></label><p className="text-xs text-slate-600">La aplicación valida el formato del RFC, no su vigencia ante el SAT.</p><label className="block text-sm font-medium text-slate-700">Número de registro patronal *<input name="employerRegistrationNumber" required maxLength={64} className="mt-1.5 h-11 w-full rounded-xl border border-slate-300 px-3 text-base text-slate-950 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-100" /></label>{createCompanyError ? <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{createCompanyError}</p> : null}<div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end"><button type="button" disabled={creatingCompany} onClick={() => setCreateCompanyOpen(false)} className="min-h-11 rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancelar</button><button type="submit" disabled={creatingCompany} className="min-h-11 rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-wait disabled:opacity-50">{creatingCompany ? "Creando…" : "Crear y cambiar a esta empresa"}</button></div></form></section></div> : null}
     </div>
   </AdminContextProvider>;
 }

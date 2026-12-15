@@ -31,7 +31,7 @@ export async function POST(request: Request) {
   if (!scoped.ok) return scopeError(scoped);
   const { scope } = scoped;
   const permission = await checkAdminCompanyPermission(scope, "attendance.record_direct");
-  const permissionFailure = permissionCheckError(permission, "Solo un Owner autorizado puede registrar jornadas directamente.");
+  const permissionFailure = permissionCheckError(permission, "Solo una persona propietaria autorizada puede registrar jornadas directamente.");
   if (permissionFailure) return permissionFailure;
 
   const parsedBody = await readBoundedJson(request, 128_000);

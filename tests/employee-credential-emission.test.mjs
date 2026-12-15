@@ -55,7 +55,8 @@ test("admin issuance stores only a digest and authenticated ciphertext, returnin
   assert.match(route, /credential: data, token: rawToken/);
   assert.match(route, /Cache-Control.*no-store, private/);
   assert.match(route, /parseEmployeeQrEncryptionKey\(process\.env\.QR_CREDENTIAL_ENCRYPTION_KEY\)/);
-  assert.match(route, /64 caracteres hexadecimales \(32 bytes\)/);
+  assert.match(route, /No se puede recuperar la credencial en este momento/);
+  assert.doesNotMatch(route.match(/function encryptionKeyError\(\)[\s\S]*?\n}/)?.[0] ?? "", /QR_CREDENTIAL_ENCRYPTION_KEY|hexadecimales|32 bytes/);
   assert.match(route, /decryptEmployeeQrToken\(credential\.encryptedToken, encryptionKey, result\.scope\.company\.companyId, id\)/);
   assert.match(route, /get_employee_qr_credential_envelope/);
   assert.match(route, /credential_recovery_required/);

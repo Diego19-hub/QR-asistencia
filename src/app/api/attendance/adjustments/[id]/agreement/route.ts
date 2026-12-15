@@ -36,7 +36,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     p_reason: parsed.data.reason ?? null,
     p_idempotency_key: parsed.data.idempotencyKey,
   });
-  if (error?.code === "42501") return failure("agreement_forbidden", "Solo la persona empleada afectada y un Owner autorizado pueden responder; las disputas requieren resolución independiente.", 403);
+  if (error?.code === "42501") return failure("agreement_forbidden", "Solo la persona empleada afectada y una persona propietaria autorizada pueden responder; las disputas requieren resolución independiente.", 403);
   if (error?.code === "40001") return failure("agreement_stale", "La propuesta cambió o dejó de ser la versión vigente. Revisa la versión actual antes de responder.", 409);
   if (error?.code === "23505") return failure("agreement_already_answered", "Esta parte ya respondió a esa versión.", 409);
   if (error?.code === "22023") return failure("invalid_agreement_response", "La respuesta o el motivo no cumplen el formato requerido.", 400);

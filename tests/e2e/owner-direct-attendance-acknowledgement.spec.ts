@@ -13,7 +13,7 @@ function historyItem() {
     local_work_date: "2026-12-10", timezone: "America/Mexico_City", status: "closed", started_at: "2026-12-10T15:00:00.000Z", ended_at: "2026-12-10T23:00:00.000Z",
     origin_kind: "owner_direct", correction_evidence_summary: null, sourceKind: "owner_direct",
     employeeAcknowledgementStatus: acknowledged ? "confirmed" : "pending",
-    directAttendance: { status: acknowledged ? "confirmed" : "pending", recordVersion: 1, recordHash, capturedAt: "2026-12-11T01:00:00.000Z", responsible: "Owner autorizado", branchName: "Sucursal sintética" },
+    directAttendance: { status: acknowledged ? "confirmed" : "pending", recordVersion: 1, recordHash, capturedAt: "2026-12-11T01:00:00.000Z", responsible: "Persona propietaria autorizada", branchName: "Sucursal sintética" },
     originalStatus: "closed", correctionApplied: false, effectiveStartedAt: "2026-12-10T15:00:00.000Z", effectiveEndedAt: "2026-12-10T23:00:00.000Z",
     effectiveEvents: [{ event_type: "clock_in", occurred_at: "2026-12-10T15:00:00.000Z" }, { event_type: "clock_out", occurred_at: "2026-12-10T23:00:00.000Z" }],
     totals: { presence_minutes: 480, all_break_minutes: 0, effective_work_minutes: 480, scheduled_minutes: 480, lateness_minutes: 0, detected_overtime_minutes: 0, has_incomplete_breaks: false, applied_resolution_id: null },
@@ -65,7 +65,7 @@ test("QR-073.8 Employee acepta solo la versión vigente y puede abrir la revisi�
   await page.goto("/mi-qr?tab=historial");
   const card = page.locator(`[data-session-id="${sessionId}"]`);
   await expect(card.getByText("Pendiente de tu revisión")).toBeVisible();
-  await expect(card.getByText(/Responsable: Owner autorizado/)).toBeVisible();
+  await expect(card.getByText(/Responsable: Persona propietaria autorizada/)).toBeVisible();
   await expect(card.getByText(/no significa aceptar/)).toBeVisible();
   await expect(card.getByText(/Tiempo efectivo/)).toBeVisible();
   for (const width of [320, 375, 390, 430]) {
@@ -103,6 +103,6 @@ test("QR-073.8 Owner recibe el nuevo estado al actualizar su sesión", async ({ 
     await page.locator(`[data-session-id="${sessionId}"]`).getByRole("button", { name: "Confirmo este registro" }).click();
     await expect(page.locator(`[data-session-id="${sessionId}"]`).getByText("Conformidad registrada")).toBeVisible();
     await ownerPage.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(ownerPage.getByText(/Employee conforme/).first()).toBeVisible();
+    await expect(ownerPage.getByText(/Persona empleada conforme/).first()).toBeVisible();
   } finally { await ownerContext.close(); }
 });

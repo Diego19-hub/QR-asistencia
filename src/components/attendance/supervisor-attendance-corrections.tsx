@@ -25,7 +25,7 @@ function statusText(item: StatusItem) {
   if (item.status === "rejected" || item.ownerDecision === "rejected" || item.employeeDecision === "rejected") return "Rechazada · requiere nueva versión";
   if (item.status === "voided") return "Anulada";
   if (item.ownerDecision === "accepted" && item.employeeDecision === "accepted") return "Acuerdo registrado · aplicación sujeta a controles vigentes";
-  const waiting = item.proposerParty === "supervisor" ? "Owner y empleado deben aceptar esta misma versión" : "Pendiente de aceptación expresa bilateral";
+  const waiting = item.proposerParty === "supervisor" ? "La persona propietaria y la persona empleada deben aceptar esta misma versión" : "Pendiente de aceptación expresa bilateral";
   return `Pendiente · ${waiting}`;
 }
 
@@ -100,8 +100,8 @@ export function SupervisorAttendanceCorrections() {
       setError("Completa empleado, fecha laboral, motivo y los movimientos propuestos."); return;
     }
     const confirmation = noOriginal
-      ? "Esta propuesta declara una jornada sin evidencia QR original. No se incorporará al historial hasta que Owner y Employee acepten la misma versión. ¿Continuar?"
-      : "Esta propuesta no modifica los registros originales ni aplica horas laborales. Owner y Employee deben aceptar expresamente la misma versión. ¿Continuar?";
+      ? "Esta propuesta declara una jornada sin evidencia QR original. No se incorporará al historial hasta que la persona propietaria y la persona empleada acepten la misma versión. ¿Continuar?"
+      : "Esta propuesta no modifica los registros originales ni aplica horas laborales. La persona propietaria y la persona empleada deben aceptar expresamente la misma versión. ¿Continuar?";
     if (!window.confirm(confirmation)) return;
     const id = requestId || crypto.randomUUID(); setRequestId(id); setBusy(true);
     try {
@@ -113,7 +113,7 @@ export function SupervisorAttendanceCorrections() {
       if (!response.ok) throw new Error(result.error?.message ?? "No fue posible registrar la propuesta.");
       if (result.correctionApplied !== false) throw new Error("La respuesta no confirmó que la propuesta permanece sin aplicar.");
       if ((result.item?.proposer_party ?? result.item?.proposerParty) !== "supervisor") throw new Error("El servidor no identificó al Supervisor como autor de la propuesta.");
-      setMessage("Propuesta registrada. Se notificó a Owner; Employee y Owner deben aceptar expresamente esta misma versión. No se aplicó ningún cambio.");
+      setMessage("Propuesta registrada. Se notificó a la persona propietaria; la persona empleada y la persona propietaria deben aceptar expresamente esta misma versión. No se aplicó ningún cambio.");
       setReason(""); setRequestId(""); setEvents([]); setSessionId(""); setWorkDate(""); setNoOriginal(false); setLoading(true); setRefresh((value) => value + 1);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "No fue posible registrar la propuesta."); }
     finally { setBusy(false); }
@@ -144,7 +144,7 @@ export function SupervisorAttendanceCorrections() {
           <label className="block text-xs font-semibold text-slate-700">Motivo obligatorio<textarea aria-label="Motivo de propuesta del Supervisor" minLength={5} maxLength={2000} value={reason} onChange={(event) => { setReason(event.target.value); setRequestId(""); }} className="mt-1 min-h-20 w-full rounded-xl border border-slate-300 bg-white p-3 text-sm" /></label>
           <button type="button" disabled={busy || loading || reason.trim().length < 5 || events.length < 2 || !events.every((item) => item.occurred_at && !Number.isNaN(Date.parse(item.occurred_at)))} onClick={() => void submit()} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#14264a] px-4 text-sm font-semibold text-white disabled:opacity-50">{busy ? "Enviando…" : <><Send size={15} />Proponer corrección</>}</button>
         </div> : null}
-        <div className="space-y-2" aria-label="Estados de correcciones" aria-live="polite"><h3 className="text-sm font-bold text-slate-900">Solicitudes en sucursales autorizadas</h3>{loading ? <p className="text-sm text-slate-500">Consultando estados…</p> : !payload?.items.length ? <p className="rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-500">No hay solicitudes en el alcance seleccionado.</p> : payload.items.map((item) => <article key={item.id} className="rounded-xl border border-slate-200 p-3"><div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-sm font-semibold text-slate-900">{item.employeeNumber} · {item.employeeName}</p><p className="mt-1 text-xs text-slate-500">{item.branchName} · {item.workDate} · versión {item.proposalVersion}</p></div><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${item.applied ? "bg-emerald-50 text-emerald-800" : item.disputed ? "bg-amber-50 text-amber-900" : item.superseded ? "bg-slate-200 text-slate-800" : "bg-slate-100 text-slate-700"}`}>{item.applied ? "Aplicada" : item.disputed ? "En disputa" : item.superseded ? "Sustituida" : item.status === "rejected" || item.ownerDecision === "rejected" || item.employeeDecision === "rejected" ? "Rechazada" : "Pendiente"}</span></div><p className="mt-2 text-xs leading-5 text-slate-600">{statusText(item)} · Proponente: {item.proposerParty === "supervisor" ? "Supervisor" : item.proposerParty === "owner" ? "Owner" : "Employee"}</p><p className="mt-1 text-[11px] text-slate-500">Impacto calculado por servidor: {item.impactClassification ?? "No disponible"}. La lectura de esta lista no es aceptación ni consentimiento.</p></article>)}</div>
+        <div className="space-y-2" aria-label="Estados de correcciones" aria-live="polite"><h3 className="text-sm font-bold text-slate-900">Solicitudes en sucursales autorizadas</h3>{loading ? <p className="text-sm text-slate-500">Consultando estados…</p> : !payload?.items.length ? <p className="rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-500">No hay solicitudes en el alcance seleccionado.</p> : payload.items.map((item) => <article key={item.id} className="rounded-xl border border-slate-200 p-3"><div className="flex flex-wrap items-start justify-between gap-2"><div><p className="text-sm font-semibold text-slate-900">{item.employeeNumber} · {item.employeeName}</p><p className="mt-1 text-xs text-slate-500">{item.branchName} · {item.workDate} · versión {item.proposalVersion}</p></div><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${item.applied ? "bg-emerald-50 text-emerald-800" : item.disputed ? "bg-amber-50 text-amber-900" : item.superseded ? "bg-slate-200 text-slate-800" : "bg-slate-100 text-slate-700"}`}>{item.applied ? "Aplicada" : item.disputed ? "En disputa" : item.superseded ? "Sustituida" : item.status === "rejected" || item.ownerDecision === "rejected" || item.employeeDecision === "rejected" ? "Rechazada" : "Pendiente"}</span></div><p className="mt-2 text-xs leading-5 text-slate-600">{statusText(item)} · Proponente: {item.proposerParty === "supervisor" ? "Supervisor" : item.proposerParty === "owner" ? "Persona propietaria" : "Persona empleada"}</p><p className="mt-1 text-[11px] text-slate-500">Impacto calculado por el servidor: {item.impactClassification ?? "No disponible"}. La lectura de esta lista no es aceptación ni consentimiento.</p></article>)}</div>
       </div>
     </details>
   </section>;
