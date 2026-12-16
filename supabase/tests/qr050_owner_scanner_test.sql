@@ -1,6 +1,6 @@
 -- Focused Owner scanner authorization, tenant/branch isolation and actor proof.
 BEGIN;
-SELECT plan(17);
+SELECT plan(18);
 
 SELECT ok(has_function_privilege('authenticated','public.get_owner_scanner_context(uuid,uuid,text)','EXECUTE')
   AND has_function_privilege('authenticated','public.ensure_owner_scanner_device(uuid,uuid,text,text)','EXECUTE'),
@@ -58,6 +58,11 @@ INSERT INTO private.employee_qr_tokens(employee_id,token_hash) VALUES
  ('aa520000-0000-4000-8000-000000000001',extensions.digest(convert_to('qr050-employee-qr-synthetic-A1','UTF8'),'sha256')),
  ('aa520000-0000-4000-8000-000000000002',extensions.digest(convert_to('qr050-employee-qr-synthetic-A2','UTF8'),'sha256')),
  ('aa520000-0000-4000-8000-000000000003',extensions.digest(convert_to('qr050-employee-qr-synthetic-B1','UTF8'),'sha256'));
+SELECT ok((SELECT e.auth_user_id IS NULL AND e.email IS NULL
+  FROM public.employees e WHERE e.id='aa520000-0000-4000-8000-000000000001')
+  AND NOT EXISTS (SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='employees' AND column_name='phone'),
+  'physical badge fixture has no linked account or email and no phone requirement exists');
 
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.role','authenticated',true);

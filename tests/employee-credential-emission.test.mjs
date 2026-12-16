@@ -11,6 +11,8 @@ const exportCard = await readFile(new URL("../src/components/employees/credentia
 const issuanceMigration = await readFile(new URL("../supabase/migrations/20261107220000_employee_self_service_qr_display.sql", import.meta.url), "utf8");
 const revocationMigration = await readFile(new URL("../supabase/migrations/20261107230000_optional_attendance_pin_and_recoverable_qr.sql", import.meta.url), "utf8");
 const recoveryMigration = await readFile(new URL("../supabase/migrations/20261110011000_admin_employee_qr_credential_recovery.sql", import.meta.url), "utf8");
+const credentialMigration = await readFile(new URL("../supabase/migrations/20261011182937_employee_qr_credentials.sql", import.meta.url), "utf8");
+const scannerMigration = await readFile(new URL("../supabase/migrations/20261206001000_attendance_correction_agreement_projection.sql", import.meta.url), "utf8");
 
 test("emission confirms that regenerating invalidates the prior QR", () => {
   assert.match(component, /El código anterior dejará de funcionar inmediatamente/);
@@ -62,6 +64,17 @@ test("admin issuance stores only a digest and authenticated ciphertext, returnin
   assert.match(route, /get_employee_qr_credential_envelope/);
   assert.match(route, /credential_recovery_required/);
   assert.doesNotMatch(route, /console\.(?:log|error|warn)/);
+});
+
+test("physical QR issuance and attendance lookup do not require an employee account or contact details", () => {
+  const issueFunction = credentialMigration.match(/create or replace function public\.issue_employee_qr_token\([\s\S]*?end \$\$;/)?.[0] ?? "";
+  const scannerLookup = scannerMigration.match(/create or replace function public\.scan_employee_attendance\([\s\S]*?select q\.employee_id into emp[\s\S]*?;/)?.[0] ?? "";
+  assert.ok(issueFunction);
+  assert.ok(scannerLookup);
+  assert.match(issueFunction, /e\.company_id=p_company_id and e\.id=p_employee_id/);
+  assert.doesNotMatch(issueFunction, /auth_user_id|email|phone/i);
+  assert.match(scannerLookup, /join public\.employees e on e\.id=q\.employee_id[\s\S]*?e\.company_id=p_company_id[\s\S]*?e\.active/);
+  assert.doesNotMatch(scannerLookup, /auth_user_id|email|phone/i);
 });
 
 test("admin can show an existing QR repeatedly without issuing or replacing it", () => {

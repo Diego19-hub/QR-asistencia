@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       suite:
-        description: Select one disposable authenticated E2E suite (diagnostic only)
+        description: Select one disposable local E2E or database diagnostic (does not satisfy release CI)
         type: choice
         required: true
         default: all-focused
@@ -14,6 +14,7 @@ on:
           - correction-agreements
           - whatsapp-invitation
           - credential-diagnostics
+          - pin-setup-pgtap
           - all-focused
           - all-e2e
 
@@ -37,10 +38,11 @@ jobs:
           cache: npm
       - uses: browser-actions/setup-chrome@v2
         id: setup-chrome
+        if: inputs.suite != 'pin-setup-pgtap'
         with:
           install-dependencies: true
       - run: npm ci
-      - name: Run against the disposable local Supabase stack
+      - name: Run selected diagnostic against disposable local Supabase
         env:
           QR004_CHROME_BIN: ${{ steps.setup-chrome.outputs.chrome-path }}
           QR004_CHROME_NO_SANDBOX: "1"
@@ -71,6 +73,7 @@ jobs:
                 exit 1
               fi
               ;;
+            pin-setup-pgtap) npm run test:pin-setup:local ;;
             all-focused)
               npm run test:e2e:list:notification-mechanisms:local && \
                 npm run test:e2e:attendance-notification-mechanisms:local && \
@@ -90,7 +93,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Upload synthetic attendance visual evidence
-        if: always()
+        if: always() && inputs.suite != 'pin-setup-pgtap'
         uses: actions/upload-artifact@v4
         with:
           name: qr0675-focused-e2e-evidence-${{ github.run_id }}
@@ -98,7 +101,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Upload sanitized QR-070 DOM and browser diagnostics
-        if: always()
+        if: always() && inputs.suite != 'pin-setup-pgtap'
         uses: actions/upload-artifact@v4
         with:
           name: qr070-credential-diagnostics-${{ github.run_id }}

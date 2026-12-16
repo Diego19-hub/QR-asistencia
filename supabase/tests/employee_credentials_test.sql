@@ -21,7 +21,7 @@ SELECT ok(position('private.has_company_permission' in pg_get_functiondef('publi
 SELECT ok(position('token_hash' in pg_get_functiondef('public.get_employee_qr_credential_envelope(uuid,uuid)'::regprocedure)) = 0
           AND position('encrypted_token' in pg_get_functiondef('public.get_employee_qr_credential_envelope(uuid,uuid)'::regprocedure)) > 0,
           'QR recovery returns only encrypted token storage, never the digest');
-SELECT ok(has_function_privilege('authenticated','public.set_employee_pin(uuid,uuid,text)','EXECUTE'), 'PIN setup is available through the authorized RPC');
+SELECT ok(NOT has_function_privilege('authenticated','public.set_employee_pin(uuid,uuid,text)','EXECUTE'), 'legacy Owner-selected PIN setter is disabled in favor of employee-present setup');
 SELECT ok(NOT has_function_privilege('authenticated','private.verify_employee_pin(uuid,uuid,text)','EXECUTE'), 'PIN verification is not exposed to the browser in this stage');
 SELECT ok(position('extensions.crypt(p_pin,extensions.gen_salt' in pg_get_functiondef('public.set_employee_pin(uuid,uuid,text)'::regprocedure)) > 0
           AND position('interval ''15 minutes''' in pg_get_functiondef('private.verify_employee_pin(uuid,uuid,text)'::regprocedure)) > 0,

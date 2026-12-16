@@ -253,7 +253,7 @@ test("manual return opens the current authorized scanner and hides camera contro
   const scanner = readFileSync(new URL("../src/components/scanner/mobile-scanner.tsx", import.meta.url), "utf8");
   assert.match(scanner, /function returnToScannerManually\(\)[\s\S]*?cancelPendingResume\(\)[\s\S]*?resumeCameraAfterRenderRef\.current = Boolean\(captureScannerOperation/);
   assert.match(scanner, /if \(captureScannerOperation\(operationGuardRef\.current\) && contextAuthorizedRef\.current\) \{[\s\S]*?startCameraRef\.current\?\.\(\)/);
-  assert.match(scanner, /!preview && !success \? <section/);
+  assert.match(scanner, /!preview && !success && !pinSetupAuthorization \? <section/);
   assert.doesNotMatch(scanner, /\(!preview \|\| success\) \? <section/);
 });
 

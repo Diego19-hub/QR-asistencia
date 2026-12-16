@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { BadgeCheck, Eye, KeyRound, LoaderCircle, QrCode, RefreshCw, ShieldAlert, Trash2, X } from "lucide-react";
+import { Eye, KeyRound, LoaderCircle, QrCode, RefreshCw, ShieldAlert, Trash2, X } from "lucide-react";
 
 import { useAdminContext } from "@/components/admin/admin-context";
 import { CredentialCardExport } from "@/components/employees/credential-card-export";
@@ -13,6 +13,7 @@ type Credential = {
   issuedAt: string | null;
   revokedAt: string | null;
   pinConfigured: boolean;
+  pinSetupMethod: "administrative_legacy" | "employee_present" | null;
 };
 
 type Props = {
@@ -145,24 +146,6 @@ export function EmployeeCredentials({ employee }: Props) {
     finally { setBusy(false); }
   }
 
-  async function savePin(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy || loading) return;
-    const form = event.currentTarget;
-    const pin = String(new FormData(form).get("pin") ?? "");
-    if (!/^\d{6,12}$/.test(pin)) { setError("El PIN debe tener de 6 a 12 dígitos."); return; }
-    if (credential?.pinConfigured && !window.confirm("¿Restablecer el PIN? El nuevo PIN reemplazará al anterior.")) return;
-    setBusy(true); setError(""); setNotice("");
-    try {
-      const response = await fetch(`/api/employees/${employee.id}/pin${query}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error?.message ?? "No se pudo guardar el PIN.");
-      setCredential((current) => current ? { ...current, pinConfigured: true } : current);
-      form.reset(); setNotice("PIN guardado. Solo se conserva el hash; el valor ya no se puede consultar.");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "No se pudo guardar el PIN."); }
-    finally { setBusy(false); }
-  }
-
   function closeQr() { setQrDataUrl(""); }
 
   return <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-7">
@@ -171,7 +154,7 @@ export function EmployeeCredentials({ employee }: Props) {
     {notice ? <p role="status" className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800">{notice}</p> : null}
     <div className="mt-5 grid gap-5 md:grid-cols-2">
       <div className="rounded-xl border border-slate-100 bg-slate-50 p-4"><p className="text-sm font-semibold text-slate-900">Código QR</p><p className="mt-1 text-sm leading-relaxed text-slate-600">El QR activo se puede volver a mostrar si existe una copia cifrada recuperable. Consultarlo no cambia la credencial. Los QR antiguos sin copia segura deben regenerarse una vez.</p><div className="mt-4 flex flex-wrap gap-2">{credential?.qrStatus === "active" ? <button type="button" disabled={busy || loading} onClick={() => void recover()} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-blue-200 bg-white px-3 text-xs font-semibold text-blue-800 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50">{busy ? <LoaderCircle size={14} className="animate-spin" /> : <Eye size={14} />}Mostrar QR</button> : null}<button type="button" disabled={busy || loading || !credential?.employeeActive} onClick={() => void issue(credential?.qrStatus === "active")} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#14264a] px-3 text-xs font-semibold text-white hover:bg-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50">{busy ? <LoaderCircle size={14} className="animate-spin" /> : credential?.qrStatus === "active" ? <RefreshCw size={14} /> : <QrCode size={14} />}{credential?.qrStatus === "active" ? "Regenerar" : "Generar QR"}</button>{credential?.qrStatus === "active" ? <button type="button" disabled={busy} onClick={() => void revoke()} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-rose-200 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 disabled:opacity-50"><Trash2 size={14} />Revocar</button> : null}</div>{credential?.issuedAt ? <p className="mt-3 text-xs text-slate-500">Emitida {new Date(credential.issuedAt).toLocaleString("es-MX", { dateStyle: "medium", timeStyle: "short" })}</p> : null}</div>
-      <div className="rounded-xl border border-slate-100 p-4"><div className="flex items-center gap-2"><KeyRound size={16} className="text-indigo-600" /><h3 className="text-sm font-semibold text-slate-900">PIN requerido para registrar asistencia</h3></div><p className="mt-1.5 text-sm leading-relaxed text-slate-600">En cada escaneo se valida el QR junto con un PIN de 6 a 12 dígitos. El servidor guarda únicamente su hash. Tras 5 intentos incorrectos, el PIN se bloquea durante 15 minutos.</p><form onSubmit={(event) => void savePin(event)} className="mt-4 flex flex-col gap-2 sm:flex-row"><label className="sr-only" htmlFor={`employee-pin-${employee.id}`}>PIN nuevo, de 6 a 12 dígitos</label><input id={`employee-pin-${employee.id}`} name="pin" type="password" inputMode="numeric" pattern="[0-9]{6,12}" minLength={6} maxLength={12} autoComplete="new-password" required aria-describedby={`employee-pin-help-${employee.id}`} placeholder="Nuevo PIN (6–12 dígitos)" className="h-11 min-w-0 flex-1 rounded-xl border border-slate-200 px-3 text-sm outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-100" /><button type="submit" disabled={busy || loading || !credential?.employeeActive} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50">{busy ? <LoaderCircle size={14} className="animate-spin" /> : <BadgeCheck size={14} />}{credential?.pinConfigured ? "Restablecer PIN" : "Configurar PIN"}</button></form><p id={`employee-pin-help-${employee.id}`} className="mt-2 text-xs text-slate-500">Al restablecerlo, el anterior deja de servir. El PIN no se puede consultar ni recuperar.</p>{credential?.pinConfigured ? <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-emerald-700"><ShieldAlert size={14} />PIN configurado</p> : null}</div>
+      <div className="rounded-xl border border-slate-100 p-4"><div className="flex items-center gap-2"><KeyRound size={16} className="text-indigo-600" /><h3 className="text-sm font-semibold text-slate-900">PIN personal</h3></div><p className="mt-1.5 text-sm leading-relaxed text-slate-600">La persona empleada configura o cambia su PIN desde el escáner autorizado, después de escanear su gafete. Para cambiarlo debe introducir el PIN vigente. La persona propietaria puede autorizar un restablecimiento auditado, pero no captura el nuevo valor.</p>{credential?.pinConfigured ? <p className="mt-3 flex items-center gap-1.5 text-xs font-medium text-emerald-700"><ShieldAlert size={14} />PIN configurado · {credential.pinSetupMethod === "employee_present" ? "establecido presencialmente por el empleado" : "configurado con el mecanismo administrativo anterior"}</p> : <p className="mt-3 text-xs text-slate-500">Sin configurar. Se requiere el QR activo y autorización presencial del propietario.</p>}<p className="mt-2 text-xs text-slate-500">El servidor conserva únicamente el hash bcrypt. Cinco intentos incorrectos bloquean la validación durante 15 minutos.</p></div>
     </div>
     {qrDataUrl ? <div id={`qr-dialog-${employee.id}`} role="dialog" aria-modal="true" aria-labelledby={`qr-dialog-title-${employee.id}`} className="fixed inset-0 z-[80] grid place-items-center overflow-y-auto bg-slate-950/55 p-4"><div className="my-auto w-full max-w-2xl rounded-2xl bg-white p-5 shadow-2xl sm:p-7"><div className="flex items-start justify-between gap-3"><div><h3 id={`qr-dialog-title-${employee.id}`} className="text-base font-bold text-slate-900">Credencial QR</h3><p className="mt-1 text-sm text-slate-600">Descárgala o imprímela. Al mostrarla de nuevo se consulta la misma credencial activa.</p></div><button type="button" aria-label="Cerrar credencial" onClick={closeQr} className="grid size-10 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"><X size={17} /></button></div><CredentialCardExport qrDataUrl={qrDataUrl} getActiveQrDataUrl={getActiveQrDataUrl} employeeName={`${employee.first_name} ${employee.last_name}`} employeeNumber={employee.employee_number} companyName={company.companyName} className="mt-5" /><p className="mt-4 flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-sm leading-relaxed text-amber-950"><ShieldAlert size={16} className="mt-0.5 shrink-0" /><span><strong>Guarda el archivo de forma segura.</strong> Al cerrar esta ventana, el QR en claro se elimina de la memoria de la página. Si el QR es anterior a la recuperación cifrada, será necesario regenerarlo una vez.</span></p><div className="mt-4 flex justify-end"><button type="button" onClick={closeQr} className="inline-flex min-h-11 items-center rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">Cerrar</button></div></div></div> : null}
   </section>;

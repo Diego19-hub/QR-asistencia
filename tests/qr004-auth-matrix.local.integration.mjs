@@ -61,6 +61,7 @@ const invitationFlowOnly = process.argv.includes("--invitation-flow-only");
 const companyRegistrationOnly = process.argv.includes("--company-registration-only");
 const companySensitiveDataOnly = process.argv.includes("--company-sensitive-data-only");
 const employeeCredentialRecoveryOnly = process.argv.includes("--employee-credential-recovery-only");
+const employeePinConfidentialOnly = process.argv.includes("--employee-pin-confidential-only");
 const attendanceImmutabilityOnly = process.argv.includes("--attendance-immutability-only");
 const attendanceHistoryOnly = process.argv.includes("--attendance-history-only");
 const attendanceObligationsOnly = process.argv.includes("--attendance-obligations-only");
@@ -69,8 +70,8 @@ const employeePortalOnly = process.argv.includes("--employee-portal-only");
 const attendanceIntegrityOnly = process.argv.includes("--attendance-integrity-only");
 // These modes intentionally start only PostgreSQL and pgTAP. Keep this list
 // aligned with the Supabase service exclusion below; they do not need API keys.
-const databaseOnlyMode = ownerScannerOnly || adminRoleRemovalOnly || privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || attendanceImmutabilityOnly || attendanceObligationsOnly || attendanceClassificationOnly;
-const isolatedModes = [supervisorDeviceRlsOnly, ownerScannerOnly, adminRoleRemovalOnly, autonomousTerminalOnly, autonomousTerminalContextOnly, autonomousTerminalOfflineOnly, privilegedRpcAuditOnly, phase9RpcOnly, rpcSecurityCiOnly, phase10ResidualOnly, authorizationRacesOnly, companyRegistrationOnly, companySensitiveDataOnly, employeeCredentialRecoveryOnly, attendanceImmutabilityOnly, attendanceHistoryOnly, attendanceObligationsOnly, attendanceClassificationOnly, employeePortalOnly, attendanceIntegrityOnly].filter(Boolean);
+const databaseOnlyMode = ownerScannerOnly || adminRoleRemovalOnly || privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || attendanceImmutabilityOnly || attendanceObligationsOnly || attendanceClassificationOnly || employeePinConfidentialOnly;
+const isolatedModes = [supervisorDeviceRlsOnly, ownerScannerOnly, adminRoleRemovalOnly, autonomousTerminalOnly, autonomousTerminalContextOnly, autonomousTerminalOfflineOnly, privilegedRpcAuditOnly, phase9RpcOnly, rpcSecurityCiOnly, phase10ResidualOnly, authorizationRacesOnly, companyRegistrationOnly, companySensitiveDataOnly, employeeCredentialRecoveryOnly, employeePinConfidentialOnly, attendanceImmutabilityOnly, attendanceHistoryOnly, attendanceObligationsOnly, attendanceClassificationOnly, employeePortalOnly, attendanceIntegrityOnly].filter(Boolean);
 assert.ok(isolatedModes.length <= 1 && !(isolatedModes.length && (e2eOnly || performanceOnly)), "isolated security modes cannot be combined with another mode");
 assert.ok(!e2eBaseOnly || (e2eOnly && !e2eGrep), "base E2E mode requires the broad local E2E run without a custom grep");
 const browserOnly = e2eOnly || performanceOnly;
@@ -134,6 +135,7 @@ const companySensitiveDataSuites = [
   "company_employee_sensitive_data_test.sql",
 ];
 const employeeCredentialRecoverySuites = ["employee_credentials_test.sql"];
+const employeePinConfidentialSuites = ["employee_pin_confidential_setup_test.sql"];
 const attendanceImmutabilitySuites = ["attendance_integrity_test.sql", "attendance_owner_direct_test.sql", "attendance_adjustment_safety_test.sql", "schedule_integrity_test.sql", "attendance_immutability_test.sql", "attendance_disputes_test.sql", "attendance_correction_agreements_test.sql"];
 const attendanceObligationSuites = ["attendance_obligations_test.sql", "schedule_integrity_test.sql"];
 const attendanceObligationExpected = new Map([["attendance_obligations_test.sql", 43], ["schedule_integrity_test.sql", 63]]);
@@ -143,7 +145,7 @@ const employeePortalSuites = ["employee_portal_rls_behavior_test.sql"];
 const employeePortalExpected = new Map([["employee_portal_rls_behavior_test.sql", 35]]);
 const attendanceIntegritySuites = ["attendance_integrity_test.sql", "attendance_owner_direct_test.sql"];
 const attendanceIntegrityExpected = new Map([["attendance_integrity_test.sql", 50], ["attendance_owner_direct_test.sql", 21]]);
-const suites = adminRoleRemovalOnly ? ["qr050_admin_role_removal_test.sql"] : ownerScannerOnly ? ["qr050_owner_scanner_test.sql"] : autonomousTerminalOfflineOnly ? ["autonomous_terminal_offline_capabilities_test.sql"] : autonomousTerminalContextOnly ? ["autonomous_terminal_context_test.sql"] : autonomousTerminalOnly ? ["autonomous_terminal_authorization_test.sql", "autonomous_terminal_attendance_test.sql"] : supervisorDeviceRlsOnly ? ["qr007_supervisor_device_rls_test.sql"]
+const suites = adminRoleRemovalOnly ? ["qr050_admin_role_removal_test.sql"] : ownerScannerOnly ? ["qr050_owner_scanner_test.sql"] : employeePinConfidentialOnly ? employeePinConfidentialSuites : autonomousTerminalOfflineOnly ? ["autonomous_terminal_offline_capabilities_test.sql"] : autonomousTerminalContextOnly ? ["autonomous_terminal_context_test.sql"] : autonomousTerminalOnly ? ["autonomous_terminal_authorization_test.sql", "autonomous_terminal_attendance_test.sql"] : supervisorDeviceRlsOnly ? ["qr007_supervisor_device_rls_test.sql"]
   : privilegedRpcAuditOnly ? ["qr004_privileged_rpc_authorization_test.sql", "qr007_supervisor_device_rls_test.sql"]
     : phase9RpcOnly ? ["qr004_phase9_rpc_authorization_test.sql"]
       : rpcSecurityCiOnly ? rpcSecurityCiSuites
@@ -1055,7 +1057,7 @@ try {
   const workdir = join(temp, "project");
   await mkdir(join(workdir, "supabase", "migrations"), { recursive: true });
   await mkdir(join(workdir, "supabase", "tests"), { recursive: true });
-  if (supervisorDeviceRlsOnly || ownerScannerOnly || adminRoleRemovalOnly || autonomousTerminalOnly || privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || authorizationRacesOnly || employeeCredentialRecoveryOnly) {
+  if (supervisorDeviceRlsOnly || ownerScannerOnly || adminRoleRemovalOnly || autonomousTerminalOnly || privilegedRpcAuditOnly || phase9RpcOnly || rpcSecurityCiOnly || phase10ResidualOnly || authorizationRacesOnly || employeeCredentialRecoveryOnly || employeePinConfidentialOnly) {
     const migrationDirectory = join(root, "supabase", "migrations");
     const migrationEntries = await readdir(migrationDirectory, { withFileTypes: true });
     const canonicalMigrations = [];
@@ -1215,11 +1217,11 @@ try {
       assert.equal(observedCount, plan, `${suite} must report every passing pgTAP assertion`);
       assert.doesNotMatch(sql, /\b(?:scan_employee_attendance|confirm_employee_attendance|verify_employee_pin)\s*\(/i, `${suite} must not enter the attendance or PIN flow`);
     }
-    if (attendanceObligationsOnly || attendanceClassificationOnly || employeePortalOnly || attendanceIntegrityOnly) {
+    if (attendanceObligationsOnly || attendanceClassificationOnly || employeePortalOnly || attendanceIntegrityOnly || employeePinConfidentialOnly) {
       assert.match(sql, /^BEGIN\s*;/im, `${suite} must isolate fixtures in a transaction`);
       assert.match(sql, /^ROLLBACK\s*;/im, `${suite} must roll back its synthetic fixtures`);
-      const expectedCounts = attendanceIntegrityOnly ? attendanceIntegrityExpected : employeePortalOnly ? employeePortalExpected : attendanceClassificationOnly ? attendanceClassificationExpected : attendanceObligationExpected;
-      assert.equal(plan, expectedCounts.get(suite), `${suite} declares the expected focused assertion count`);
+      const expectedCount = employeePinConfidentialOnly ? 30 : (attendanceIntegrityOnly ? attendanceIntegrityExpected : employeePortalOnly ? employeePortalExpected : attendanceClassificationOnly ? attendanceClassificationExpected : attendanceObligationExpected).get(suite);
+      assert.equal(plan, expectedCount, `${suite} declares the expected focused assertion count`);
       assert.equal(observedCount, plan, `${suite} must report every passing pgTAP assertion`);
       assert.doesNotMatch(sql, /\b(?:scan_employee_attendance|confirm_employee_attendance|verify_employee_pin)\s*\(/i, `${suite} must not invoke attendance/PIN operations`);
     }
@@ -1255,6 +1257,8 @@ try {
 
   if (ownerScannerOnly) {
     process.stdout.write("PASS isolated Owner scanner authorization, attendance actor, tenant/branch and Supervisor regression pgTAP suite; no HTTP Auth, Next.js, browser, remote project or production resource used\n");
+  } else if (employeePinConfidentialOnly) {
+    process.stdout.write("PASS isolated employee-present PIN setup pgTAP suite on disposable local Supabase only; no remote project, HTTP Auth, scanner attendance or production resource used\n");
   } else if (supervisorDeviceRlsOnly) {
     process.stdout.write("PASS isolated supervisor/device RLS-only run; no HTTP app, scan, PIN, or attendance flow started\n");
   } else if (autonomousTerminalOnly) {

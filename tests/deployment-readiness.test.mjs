@@ -46,6 +46,18 @@ test("manual QR-070 diagnostics run only credential recovery/export with strict 
   assert.match(serverBrowser, /credentialNavigationSnapshot/);
 });
 
+test("manual Linux PIN pgTAP diagnostic runs only the isolated disposable database test", async () => {
+  const workflow = await readFile(new URL("../.github/workflows/qr0675-focused-e2e.yml", import.meta.url), "utf8");
+  const pinCase = workflow.split("pin-setup-pgtap)")[1]?.split(";;")[0] ?? "";
+  assert.match(workflow, /runs-on: ubuntu-latest/);
+  assert.match(workflow, /- pin-setup-pgtap/);
+  assert.match(workflow, /if: inputs\.suite != 'pin-setup-pgtap'/, "PIN pgTAP does not provision a browser");
+  assert.deepEqual([...pinCase.matchAll(/npm run ([^\s]+)/g)].map((match) => match[1]), [
+    "test:pin-setup:local",
+  ], "PIN choice runs only the existing local disposable pgTAP runner");
+  assert.match(workflow, /if: always\(\) && inputs\.suite != 'pin-setup-pgtap'/, "PIN run does not upload unrelated attendance evidence");
+});
+
 test("healthz returns only a cache-disabled liveness status", async () => {
   const response = healthModule.GET();
   assert.equal(response.status, 200);

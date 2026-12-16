@@ -17,6 +17,8 @@ type Context = { companyId: string; companyName: string; supervisorName: string;
 type Preview = { employeeName: string; allowedActions: Action[]; breakRules: BreakRule[]; openSessionWarning?: OpenSessionWarning | null };
 type Success = { employeeName: string; eventType: Action["type"]; occurredAt: string; duplicate?: boolean };
 type ContextLoadState = "loading" | "loaded" | "error";
+type PinSetupMode = "initial" | "change" | "reset";
+type PinSetupAuthorization = { authorizationToken: string; employeeName: string; mode: PinSetupMode; expiresAt: string };
 const MAX_AUTOMATIC_CONTEXT_FAILURES = 3;
 const SUCCESS_CONFIRMATION_MS = 3000;
 
@@ -87,12 +89,19 @@ export function MobileScanner() {
   const selectedBranchIdRef = useRef("");
   const context = contexts.find((item) => item.companyId === companyId) ?? contexts[0];
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [contextLoadState, setContextLoadState] = useState<ContextLoadState>("loading");
   const [busy, setBusy] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraStarting, setCameraStarting] = useState(false);
   const [qrToken, setQrToken] = useState("");
   const [pin, setPin] = useState("");
+  const [pinSetupMode, setPinSetupMode] = useState<PinSetupMode | null>(null);
+  const [pinSetupAuthorization, setPinSetupAuthorization] = useState<PinSetupAuthorization | null>(null);
+  const [pinSetupCurrentPin, setPinSetupCurrentPin] = useState("");
+  const [pinSetupNewPin, setPinSetupNewPin] = useState("");
+  const [pinSetupConfirmation, setPinSetupConfirmation] = useState("");
+  const [pinResetReason, setPinResetReason] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [selectedAction, setSelectedAction] = useState<Action["type"] | "">("");
   const [breakRuleId, setBreakRuleId] = useState("");
@@ -132,7 +141,9 @@ export function MobileScanner() {
     previewRequestRef.current = null;
     resumeCameraAfterRenderRef.current = false;
     stopCamera();
-    setBusy(false); setQrToken(""); setPin(""); setPreview(null); setSelectedAction(""); setBreakRuleId(""); setSuccess(null); idempotencyRef.current = "";
+    setBusy(false); setQrToken(""); setPin(""); setPinSetupMode(null); setPinSetupAuthorization(null);
+    setPinSetupCurrentPin(""); setPinSetupNewPin(""); setPinSetupConfirmation(""); setPinResetReason("");
+    setPreview(null); setSelectedAction(""); setBreakRuleId(""); setSuccess(null); idempotencyRef.current = "";
     if (clearError) setError("");
   }, [cancelPendingResume, stopCamera]);
 
@@ -324,6 +335,10 @@ export function MobileScanner() {
         setPreview(null);
         setSelectedAction("");
         setBreakRuleId("");
+        if (cameraContext.actorRole === "owner" && pinSetupMode) {
+          void authorizePinSetup(value, pinSetupMode, cameraContext, operation);
+          return;
+        }
         if (cameraContext.requireEmployeePin === false) void loadPreview(value, "", cameraContext, operation);
       });
       if (generation !== cameraGenerationRef.current || !cameraStartingRef.current || !isCurrentScannerOperation(operation, operationGuardRef.current) || !contextAuthorizedRef.current) {
@@ -362,6 +377,63 @@ export function MobileScanner() {
     cancelPendingResume();
     resumeCameraAfterRenderRef.current = Boolean(captureScannerOperation(operationGuardRef.current) && contextAuthorizedRef.current);
     setSuccess(null);
+  }
+
+  async function authorizePinSetup(token: string, mode: PinSetupMode, contextValue: Context, operation: ReturnType<typeof captureScannerOperation>) {
+    if (!operation || !contextValue.branchId) return;
+    setBusy(true); setError("");
+    try {
+      const response = await fetch("/api/attendance/pin-setup", {
+        method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
+        body: JSON.stringify({ action: "authorize", branchId: contextValue.branchId, qrToken: token, mode,
+          ...(mode === "reset" ? { resetReason: pinResetReason.trim() } : {}) }),
+      });
+      const body = await response.json() as { authorizationToken?: string; authorization?: { employeeName?: string; expiresAt?: string; mode?: PinSetupMode }; error?: { message?: string } };
+      if (!response.ok || !body.authorizationToken || !body.authorization?.employeeName || !body.authorization.expiresAt) {
+        throw new Error(body.error?.message ?? "No fue posible autorizar la configuración del PIN.");
+      }
+      if (!isCurrentScannerOperation(operation, operationGuardRef.current) || !contextAuthorizedRef.current) return;
+      setPinSetupAuthorization({ authorizationToken: body.authorizationToken, employeeName: body.authorization.employeeName,
+        mode: body.authorization.mode ?? mode, expiresAt: body.authorization.expiresAt });
+      setPinSetupMode(null); setPinSetupCurrentPin(""); setPinSetupNewPin(""); setPinSetupConfirmation("");
+      setNotice("");
+    } catch (reason) {
+      if (isCurrentScannerOperation(operation, operationGuardRef.current)) setError(reason instanceof Error ? reason.message : "No fue posible autorizar la configuración del PIN.");
+    } finally {
+      if (isCurrentScannerOperation(operation, operationGuardRef.current)) setBusy(false);
+    }
+  }
+
+  async function completePinSetup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const currentContext = activeContextRef.current;
+    const operation = captureScannerOperation(operationGuardRef.current);
+    const authorization = pinSetupAuthorization;
+    if (!currentContext?.branchId || currentContext.actorRole !== "owner" || !authorization || !operation || busy) return;
+    if (pinSetupNewPin !== pinSetupConfirmation) { setError("Los PIN nuevos no coinciden."); return; }
+    if (!/^\d{6,12}$/.test(pinSetupNewPin) || (authorization.mode === "change" && !/^\d{6,12}$/.test(pinSetupCurrentPin))) {
+      setError("El PIN debe contener de 6 a 12 dígitos."); return;
+    }
+    setBusy(true); setError("");
+    const requestId = crypto.randomUUID();
+    try {
+      const response = await fetch("/api/attendance/pin-setup", {
+        method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
+        body: JSON.stringify({ action: "complete", branchId: currentContext.branchId, qrToken,
+          authorizationToken: authorization.authorizationToken, requestId,
+          ...(authorization.mode === "change" ? { currentPin: pinSetupCurrentPin } : {}), newPin: pinSetupNewPin }),
+      });
+      const body = await response.json() as { error?: { message?: string } };
+      if (!response.ok) throw new Error(body.error?.message ?? "No fue posible guardar el PIN.");
+      if (!isCurrentScannerOperation(operation, operationGuardRef.current) || !contextAuthorizedRef.current) return;
+      setPinSetupCurrentPin(""); setPinSetupNewPin(""); setPinSetupConfirmation(""); setPin(""); setQrToken("");
+      setPinSetupAuthorization(null); setPinSetupMode(null); setError("");
+      setNotice(`PIN configurado para ${authorization.employeeName}. El valor no se muestra ni se conserva en el dispositivo.`);
+    } catch (reason) {
+      if (isCurrentScannerOperation(operation, operationGuardRef.current)) setError(reason instanceof Error ? reason.message : "No fue posible guardar el PIN.");
+    } finally {
+      if (isCurrentScannerOperation(operation, operationGuardRef.current)) setBusy(false);
+    }
   }
 
   async function loadPreview(token: string, pinValue: string, contextValue: Context, operation: ReturnType<typeof captureScannerOperation>) {
@@ -448,9 +520,11 @@ export function MobileScanner() {
     {context?.actorRole === "owner" && selectedBranchId && contextLoadState === "loaded" && !context.authorized ? <section role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No fue posible autorizar el navegador para esta sucursal. Actualiza la página o vuelve a seleccionarla.</section> : null}
     {context?.authorized ? <>
       <section className="flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50 p-4"><div><p className="text-sm font-semibold text-emerald-900">{context.companyName} · {context.branchName}</p><p className="mt-1 text-xs text-emerald-800">{context.supervisorName} · Dispositivo autorizado</p></div><span className="rounded-full bg-emerald-100 px-3 py-1 text-[11px] font-semibold text-emerald-800">ACTIVO</span></section>
+      {context.actorRole === "owner" && !success && !pinSetupAuthorization ? <section className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50 p-4 sm:p-5"><div><h2 className="font-semibold text-indigo-950">PIN personal del empleado</h2><p className="mt-1 text-sm text-indigo-900">El propietario autoriza; después entrega el dispositivo al empleado para que escanee su gafete y escriba su PIN.</p></div><div className="grid gap-2 sm:grid-cols-3"><button type="button" disabled={busy || cameraActive} onClick={() => { setPinSetupMode("initial"); setError(""); setPinResetReason(""); }} className={`min-h-11 rounded-xl border px-3 text-xs font-semibold ${pinSetupMode === "initial" ? "border-indigo-700 bg-indigo-700 text-white" : "border-indigo-200 bg-white text-indigo-900"}`}>Configurar por primera vez</button><button type="button" disabled={busy || cameraActive} onClick={() => { setPinSetupMode("change"); setError(""); setPinResetReason(""); }} className={`min-h-11 rounded-xl border px-3 text-xs font-semibold ${pinSetupMode === "change" ? "border-indigo-700 bg-indigo-700 text-white" : "border-indigo-200 bg-white text-indigo-900"}`}>Cambiar con PIN vigente</button><button type="button" disabled={busy || cameraActive} onClick={() => { setPinSetupMode("reset"); setError(""); }} className={`min-h-11 rounded-xl border px-3 text-xs font-semibold ${pinSetupMode === "reset" ? "border-indigo-700 bg-indigo-700 text-white" : "border-indigo-200 bg-white text-indigo-900"}`}>Autorizar restablecimiento</button></div>{pinSetupMode === "reset" ? <label className="block text-xs font-medium text-indigo-950">Motivo del restablecimiento<input value={pinResetReason} onChange={(event) => setPinResetReason(event.target.value.slice(0, 300))} minLength={8} maxLength={300} required placeholder="Describe por qué se restablece el PIN" className="mt-1.5 h-11 w-full rounded-xl border border-indigo-200 bg-white px-3 text-sm" /></label> : null}{pinSetupMode ? <p role="status" className="rounded-xl bg-white/75 p-3 text-xs leading-5 text-indigo-950">{pinSetupMode === "change" ? "La persona empleada tendrá que introducir su PIN vigente antes de elegir uno nuevo." : pinSetupMode === "reset" ? "El permiso dura cinco minutos, solo sirve para este gafete, empresa, sucursal y dispositivo, y se consume una sola vez. El propietario no captura el nuevo PIN." : "El permiso dura cinco minutos, solo sirve para este gafete, empresa, sucursal y dispositivo, y se consume una sola vez."} Entrega el dispositivo al empleado antes de continuar.</p> : null}{notice ? <p role="status" className="rounded-xl bg-white p-3 text-sm text-emerald-900">{notice}</p> : null}</section> : null}
       {success ? <section role="status" className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm"><div className="flex items-start gap-3"><CheckCircle2 className="mt-0.5 shrink-0 text-emerald-600" size={23} /><div><h2 className="font-semibold text-slate-950">Movimiento registrado</h2><p className="mt-1 text-sm text-slate-700">{success.employeeName} · {eventLabels[success.eventType]}</p><p className="mt-1 text-xs text-slate-500">Hora oficial: {new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeStyle: "short", timeZone: context.timezone ?? undefined }).format(new Date(success.occurredAt))}</p>{success.duplicate ? <p className="mt-1 text-xs text-slate-500">Se devolvió el registro existente por reintento.</p> : null}<p className="mt-2 text-xs text-slate-500">El escáner se reactivará en unos segundos. Para volver a registrar con esta misma credencial, cierra y vuelve a abrir la cámara.</p></div></div><button onClick={returnToScannerManually} className={`${buttonClass} mt-5 w-full`}><RotateCcw size={17} />Volver al escáner ahora</button></section> : null}
-      {!preview && !success ? <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"><div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-slate-950"><video ref={videoRef} muted playsInline className="size-full object-cover" />{!cameraActive ? <div className="absolute inset-0 grid place-items-center text-center text-white"><div><CameraOff className="mx-auto mb-2 opacity-70" size={30} /><p className="text-sm">La cámara se activa solo al iniciar el escaneo.</p></div></div> : <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="size-[62%] rounded-2xl border-2 border-white/90 shadow-[0_0_0_999px_rgba(2,6,23,.35)]" /></div>}</div><p className="text-center text-sm text-slate-600">Alinea el código QR del empleado dentro del marco. Escanear no registra la asistencia.</p><button disabled={cameraStarting} onClick={() => cameraActive ? pauseCameraManually() : void startCamera()} className={`${buttonClass} w-full`}>{cameraStarting ? <><LoaderCircle className="animate-spin" size={18} />Abriendo cámara…</> : cameraActive ? <><CameraOff size={18} />Cerrar cámara</> : <><Camera size={18} />Abrir cámara</>}</button></section> : null}
-      {qrToken && context.requireEmployeePin && !success && !preview ? <form onSubmit={verifyPin} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div><h2 className="font-semibold text-slate-950">Verificación del empleado</h2><p className="mt-1 text-sm text-slate-500">Introduce el PIN para consultar los movimientos permitidos.</p></div><label className="block text-sm font-medium text-slate-700">PIN del empleado<input autoFocus inputMode="numeric" type="password" pattern="[0-9]{6,12}" minLength={6} maxLength={12} autoComplete="off" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 12))} className="mt-1.5 h-12 w-full rounded-xl border border-slate-200 px-4 text-lg tracking-[.25em]" required /></label><button disabled={busy || pin.length < 6} className={`${buttonClass} w-full`}>{busy ? <LoaderCircle className="animate-spin" size={18} /> : <ShieldCheck size={18} />}Validar PIN</button><button type="button" onClick={clearEmployee} className="w-full py-2 text-sm text-slate-500">Cancelar y borrar lectura</button></form> : null}
+      {!preview && !success && !pinSetupAuthorization ? <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"><div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-slate-950"><video ref={videoRef} muted playsInline className="size-full object-cover" />{!cameraActive ? <div className="absolute inset-0 grid place-items-center text-center text-white"><div><CameraOff className="mx-auto mb-2 opacity-70" size={30} /><p className="text-sm">La cámara se activa solo al iniciar el escaneo.</p></div></div> : <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="size-[62%] rounded-2xl border-2 border-white/90 shadow-[0_0_0_999px_rgba(2,6,23,.35)]" /></div>}</div><p className="text-center text-sm text-slate-600">{pinSetupMode ? "Entrega el dispositivo al empleado y alinea su gafete QR. El permiso se limita a esta sucursal y navegador." : "Alinea el código QR del empleado dentro del marco. Escanear no registra la asistencia."}</p><button disabled={cameraStarting || busy || (pinSetupMode === "reset" && pinResetReason.trim().length < 8)} onClick={() => cameraActive ? pauseCameraManually() : void startCamera()} className={`${buttonClass} w-full`}>{cameraStarting ? <><LoaderCircle className="animate-spin" size={18} />Abriendo cámara…</> : cameraActive ? <><CameraOff size={18} />Cerrar cámara</> : <><Camera size={18} />{pinSetupMode ? "Escanear gafete para configurar PIN" : "Abrir cámara"}</>}</button>{pinSetupMode ? <button type="button" onClick={() => setPinSetupMode(null)} className="w-full py-2 text-sm text-slate-500">Cancelar configuración</button> : null}</section> : null}
+      {pinSetupAuthorization && qrToken && !success ? <form onSubmit={(event) => void completePinSetup(event)} className="space-y-4 rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm"><div><p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">Configuración presencial autorizada</p><h2 className="mt-1 text-xl font-semibold text-slate-950">{pinSetupAuthorization.employeeName}</h2><p className="mt-1 text-sm text-slate-600">El propietario ya autorizó este gafete. El PIN nuevo se procesa como contraseña y no se muestra después de guardarlo.</p><p className="mt-1 text-xs text-slate-500">Vence {new Intl.DateTimeFormat("es-MX", { timeStyle: "short", timeZone: context.timezone ?? undefined }).format(new Date(pinSetupAuthorization.expiresAt))}.</p></div>{pinSetupAuthorization.mode === "change" ? <label className="block text-sm font-medium text-slate-700">PIN vigente<input autoFocus inputMode="numeric" type="password" autoComplete="off" value={pinSetupCurrentPin} onChange={(event) => setPinSetupCurrentPin(event.target.value.replace(/\D/g, "").slice(0, 12))} className="mt-1.5 h-12 w-full rounded-xl border border-slate-200 px-4 text-lg tracking-[.25em]" required /></label> : null}<label className="block text-sm font-medium text-slate-700">PIN nuevo<input autoFocus={pinSetupAuthorization.mode !== "change"} inputMode="numeric" type="password" minLength={6} maxLength={12} autoComplete="new-password" value={pinSetupNewPin} onChange={(event) => setPinSetupNewPin(event.target.value.replace(/\D/g, "").slice(0, 12))} className="mt-1.5 h-12 w-full rounded-xl border border-slate-200 px-4 text-lg tracking-[.25em]" required /></label><label className="block text-sm font-medium text-slate-700">Confirma el PIN nuevo<input inputMode="numeric" type="password" minLength={6} maxLength={12} autoComplete="new-password" value={pinSetupConfirmation} onChange={(event) => setPinSetupConfirmation(event.target.value.replace(/\D/g, "").slice(0, 12))} className="mt-1.5 h-12 w-full rounded-xl border border-slate-200 px-4 text-lg tracking-[.25em]" required /></label><button disabled={busy || pinSetupNewPin.length < 6 || pinSetupConfirmation.length < 6} className={`${buttonClass} w-full`}>{busy ? <LoaderCircle className="animate-spin" size={18} /> : <ShieldCheck size={18} />}Guardar PIN personal</button><button type="button" disabled={busy} onClick={clearEmployee} className="w-full py-2 text-sm text-slate-500">Cancelar y borrar datos temporales</button><p className="text-xs leading-5 text-slate-500">Solo se conserva el hash. El propietario puede autorizar otro restablecimiento, pero no consultar el PIN. El PIN no es prueba definitiva de identidad.</p></form> : null}
+      {qrToken && context.requireEmployeePin && !success && !preview && !pinSetupAuthorization && !pinSetupMode ? <form onSubmit={verifyPin} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div><h2 className="font-semibold text-slate-950">Verificación del empleado</h2><p className="mt-1 text-sm text-slate-500">Introduce el PIN para consultar los movimientos permitidos.</p></div><label className="block text-sm font-medium text-slate-700">PIN del empleado<input autoFocus inputMode="numeric" type="password" pattern="[0-9]{6,12}" minLength={6} maxLength={12} autoComplete="off" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 12))} className="mt-1.5 h-12 w-full rounded-xl border border-slate-200 px-4 text-lg tracking-[.25em]" required /></label><button disabled={busy || pin.length < 6} className={`${buttonClass} w-full`}>{busy ? <LoaderCircle className="animate-spin" size={18} /> : <ShieldCheck size={18} />}Validar PIN</button><button type="button" onClick={clearEmployee} className="w-full py-2 text-sm text-slate-500">Cancelar y borrar lectura</button></form> : null}
       {preview && !success ? <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div><p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Empleado validado</p><h2 className="mt-1 text-xl font-semibold text-slate-950">{preview.employeeName}</h2></div>{preview.openSessionWarning ? <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs leading-5 text-amber-950">Hay una jornada anterior sin cierre ({preview.openSessionWarning.workDate}). {preview.openSessionWarning.scheduleVerified ? "Su fin programado ya pasó." : "No hay un fin programado histórico verificable."} Elige si registrar ahora el movimiento pendiente de esa jornada o iniciar otra. La hora anterior no se inventará y los movimientos se conservarán.</p> : null}{preview.allowedActions.length ? <><fieldset><legend className="text-sm font-medium text-slate-700">Selecciona el movimiento</legend><div className="mt-2 grid gap-2">{preview.allowedActions.map((action) => <label key={action.type} className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border px-3 ${selectedAction === action.type ? "border-blue-400 bg-blue-50" : "border-slate-200"}`}><input type="radio" name="movement" value={action.type} checked={selectedAction === action.type} onChange={() => setSelectedAction(action.type)} className="size-4 text-blue-700" /><span className="text-sm font-medium text-slate-800">{action.label}</span></label>)}</div></fieldset>{selectedAction === "break_start" ? <label className="block text-sm font-medium text-slate-700">Tipo de descanso<select value={breakRuleId} onChange={(event) => setBreakRuleId(event.target.value)} className="mt-1.5 h-12 w-full rounded-xl border border-slate-200 bg-white px-3">{preview.breakRules.map((rule) => <option key={rule.id} value={rule.id}>{rule.name} · {rule.countsAsWork ? "cuenta como trabajo" : "no computable"}</option>)}</select></label> : null}<div className="rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">Confirma que el empleado esté presente. La hora oficial se asigna en el servidor al confirmar.</div><button disabled={busy || !selected} onClick={() => void confirmMovement()} className={`${buttonClass} w-full`}>{busy ? <LoaderCircle className="animate-spin" size={18} /> : <CheckCircle2 size={18} />}Confirmar {selected?.label.toLowerCase() ?? "movimiento"}</button></> : <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">No hay movimientos válidos para este estado. Vuelve a escanear después de revisar la jornada.</p>}<button disabled={busy} onClick={clearEmployee} className="w-full py-2 text-sm text-slate-500">Cancelar y volver al escáner</button></section> : null}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-center gap-2"><Clock3 size={17} className="text-blue-700" /><h2 className="font-semibold text-slate-900">Últimos movimientos</h2></div>{context.recentMovements?.length ? <ul className="mt-3 divide-y divide-slate-100">{context.recentMovements.slice(0, 8).map((movement, index) => <li key={`${movement.occurredAt}:${index}`} className="flex justify-between gap-3 py-2.5 text-sm"><span className="truncate text-slate-800">{movement.employeeName}<span className="ml-2 text-xs text-slate-500">{eventLabels[movement.eventType]}</span></span><time className="shrink-0 text-xs text-slate-500">{new Intl.DateTimeFormat("es-MX", { timeStyle: "short", timeZone: context.timezone ?? undefined }).format(new Date(movement.occurredAt))}</time></li>)}</ul> : <p className="mt-3 text-sm text-slate-500">Aún no hay movimientos recientes registrados desde este dispositivo.</p>}</section>
     </> : null}
