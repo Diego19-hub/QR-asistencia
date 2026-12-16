@@ -38,7 +38,7 @@ test("QR-070 portal renders credential navigation with an issued timestamp and a
       }, componentModule);
       const html = renderToStaticMarkup(React.createElement(componentModule.EmployeePortal));
       assert.match(html, /aria-label="Secciones del portal"/);
-      assert.match(html, /aria-label="Credencial"/);
+      assert.match(html, /aria-label="Mi QR"/);
       assert.match(html, /12 dic 2026/); // civil work date stays on the twelfth
       assert.match(html, /Emitida 11 dic 2026/); // issued instant belongs to the eleventh in Mexico
     }

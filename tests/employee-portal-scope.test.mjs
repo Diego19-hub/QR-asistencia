@@ -61,6 +61,12 @@ test("portal presents a generated QR only after requesting the employee-only rec
   assert.match(component, /Mi credencial/);
   assert.match(component, /item\.credential\.status === "not_issued"/);
   assert.match(component, /credentialMeta\.recoverable === false/);
+  assert.match(component, /role="status" className=\{`inline-flex rounded-full/);
+  assert.match(component, /muestra el QR en tu celular o en tu credencial impresa/);
+  assert.match(component, /Pide a la administración una nueva/);
+  assert.match(component, /El supervisor leerá el código para registrar tu asistencia/);
+  assert.doesNotMatch(component, /Mostrar el QR no registra asistencia ni solicita un PIN/);
+  assert.equal((component.match(/id="employee-more-mobile"/g) ?? []).length, 1);
   assert.match(component, /setCredentialQr\(null\)/);
 });
 

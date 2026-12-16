@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { dateInTimeZone, formatDateOnly } from "@/lib/datetime";
-import { Bell, CalendarDays, Clock3, History, LogOut, MessageSquareWarning, RefreshCw, ShieldCheck, UserRound, WalletCards } from "lucide-react";
+import { Bell, CalendarDays, Clock3, History, LogOut, MessageSquareWarning, MoreHorizontal, RefreshCw, ShieldCheck, UserRound, WalletCards } from "lucide-react";
 
 import { signOutEmployee } from "@/app/(employee)/mi-qr/actions";
 import Link from "next/link";
@@ -31,15 +31,21 @@ type EmployeePreAuthorization = { id: string; employee_id: string; local_work_da
 type EmployeeOvertimePayload = { preAuthorizations: EmployeePreAuthorization[]; limited: boolean };
 
 type Tab = "resumen" | "horario" | "asistencias" | "historial" | "correcciones" | "notificaciones" | "horas-extra" | "credencial";
-const tabs: Array<{ id: Tab; label: string; mobileLabel: string; icon: typeof UserRound }> = [
-  { id: "resumen", label: "Inicio", mobileLabel: "Inicio", icon: UserRound },
-  { id: "horario", label: "Mi horario", mobileLabel: "Horario", icon: CalendarDays },
-  { id: "asistencias", label: "Asistencias", mobileLabel: "Registros", icon: Clock3 },
-  { id: "historial", label: "Historial laboral", mobileLabel: "Historial", icon: History },
-  { id: "correcciones", label: "Solicitudes y disputas", mobileLabel: "Disputas", icon: MessageSquareWarning },
-  { id: "notificaciones", label: "Notificaciones", mobileLabel: "Avisos", icon: Bell },
-  { id: "horas-extra", label: "Horas extra", mobileLabel: "Extra", icon: WalletCards },
-  { id: "credencial", label: "Credencial", mobileLabel: "Mi QR", icon: ShieldCheck },
+const tabs: Array<{ id: Tab; label: string; icon: typeof UserRound }> = [
+  { id: "resumen", label: "Inicio", icon: UserRound },
+  { id: "horario", label: "Mi horario", icon: CalendarDays },
+  { id: "asistencias", label: "Asistencias", icon: Clock3 },
+  { id: "historial", label: "Historial laboral", icon: History },
+  { id: "correcciones", label: "Solicitudes y disputas", icon: MessageSquareWarning },
+  { id: "notificaciones", label: "Notificaciones", icon: Bell },
+  { id: "horas-extra", label: "Horas extra", icon: WalletCards },
+  { id: "credencial", label: "Credencial", icon: ShieldCheck },
+];
+const secondaryTabs = tabs.filter(({ id }) => ["historial", "correcciones", "notificaciones", "horas-extra"].includes(id));
+const primaryTabs = [
+  { id: "resumen" as const, label: "Inicio", icon: UserRound },
+  { id: "horario" as const, label: "Mi jornada", icon: CalendarDays },
+  { id: "credencial" as const, label: "Mi QR", icon: ShieldCheck },
 ];
 const weekdayNames = ["", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
 const eventNames: Record<string, string> = { clock_in: "Entrada", break_start: "Inicio de descanso", break_end: "Regreso de descanso", clock_out: "Salida" };
@@ -72,6 +78,7 @@ export function EmployeePortal({ legalDocumentsAvailable = false }: { legalDocum
   const [overtimeRefreshKey, setOvertimeRefreshKey] = useState(0);
   const requestedEmployeeId = searchParams.get("employeeId");
   const [tab, setTab] = useState<Tab>(isPortalTab(requestedTab) ? requestedTab : "resumen");
+  const [moreOpen, setMoreOpen] = useState(false);
   const [portalLoadEnabled, setPortalLoadEnabled] = useState(requestedTab !== "historial");
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [employeeId, setEmployeeId] = useState(requestedEmployeeId ?? "");
@@ -167,6 +174,7 @@ export function EmployeePortal({ legalDocumentsAvailable = false }: { legalDocum
     return () => controller.abort();
   }, [item, router, tab]);
   function selectTab(next: Tab) {
+    setMoreOpen(false);
     if (tab === "credencial" || next === "credencial") setCredentialQr(null);
     if (next === "credencial" && item) setCredentialMeta({ employeeId: item.employee.id, loading: true, message: "", recoverable: null });
     setTab(next);
@@ -239,7 +247,17 @@ export function EmployeePortal({ legalDocumentsAvailable = false }: { legalDocum
       {item ? <>
         {payload && payload.items.length > 1 ? <label className="mb-4 block text-xs font-semibold text-slate-600">Empresa<select aria-label="Empresa" value={employeeId} onChange={(event) => { setCredentialQr(null); if (tab === "credencial") setCredentialMeta({ employeeId: event.target.value, loading: true, message: "", recoverable: null }); setEmployeeId(event.target.value); }} className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm sm:max-w-sm">{payload.items.map((entry) => <option key={entry.employee.id} value={entry.employee.id}>{entry.company.name} · {entry.employee.firstName} {entry.employee.lastName}</option>)}</select></label> : null}
         <section className={`${card} overflow-hidden`}><div className="bg-gradient-to-r from-[#14264a] to-[#1c4489] p-5 text-white sm:p-7"><div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center"><div><p className="text-xs font-semibold uppercase tracking-[.16em] text-blue-200">Mi espacio</p><h1 className="mt-2 text-2xl font-bold sm:text-3xl">Hola, {item.employee.firstName}</h1><p className="mt-1 text-sm text-blue-100">{item.company.name} · {item.branch?.name ?? "Sin sucursal asignada"}</p></div><div className="rounded-xl border border-white/15 bg-white/10 px-4 py-3"><p className="text-[11px] uppercase tracking-wide text-blue-100">Identificador</p><p className="mt-1 text-sm font-semibold">{item.employee.number}</p></div></div></div><div className="grid divide-y divide-slate-100 sm:grid-cols-3 sm:divide-x sm:divide-y-0"><Summary label="Jornada actual" value={currentSession?.status === "pending_review" ? "Pendiente de revisión" : currentSession?.status === "open" ? "En curso" : currentSession ? "Cerrada" : "Sin registros"} detail={currentSession ? `${date(currentSession.local_work_date)} · ${eventNames[currentSession.latestEvent?.event_type ?? ""] ?? "Actividad registrada"}` : "La asistencia se registra mediante supervisión autorizada."} /><Summary label="Horas efectivas confirmadas" value={currentSession?.status === "pending_review" ? "No confirmado · pendiente de revisión" : currentSession?.status === "open" ? "Pendiente de cierre" : duration(currentSession?.totals?.effective_work_minutes)} detail="Solo se confirman horas al cerrar una jornada completa" /><Summary label="Credencial" value={credentialLabel(item.credential.status)} detail={item.credential.issuedAt ? `Emitida ${timestamp(item.credential.issuedAt, item.branch?.timezone)}` : "Consulta la sección Mi credencial"} /></div></section>
-        <nav aria-label="Secciones del portal" className="mt-5 hidden gap-2 overflow-x-auto rounded-2xl border border-slate-200 bg-white p-2 md:flex">{tabs.map(({ id, label, icon: Icon }) => <button key={id} type="button" onClick={() => selectTab(id)} aria-current={tab === id ? "page" : undefined} className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold ${tab === id ? "bg-blue-700 text-white" : "text-slate-600 hover:bg-slate-50"}`}><Icon size={15} />{label}</button>)}</nav>
+        <div className="relative mt-5 hidden md:block">
+          <nav aria-label="Secciones del portal" className="grid grid-cols-4 gap-2 rounded-2xl border border-slate-200 bg-white p-2">
+            {primaryTabs.map(({ id, label, icon: Icon }) => {
+              const active = id === "horario" ? tab === "horario" || tab === "asistencias" : tab === id;
+              return <button key={id} type="button" onClick={() => selectTab(id === "horario" && (tab === "horario" || tab === "asistencias") ? tab : id)} aria-current={active ? "page" : undefined} className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold ${active ? "bg-blue-700 text-white" : "text-slate-600 hover:bg-slate-50"}`}><Icon size={17} />{label}</button>;
+            })}
+            <button type="button" onClick={() => setMoreOpen((open) => !open)} aria-expanded={moreOpen} aria-controls="employee-more-desktop" aria-current={secondaryTabs.some(({ id }) => id === tab) ? "page" : undefined} className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold ${secondaryTabs.some(({ id }) => id === tab) ? "bg-blue-700 text-white" : "text-slate-600 hover:bg-slate-50"}`}><MoreHorizontal size={17} />Más</button>
+          </nav>
+          <div id="employee-more-desktop" aria-label="Más opciones" hidden={!moreOpen} className="absolute right-2 top-full z-30 mt-2 grid w-64 gap-1 rounded-xl border border-slate-200 bg-white p-2 shadow-lg">{secondaryTabs.map(({ id, label, icon: Icon }) => <button key={id} type="button" onClick={() => selectTab(id)} aria-current={tab === id ? "page" : undefined} className={`flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-sm font-medium ${tab === id ? "bg-blue-50 text-blue-800" : "text-slate-700 hover:bg-slate-50"}`}><Icon size={17} />{label}</button>)}</div>
+        </div>
+        {(tab === "horario" || tab === "asistencias") ? <nav aria-label="Mi jornada" className="mt-4 grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-white p-1.5"><button type="button" onClick={() => selectTab("horario")} aria-current={tab === "horario" ? "page" : undefined} className={`min-h-10 rounded-lg px-3 text-sm font-semibold ${tab === "horario" ? "bg-blue-50 text-blue-800" : "text-slate-600 hover:bg-slate-50"}`}>Horario</button><button type="button" onClick={() => selectTab("asistencias")} aria-current={tab === "asistencias" ? "page" : undefined} className={`min-h-10 rounded-lg px-3 text-sm font-semibold ${tab === "asistencias" ? "bg-blue-50 text-blue-800" : "text-slate-600 hover:bg-slate-50"}`}>Asistencias</button></nav> : null}
         <div className="mt-5 space-y-5">
           {tab === "resumen" ? <section className={`${card} p-5 sm:p-6`}><h2 className="text-lg font-bold">Estado de la jornada</h2><p className="mt-1 text-sm text-slate-500">Consulta tu última jornada registrada. Para marcar entrada, comida o salida, sigue el flujo con el supervisor autorizado.</p>{currentSession ? <div className="mt-5 grid gap-3 sm:grid-cols-2"><Info label="Estado" value={currentSession.status === "pending_review" ? "Pendiente de revisión" : currentSession.status === "open" ? "En curso" : "Cerrada"} /><Info label="Último movimiento" value={eventNames[currentSession.latestEvent?.event_type ?? ""] ?? "Sin movimientos"} /><Info label="Entrada" value={timestamp(currentSession.started_at, item.branch?.timezone)} /><Info label="Tiempo efectivo" value={currentSession.status === "open" ? "Pendiente de cierre" : duration(currentSession.totals?.effective_work_minutes)} /></div> : <p className="mt-5 rounded-xl bg-slate-50 p-4 text-sm text-slate-600">Aún no hay jornadas asociadas a tu perfil.</p>}</section> : null}
           {tab === "horario" ? <section className={`${card} overflow-hidden`}><div className="border-b border-slate-100 p-5 sm:p-6"><h2 className="text-lg font-bold">Mi horario</h2><p className="mt-1 text-sm text-slate-500">Asignación vigente para {item.branch?.name ?? "tu sucursal"}.</p></div>{item.schedule ? <><div className="px-5 pt-5 text-sm"><strong>{item.schedule.template?.name ?? "Horario variable"}</strong><span className="ml-2 text-slate-500">Vigente desde {date(item.schedule.assignment.starts_on)}{item.schedule.assignment.ends_on ? ` hasta ${date(item.schedule.assignment.ends_on)}` : ""}</span></div>{item.schedule.template ? <div className="divide-y divide-slate-100 p-5">{[...item.schedule.template.days].sort((a, b) => a.iso_weekday - b.iso_weekday).map((day) => <div key={day.iso_weekday} className="grid gap-2 py-3 sm:grid-cols-[120px_1fr]"><div className="text-sm font-semibold">{weekdayNames[day.iso_weekday]}</div><div className="text-sm text-slate-700">{time(day.start_local)} – {time(day.end_local)} <span className="text-slate-500">· {duration(day.scheduled_minutes)}</span>{day.breaks.length ? <div className="mt-2 flex flex-wrap gap-2">{day.breaks.map((breakItem, index) => <span key={`${day.iso_weekday}-${index}`} className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] text-slate-600">{breakItem.ruleName}: {time(breakItem.start)}–{time(breakItem.end)} · {breakItem.countsAsWork ? "Computa como trabajo" : "No computable"}</span>)}</div> : null}</div></div>)}</div> : <p className="p-5 text-sm text-slate-600">{time(item.schedule.assignment.planned_start_local)} – {time(item.schedule.assignment.planned_end_local)} · {duration(item.schedule.assignment.planned_minutes)}. La asignación no usa una plantilla semanal fija.</p>}</> : <p className="p-5 text-sm text-slate-600">No hay un horario vigente asociado a tu perfil. Consulta a la administración.</p>}</section> : null}
@@ -260,12 +278,38 @@ export function EmployeePortal({ legalDocumentsAvailable = false }: { legalDocum
           </section> : null}
           {tab === "correcciones" ? <EmployeeAdjustments key={item.company.id} companyId={item.company.id} targetAdjustmentId={searchParams.get("adjustmentId")} onApplied={() => { void load(page, undefined, true); }} /> : null}
           {tab === "notificaciones" ? <AttendanceNotificationCenter /> : null}
-          {tab === "credencial" ? <section className={`${card} p-5 sm:p-6`}><div className="flex items-center gap-3"><div className="grid size-11 place-items-center rounded-xl bg-violet-50 text-violet-700"><ShieldCheck size={20} /></div><div><h2 className="text-lg font-bold">Mi credencial</h2><p className="text-sm text-slate-500">Muestra tu QR activo al supervisor al llegar.</p></div></div><div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-center"><p className="font-semibold">{credentialLabel(item.credential.status)}</p>{item.credential.issuedAt ? <p className="mt-1 text-sm text-slate-600">Emitida el {timestamp(item.credential.issuedAt, item.branch?.timezone)}.</p> : null}{item.credential.revokedAt ? <p className="mt-1 text-sm text-slate-600">Revocada el {timestamp(item.credential.revokedAt, item.branch?.timezone)}.</p> : null}{tab === "credencial" && (!credentialMeta || credentialMeta.employeeId !== item.employee.id || credentialMeta.loading) ? <p role="status" className="mt-4 text-sm text-slate-600">Cargando QR…</p> : null}{credentialQr?.employeeId === item.employee.id && item.credential.status === "active" ? <CredentialCardExport qrDataUrl={credentialQr.dataUrl} getActiveQrDataUrl={getActiveCredentialQrDataUrl} employeeName={`${item.employee.firstName} ${item.employee.lastName}`} employeeNumber={item.employee.number} companyName={item.company.name} className="mt-4" /> : null}{credentialMeta?.employeeId === item.employee.id && credentialMeta.message ? <p role="alert" className="mt-4 text-sm text-rose-700">{credentialMeta.message}</p> : null}{credentialMeta?.employeeId === item.employee.id && !credentialMeta.loading && !credentialQr && !credentialMeta.message && item.credential.status === "not_issued" ? <p className="mt-4 text-sm leading-6 text-slate-600">Aún no tienes una credencial QR. Solicita a la administración que la emita para tu expediente.</p> : null}{credentialMeta?.employeeId === item.employee.id && !credentialMeta.loading && !credentialQr && !credentialMeta.message && item.credential.status === "revoked" ? <p className="mt-4 text-sm leading-6 text-slate-600">Esta credencial fue revocada. Solicita a la administración una nueva.</p> : null}{credentialMeta?.employeeId === item.employee.id && !credentialMeta.loading && !credentialQr && !credentialMeta.message && item.credential.status === "active" && credentialMeta.recoverable === false ? <p className="mt-4 text-sm leading-6 text-amber-800">Esta credencial se emitió antes de habilitar su recuperación segura. Solicita a la administración que la regenere; el código anterior dejará de funcionar.</p> : null}<p className="mt-4 text-sm leading-6 text-slate-600">Mostrar el QR no registra asistencia ni solicita un PIN. El registro requiere un escáner autorizado.</p></div></section> : null}
+          {tab === "credencial" ? <section className={`${card} p-5 sm:p-6`}>
+            <div className="flex items-center gap-3">
+              <div className="grid size-11 place-items-center rounded-xl bg-violet-50 text-violet-700"><ShieldCheck size={20} /></div>
+              <div>
+                <h2 className="text-lg font-bold">Mi credencial</h2>
+                <p className="text-sm text-slate-600">Al llegar, muestra el QR en tu celular o en tu credencial impresa. El supervisor leerá el código para registrar tu asistencia.</p>
+              </div>
+            </div>
+            <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4 text-center">
+              <p role="status" className={`inline-flex rounded-full px-3 py-1 text-sm font-semibold ${item.credential.status === "active" ? "bg-emerald-100 text-emerald-900" : item.credential.status === "revoked" ? "bg-rose-100 text-rose-900" : "bg-slate-200 text-slate-800"}`}>{credentialLabel(item.credential.status)}</p>
+              {item.credential.issuedAt ? <p className="mt-2 text-sm text-slate-600">Emitida el {timestamp(item.credential.issuedAt, item.branch?.timezone)}.</p> : null}
+              {item.credential.revokedAt ? <p className="mt-1 text-sm text-slate-600">Revocada el {timestamp(item.credential.revokedAt, item.branch?.timezone)}.</p> : null}
+              {tab === "credencial" && (!credentialMeta || credentialMeta.employeeId !== item.employee.id || credentialMeta.loading) ? <p role="status" className="mt-4 text-sm text-slate-600">Cargando QR…</p> : null}
+              {credentialQr?.employeeId === item.employee.id && item.credential.status === "active" ? <CredentialCardExport qrDataUrl={credentialQr.dataUrl} getActiveQrDataUrl={getActiveCredentialQrDataUrl} employeeName={`${item.employee.firstName} ${item.employee.lastName}`} employeeNumber={item.employee.number} companyName={item.company.name} className="mt-4" /> : null}
+              {credentialMeta?.employeeId === item.employee.id && credentialMeta.message ? <p role="alert" className="mt-4 text-sm text-rose-700">{credentialMeta.message}</p> : null}
+              {credentialMeta?.employeeId === item.employee.id && !credentialMeta.loading && !credentialQr && !credentialMeta.message && item.credential.status === "not_issued" ? <p className="mt-4 text-sm leading-6 text-slate-600">Aún no tienes una credencial activa. Pide a la administración que la emita.</p> : null}
+              {credentialMeta?.employeeId === item.employee.id && !credentialMeta.loading && !credentialQr && !credentialMeta.message && item.credential.status === "revoked" ? <p className="mt-4 text-sm leading-6 text-slate-600">Esta credencial está revocada. Pide a la administración una nueva.</p> : null}
+              {credentialMeta?.employeeId === item.employee.id && !credentialMeta.loading && !credentialQr && !credentialMeta.message && item.credential.status === "active" && credentialMeta.recoverable === false ? <p className="mt-4 text-sm leading-6 text-amber-800">No podemos mostrar el QR. Pide a la administración que renueve la credencial; el QR anterior dejará de funcionar.</p> : null}
+            </div>
+          </section> : null}
         </div>
       </> : null}
       {tab === "historial" ? <div className="mt-5"><EmployeeLaborHistory key={item?.employee.id ?? "self-scoped"} timezone={item?.branch?.timezone ?? "America/Mexico_City"} refreshKey={historyRefreshKey} /></div> : null}
     </div>
-    <nav aria-label="Navegación móvil" className="fixed inset-x-0 bottom-0 z-30 flex touch-pan-x gap-1 overflow-x-auto overscroll-x-contain border-t border-slate-200 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">{tabs.map(({ id, label, mobileLabel, icon: Icon }) => <button key={id} type="button" onClick={() => selectTab(id)} aria-label={label} title={label} aria-current={tab === id ? "page" : undefined} className={`flex min-h-16 min-w-16 shrink-0 flex-col items-center justify-center gap-1 whitespace-nowrap px-1 text-[9px] font-semibold leading-none ${tab === id ? "text-blue-700" : "text-slate-500"}`}><Icon size={18} /><span>{mobileLabel}</span></button>)}</nav>
+    <div id="employee-more-mobile" aria-label="Más opciones" hidden={!moreOpen} className="fixed inset-x-3 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-40 grid gap-1 rounded-xl border border-slate-200 bg-white p-2 shadow-xl md:hidden">{secondaryTabs.map(({ id, label, icon: Icon }) => <button key={id} type="button" onClick={() => selectTab(id)} aria-current={tab === id ? "page" : undefined} className={`flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-sm font-medium ${tab === id ? "bg-blue-50 text-blue-800" : "text-slate-700 hover:bg-slate-50"}`}><Icon size={17} />{label}</button>)}</div>
+    <nav aria-label="Navegación móvil" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-slate-200 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
+      {primaryTabs.map(({ id, label, icon: Icon }) => {
+        const active = id === "horario" ? tab === "horario" || tab === "asistencias" : tab === id;
+        return <button key={id} type="button" onClick={() => selectTab(id === "horario" && (tab === "horario" || tab === "asistencias") ? tab : id)} aria-label={label} aria-current={active ? "page" : undefined} className={`flex min-h-16 w-full flex-col items-center justify-center gap-1 px-1 text-xs font-semibold ${active ? "text-blue-700" : "text-slate-500"}`}><Icon size={19} /><span>{label}</span></button>;
+      })}
+      <button type="button" onClick={() => setMoreOpen((open) => !open)} aria-label="Más" aria-expanded={moreOpen} aria-controls="employee-more-mobile" aria-current={secondaryTabs.some(({ id }) => id === tab) ? "page" : undefined} className={`flex min-h-16 w-full flex-col items-center justify-center gap-1 px-1 text-xs font-semibold ${moreOpen || secondaryTabs.some(({ id }) => id === tab) ? "text-blue-700" : "text-slate-500"}`}><MoreHorizontal size={19} /><span>Más</span></button>
+    </nav>
     <footer className="mx-auto max-w-5xl px-4 py-5 sm:px-6">
       <LegalDocumentLinks enabled={legalDocumentsAvailable} />
     </footer>

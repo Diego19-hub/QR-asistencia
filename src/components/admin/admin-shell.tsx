@@ -33,10 +33,17 @@ const attendanceNavigation = [
 ];
 
 const settingsNavigation = [
-  { href: "/admin/configuracion", label: "Empresa y sucursales", icon: Building2 },
+  { href: "/admin/configuracion", label: "Empresa", icon: Building2 },
+  { href: "/admin/configuracion#asistencia", label: "Asistencia", icon: ClipboardList },
+  { href: "/admin/configuracion#sucursales", label: "Sucursales", icon: Building2 },
   { href: "/admin/supervisores", label: "Supervisores y dispositivos", icon: ShieldCheck },
   { href: "/admin/configuracion#avanzada", label: "Configuración avanzada", icon: Settings2 },
 ];
+const roleLabels: Record<CompanyOption["role"], string> = {
+  owner: "Propietario",
+  supervisor: "Supervisor",
+  employee: "Empleado",
+};
 const CREATE_COMPANY_OPTION = "__create_company__";
 
 export function AdminShell({
@@ -111,7 +118,7 @@ export function AdminShell({
         <LegalDocumentLinks enabled={legalDocumentsAvailable} inverse className="mb-3 justify-start" />
         <div className="flex items-center gap-3 rounded-xl bg-white/5 p-3">
           <div className="grid size-9 shrink-0 place-items-center rounded-full bg-blue-400/20 text-xs font-bold text-blue-200">{userName.slice(0, 2).toUpperCase()}</div>
-          <div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{userName}</p><p className="mt-1 text-[10px] text-slate-400">Propietario</p></div>
+          <div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{userName}</p><p className="mt-1 text-[10px] text-slate-400">{roleLabels[company.role]}</p></div>
         </div>
         <form action={signOut} className="mt-2"><button className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-xs text-slate-400 transition hover:bg-white/8 hover:text-white" type="submit"><LogOut size={16} />Cerrar sesión</button></form>
       </div>
@@ -158,7 +165,7 @@ export function AdminShell({
             <div className="hidden size-9 place-items-center rounded-full bg-[#e8efff] text-xs font-bold text-blue-800 sm:grid">{userName.slice(0, 2).toUpperCase()}</div>
           </div>
         </header>
-        {secondaryNavigation.length ? <nav aria-label={attendanceSection ? "Secciones de Asistencias" : "Secciones de Configuración"} className="border-b border-slate-200/80 bg-white px-4 sm:px-7"><div className="mx-auto flex max-w-[1500px] gap-2 overflow-x-auto">{secondaryNavigation.map(({ href, label, icon: Icon }) => {
+        {secondaryNavigation.length ? <nav aria-label={attendanceSection ? "Secciones de Asistencias" : "Secciones de Configuración"} className="border-b border-slate-200/80 bg-white px-4 sm:px-7"><div className={`mx-auto flex max-w-[1500px] gap-2 ${settingsSection ? "flex-wrap py-1" : "overflow-x-auto"}`}>{secondaryNavigation.map(({ href, label, icon: Icon }) => {
           const hasAnchor = href.includes("#");
           const active = hasAnchor
             ? pathname === href.split("#")[0] && activeHash === href.slice(href.indexOf("#"))

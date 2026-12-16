@@ -6,6 +6,8 @@ import { Camera, CameraOff, CheckCircle2, CircleAlert, Clock3, LoaderCircle, Rot
 import Link from "next/link";
 import { isCurrentContextRequest } from "@/lib/http/request-origin";
 import { staleSessionClockOutConfirmation, type OpenSessionWarning } from "@/lib/attendance/open-session-confirmation";
+import { captureScannerOperation, createScannerOperationGuard, invalidateScannerContext, isCurrentScannerOperation, updateScannerContext } from "@/lib/scanner/context-operation-guard";
+import { authorizeManualQrRearm, consumeQrScan, createRepeatedQrGuard, recordQrMovement, shouldIgnoreQrToken } from "@/lib/scanner/repeated-qr-guard";
 
 type Branch = { id: string; name: string; timezone: string };
 type Action = { type: "clock_in" | "break_start" | "break_end" | "clock_out"; label: string };
@@ -16,6 +18,7 @@ type Preview = { employeeName: string; allowedActions: Action[]; breakRules: Bre
 type Success = { employeeName: string; eventType: Action["type"]; occurredAt: string; duplicate?: boolean };
 type ContextLoadState = "loading" | "loaded" | "error";
 const MAX_AUTOMATIC_CONTEXT_FAILURES = 3;
+const SUCCESS_CONFIRMATION_MS = 3000;
 
 class ApiResponseError extends Error {
   constructor(message: string, readonly status: number, readonly code?: string) {
@@ -70,6 +73,14 @@ export function MobileScanner() {
   const controlsRef = useRef<IScannerControls | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
   const scanHandledRef = useRef(false);
+  const repeatedQrGuardRef = useRef(createRepeatedQrGuard());
+  const successResumeTimeoutRef = useRef<number | null>(null);
+  const operationGuardRef = useRef(createScannerOperationGuard());
+  const activeContextRef = useRef<Context | null>(null);
+  const companyIdRef = useRef("");
+  const previewRequestRef = useRef<AbortController | null>(null);
+  const startCameraRef = useRef<(() => Promise<void>) | null>(null);
+  const resumeCameraAfterRenderRef = useRef(false);
   const [contexts, setContexts] = useState<Context[]>([]);
   const [companyId, setCompanyId] = useState("");
   const [selectedBranchId, setSelectedBranchId] = useState("");
@@ -95,8 +106,14 @@ export function MobileScanner() {
   const pollContextRef = useRef(true);
   const cameraStartingRef = useRef(false);
   const cameraGenerationRef = useRef(0);
-  const lastContextCompanyIdRef = useRef<string | null>(null);
   const contextAuthorizedRef = useRef(false);
+
+  const cancelPendingResume = useCallback(() => {
+    if (successResumeTimeoutRef.current !== null) {
+      window.clearTimeout(successResumeTimeoutRef.current);
+      successResumeTimeoutRef.current = null;
+    }
+  }, []);
 
   const stopCamera = useCallback(() => {
     cameraGenerationRef.current += 1;
@@ -110,10 +127,21 @@ export function MobileScanner() {
   }, [setCameraActive]);
 
   const clearScannedEmployee = useCallback((clearError = true) => {
+    cancelPendingResume();
+    previewRequestRef.current?.abort();
+    previewRequestRef.current = null;
+    resumeCameraAfterRenderRef.current = false;
     stopCamera();
-    setQrToken(""); setPin(""); setPreview(null); setSelectedAction(""); setBreakRuleId(""); setSuccess(null); idempotencyRef.current = "";
+    setBusy(false); setQrToken(""); setPin(""); setPreview(null); setSelectedAction(""); setBreakRuleId(""); setSuccess(null); idempotencyRef.current = "";
     if (clearError) setError("");
-  }, [stopCamera]);
+  }, [cancelPendingResume, stopCamera]);
+
+  const resetForContextChange = useCallback(() => {
+    cancelPendingResume();
+    previewRequestRef.current?.abort();
+    previewRequestRef.current = null;
+    clearScannedEmployee(false);
+  }, [cancelPendingResume, clearScannedEmployee]);
 
   const loadContext = useCallback(async (branchId = selectedBranchIdRef.current) => {
     if (contextRequestRef.current) return;
@@ -125,10 +153,20 @@ export function MobileScanner() {
       const response = await fetch("/api/supervisor/scanner/context", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(branchId ? { branchId } : {}), cache: "no-store", signal: controller.signal });
       const body = await readJson<{ contexts: Context[] }>(response);
       if (!isCurrentContextRequest(requestId, contextRequestIdRef.current, controller.signal)) return;
-      contextAuthorizedRef.current = Boolean(body.contexts[0]?.authorized);
+      const nextCompanyId = body.contexts.some((item) => item.companyId === companyIdRef.current)
+        ? companyIdRef.current
+        : body.contexts[0]?.companyId ?? "";
+      const nextContext = body.contexts.find((item) => item.companyId === nextCompanyId) ?? null;
+      const contextChanged = updateScannerContext(nextContext
+        ? { companyId: nextContext.companyId, branchId: nextContext.branchId, authorized: nextContext.authorized, authorizationKey: `${nextContext.actorRole}:${nextContext.requireEmployeePin}:${nextContext.requestStatus}` }
+        : null, operationGuardRef.current);
+      if (contextChanged) resetForContextChange();
+      companyIdRef.current = nextCompanyId;
+      activeContextRef.current = nextContext;
+      contextAuthorizedRef.current = Boolean(nextContext?.authorized);
       setContexts(body.contexts);
-      setCompanyId((current) => body.contexts.some((item) => item.companyId === current) ? current : body.contexts[0]?.companyId ?? "");
-      const ownerBranchId = body.contexts[0]?.actorRole === "owner" ? body.contexts[0]?.branchId ?? branchId : "";
+      setCompanyId(nextCompanyId);
+      const ownerBranchId = nextContext?.actorRole === "owner" ? nextContext.branchId ?? branchId : "";
       selectedBranchIdRef.current = ownerBranchId;
       setSelectedBranchId(ownerBranchId);
       setError("");
@@ -141,7 +179,10 @@ export function MobileScanner() {
       if (!isCurrentContextRequest(requestId, contextRequestIdRef.current, controller.signal)) return;
       // A stale authorization must never keep the camera usable when the server
       // cannot confirm the current membership/device context.
+      updateScannerContext(null, operationGuardRef.current);
+      activeContextRef.current = null;
       contextAuthorizedRef.current = false;
+      resetForContextChange();
       const schemaUnavailable = reason instanceof ApiResponseError && reason.code === "scanner_schema_not_ready";
       const nonRetryable = reason instanceof ApiResponseError && ([401, 403, 404, 409].includes(reason.status) || schemaUnavailable);
       let retriesExhausted = false;
@@ -163,13 +204,40 @@ export function MobileScanner() {
     } finally {
       if (requestId === contextRequestIdRef.current) contextRequestRef.current = null;
     }
-  }, []);
+  }, [resetForContextChange]);
 
   function retryContext() {
     contextFailureCountRef.current = 0;
     pollContextRef.current = true;
     setContextRetryAvailable(false);
     void loadContext(selectedBranchIdRef.current);
+  }
+
+  function selectCompany(nextCompanyId: string) {
+    const nextContext = contexts.find((item) => item.companyId === nextCompanyId) ?? null;
+    updateScannerContext(nextContext
+      ? { companyId: nextContext.companyId, branchId: nextContext.branchId, authorized: nextContext.authorized, authorizationKey: `${nextContext.actorRole}:${nextContext.requireEmployeePin}:${nextContext.requestStatus}` }
+      : null, operationGuardRef.current);
+    companyIdRef.current = nextCompanyId;
+    activeContextRef.current = nextContext;
+    contextAuthorizedRef.current = Boolean(nextContext?.authorized);
+    resetForContextChange();
+    setCompanyId(nextCompanyId);
+  }
+
+  function selectBranch(nextBranchId: string) {
+    invalidateScannerContext(operationGuardRef.current);
+    activeContextRef.current = null;
+    contextAuthorizedRef.current = false;
+    resetForContextChange();
+    selectedBranchIdRef.current = nextBranchId;
+    setSelectedBranchId(nextBranchId);
+    setContextLoadState(nextBranchId ? "loading" : "loaded");
+    setContexts((current) => current.map((item) => item.actorRole === "owner" ? { ...item, authorized: false, branchId: null, branchName: null, recentMovements: [] } : item));
+    contextRequestIdRef.current += 1;
+    contextRequestRef.current?.abort();
+    contextRequestRef.current = null;
+    void loadContext(nextBranchId);
   }
 
   useEffect(() => {
@@ -181,6 +249,7 @@ export function MobileScanner() {
       contextRequestRef.current?.abort();
       window.clearTimeout(initialLoad);
       window.clearInterval(interval);
+      if (successResumeTimeoutRef.current !== null) window.clearTimeout(successResumeTimeoutRef.current);
       cameraGenerationRef.current += 1;
       cameraStartingRef.current = false;
       controlsRef.current?.stop();
@@ -191,22 +260,12 @@ export function MobileScanner() {
   }, [loadContext]);
 
   useEffect(() => {
-    contextAuthorizedRef.current = Boolean(context?.authorized);
-  }, [context?.authorized, context?.companyId]);
-
-  useEffect(() => {
-    const previousCompanyId = lastContextCompanyIdRef.current;
-    lastContextCompanyIdRef.current = context?.companyId ?? null;
-    if (!context?.authorized || (previousCompanyId && context.companyId !== previousCompanyId)) {
-      clearScannedEmployee(false);
-    }
-  }, [context?.authorized, context?.companyId, clearScannedEmployee]);
-
-  useEffect(() => {
     function handleOffline() {
       contextRequestIdRef.current += 1;
       contextRequestRef.current?.abort();
       contextRequestRef.current = null;
+      invalidateScannerContext(operationGuardRef.current);
+      activeContextRef.current = null;
       contextAuthorizedRef.current = false;
       setContexts([]);
       setCompanyId("");
@@ -227,21 +286,33 @@ export function MobileScanner() {
     };
   }, [clearScannedEmployee, loadContext]);
 
+  useEffect(() => {
+    if (success || !resumeCameraAfterRenderRef.current) return;
+    resumeCameraAfterRenderRef.current = false;
+    if (captureScannerOperation(operationGuardRef.current) && contextAuthorizedRef.current) {
+      void startCameraRef.current?.();
+    }
+  }, [success]);
+
   async function startCamera() {
     const video = videoRef.current;
-    if (!video || !context?.authorized || cameraStartingRef.current || controlsRef.current) return;
+    const cameraContext = activeContextRef.current;
+    const operation = captureScannerOperation(operationGuardRef.current);
+    if (!video || !cameraContext?.authorized || !operation || !contextAuthorizedRef.current || cameraStartingRef.current || controlsRef.current) return;
     const generation = ++cameraGenerationRef.current;
     cameraStartingRef.current = true;
     setCameraStarting(true);
-    setError(""); setSuccess(null);
+    setError("");
     scanHandledRef.current = false;
     try {
       const reader = new BrowserQRCodeReader();
       const controls = await reader.decodeFromVideoDevice(undefined, video, (result) => {
-        if (generation !== cameraGenerationRef.current || !contextAuthorizedRef.current) return;
+        if (generation !== cameraGenerationRef.current || !isCurrentScannerOperation(operation, operationGuardRef.current) || !contextAuthorizedRef.current) return;
         if (!result || scanHandledRef.current) return;
-        scanHandledRef.current = true;
         const value = result.getText();
+        if (shouldIgnoreQrToken(value, repeatedQrGuardRef.current)) return;
+        consumeQrScan(value, repeatedQrGuardRef.current);
+        scanHandledRef.current = true;
         if (!/^[A-Za-z0-9_-]{40,60}$/.test(value)) {
           stopCamera();
           setError("El código no corresponde a una credencial QR válida.");
@@ -253,9 +324,9 @@ export function MobileScanner() {
         setPreview(null);
         setSelectedAction("");
         setBreakRuleId("");
-        if (context.requireEmployeePin === false) void loadPreview(value, "", context.companyId);
+        if (cameraContext.requireEmployeePin === false) void loadPreview(value, "", cameraContext, operation);
       });
-      if (generation !== cameraGenerationRef.current || !cameraStartingRef.current || !contextAuthorizedRef.current) {
+      if (generation !== cameraGenerationRef.current || !cameraStartingRef.current || !isCurrentScannerOperation(operation, operationGuardRef.current) || !contextAuthorizedRef.current) {
         controls.stop();
         stopVideoTracks(video);
         return;
@@ -266,7 +337,7 @@ export function MobileScanner() {
       setCameraStarting(false);
       setCameraActive(true);
     } catch (reason) {
-      if (generation !== cameraGenerationRef.current) {
+      if (generation !== cameraGenerationRef.current || !isCurrentScannerOperation(operation, operationGuardRef.current)) {
         stopVideoTracks(video);
         return;
       }
@@ -282,59 +353,103 @@ export function MobileScanner() {
     clearScannedEmployee();
   }
 
-  async function loadPreview(token: string, pinValue: string, companyIdValue: string) {
+  function pauseCameraManually() {
+    authorizeManualQrRearm(repeatedQrGuardRef.current);
+    stopCamera();
+  }
+
+  function returnToScannerManually() {
+    cancelPendingResume();
+    resumeCameraAfterRenderRef.current = Boolean(captureScannerOperation(operationGuardRef.current) && contextAuthorizedRef.current);
+    setSuccess(null);
+  }
+
+  async function loadPreview(token: string, pinValue: string, contextValue: Context, operation: ReturnType<typeof captureScannerOperation>) {
+    if (!operation || !isCurrentScannerOperation(operation, operationGuardRef.current)) return;
+    previewRequestRef.current?.abort();
+    const controller = new AbortController();
+    previewRequestRef.current = controller;
     setBusy(true); setError("");
     try {
-      const response = await fetch("/api/attendance/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "preview", companyId: companyIdValue, branchId: context?.branchId, qrToken: token, ...(pinValue ? { pin: pinValue } : {}) }) });
+      const response = await fetch("/api/attendance/scan", { method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal, body: JSON.stringify({ action: "preview", companyId: contextValue.companyId, branchId: contextValue.branchId, qrToken: token, ...(pinValue ? { pin: pinValue } : {}) }) });
       const body = await readJson<{ result: Preview }>(response);
+      if (!isCurrentScannerOperation(operation, operationGuardRef.current) || !contextAuthorizedRef.current) return;
       setPreview(body.result);
       setSelectedAction(body.result.openSessionWarning ? "" : body.result.allowedActions[0]?.type ?? "");
       const defaultRule = body.result.breakRules.find((rule) => rule.countsAsWork && /comida|alimento/i.test(`${rule.code} ${rule.name}`)) ?? body.result.breakRules.find((rule) => rule.countsAsWork) ?? body.result.breakRules[0];
       setBreakRuleId(defaultRule?.id ?? "");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "No fue posible validar la credencial."); }
-    finally { setBusy(false); }
+    } catch (reason) {
+      if (isCurrentScannerOperation(operation, operationGuardRef.current) && !controller.signal.aborted) {
+        setError(reason instanceof Error ? reason.message : "No fue posible validar la credencial.");
+      }
+    } finally {
+      if (previewRequestRef.current === controller) previewRequestRef.current = null;
+      if (isCurrentScannerOperation(operation, operationGuardRef.current)) setBusy(false);
+    }
   }
 
   async function verifyPin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (context?.requireEmployeePin !== true) return;
-    await loadPreview(qrToken, pin, context.companyId);
+    const currentContext = activeContextRef.current;
+    const operation = captureScannerOperation(operationGuardRef.current);
+    if (currentContext?.requireEmployeePin !== true || !operation) return;
+    await loadPreview(qrToken, pin, currentContext, operation);
   }
 
   async function confirmMovement() {
-    if (!context || !preview || !selectedAction) return;
+    const currentContext = activeContextRef.current;
+    const operation = captureScannerOperation(operationGuardRef.current);
+    if (!currentContext || !operation || !isCurrentScannerOperation(operation, operationGuardRef.current) || !contextAuthorizedRef.current || !preview || !selectedAction) return;
     if (selectedAction === "break_start" && !breakRuleId) { setError("Selecciona la regla que corresponde a este descanso."); return; }
     if (selectedAction === "clock_out" && preview.openSessionWarning
       && !window.confirm(staleSessionClockOutConfirmation(preview.openSessionWarning))) return;
     if (!idempotencyRef.current) idempotencyRef.current = crypto.randomUUID();
     setBusy(true); setError("");
     try {
-      const response = await fetch("/api/attendance/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "confirm", companyId: context.companyId, branchId: context.branchId, qrToken, ...(context.requireEmployeePin === true ? { pin } : {}), event: selectedAction, breakRuleId: selectedAction === "break_start" ? breakRuleId : null, idempotencyKey: idempotencyRef.current }) });
+      const response = await fetch("/api/attendance/scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "confirm", companyId: currentContext.companyId, branchId: currentContext.branchId, qrToken, ...(currentContext.requireEmployeePin === true ? { pin } : {}), event: selectedAction, breakRuleId: selectedAction === "break_start" ? breakRuleId : null, idempotencyKey: idempotencyRef.current }) });
       const body = await readJson<{ result: Success }>(response);
-      stopCamera(); setSuccess(body.result); setQrToken(""); setPin(""); setPreview(null); setSelectedAction(""); idempotencyRef.current = "";
+      // A confirmed request may finish after the operator changes scope. Do not
+      // show its stale result, but keep its QR blocked for this scanner session.
+      recordQrMovement(qrToken, repeatedQrGuardRef.current);
+      if (!isCurrentScannerOperation(operation, operationGuardRef.current) || !contextAuthorizedRef.current) return;
+      stopCamera();
+      setSuccess(body.result); setQrToken(""); setPin(""); setPreview(null); setSelectedAction(""); idempotencyRef.current = "";
+      cancelPendingResume();
+      successResumeTimeoutRef.current = window.setTimeout(() => {
+        successResumeTimeoutRef.current = null;
+        if (!isCurrentScannerOperation(operation, operationGuardRef.current) || !contextAuthorizedRef.current) return;
+        resumeCameraAfterRenderRef.current = true;
+        setSuccess(null);
+      }, SUCCESS_CONFIRMATION_MS);
       void loadContext();
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "No se pudo registrar el movimiento."); }
-    finally { setBusy(false); }
+    } catch (reason) {
+      if (isCurrentScannerOperation(operation, operationGuardRef.current)) {
+        setError(reason instanceof Error ? reason.message : "No se pudo registrar el movimiento.");
+      }
+    } finally {
+      if (isCurrentScannerOperation(operation, operationGuardRef.current)) setBusy(false);
+    }
   }
 
+  startCameraRef.current = startCamera;
   const selected = preview?.allowedActions.find((action) => action.type === selectedAction);
 
   return <div className="mx-auto max-w-2xl space-y-5">
     <header className="flex items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[.14em] text-blue-700">Registro de jornada</p><h1 className="mt-2 text-2xl font-bold tracking-tight text-slate-950">Escáner {context?.actorRole === "owner" ? "del propietario" : "del supervisor"}</h1><p className="mt-1 text-sm text-slate-500">Escanea la credencial y confirma el movimiento{context && context.requireEmployeePin !== false ? " con el PIN del empleado" : ""}.</p><Link href="/seleccionar-empresa" prefetch={false} className="mt-2 inline-block text-xs font-semibold text-blue-700 hover:text-blue-900">Cambiar empresa o rol</Link></div><div className="grid size-11 shrink-0 place-items-center rounded-2xl bg-blue-50 text-blue-700"><ShieldCheck size={21} /></div></header>
-    {contexts.length > 1 ? <label className="block text-xs font-medium text-slate-600">Empresa<select value={companyId} onChange={(event) => { contextAuthorizedRef.current = Boolean(contexts.find((item) => item.companyId === event.target.value)?.authorized); clearScannedEmployee(false); setCompanyId(event.target.value); }} className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="">Selecciona empresa</option>{contexts.map((item) => <option key={item.companyId} value={item.companyId}>{item.companyName}</option>)}</select></label> : null}
+    {contexts.length > 1 ? <label className="block text-xs font-medium text-slate-600">Empresa<select value={companyId} onChange={(event) => selectCompany(event.target.value)} className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="">Selecciona empresa</option>{contexts.map((item) => <option key={item.companyId} value={item.companyId}>{item.companyName}</option>)}</select></label> : null}
     {error ? <div role="alert" className="flex gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"><CircleAlert className="shrink-0" size={17} />{error}</div> : null}
     {contextRetryAvailable && contextLoadState === "error" ? <button type="button" onClick={retryContext} className={buttonClass}>Reintentar comprobación del escáner</button> : null}
     {!contexts.length && contextLoadState === "loading" ? <p role="status" className="rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-600">Validando el acceso al escáner…</p> : null}
     {!contexts.length && contextLoadState === "loaded" ? <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900"><strong>Sin acceso al escáner.</strong><p className="mt-1">Se requiere una membresía activa de propietario o supervisor.</p></section> : null}
-    {context?.actorRole === "owner" && context.branches.length > 0 ? <label className="block text-xs font-medium text-slate-600">Sucursal para registrar asistencia<select value={selectedBranchId} onChange={(event) => { const nextBranchId = event.target.value; selectedBranchIdRef.current = nextBranchId; setSelectedBranchId(nextBranchId); setContextLoadState(nextBranchId ? "loading" : "loaded"); contextAuthorizedRef.current = false; setContexts((current) => current.map((item) => item.actorRole === "owner" ? { ...item, authorized: false, branchId: null, branchName: null, recentMovements: [] } : item)); clearScannedEmployee(false); contextRequestIdRef.current += 1; contextRequestRef.current?.abort(); contextRequestRef.current = null; void loadContext(nextBranchId); }} className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="">Selecciona una sucursal</option>{context.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label> : null}
+    {context?.actorRole === "owner" && context.branches.length > 0 ? <label className="block text-xs font-medium text-slate-600">Sucursal para registrar asistencia<select value={selectedBranchId} onChange={(event) => selectBranch(event.target.value)} className="mt-1 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm"><option value="">Selecciona una sucursal</option>{context.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label> : null}
     {context && !context.branches.length ? <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900"><strong>Sin sucursales activas.</strong><p className="mt-1">No hay sucursales disponibles para registrar asistencia.</p></section> : null}
     {context?.actorRole === "supervisor" && context.branches.length > 0 && !context.authorized ? <section role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No fue posible habilitar automáticamente este navegador. Actualiza la página o contacta a la persona propietaria si se revocó su acceso.</section> : null}
     {context?.actorRole === "owner" && selectedBranchId && contextLoadState === "loading" ? <p role="status" aria-live="polite" className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">Validando el acceso del navegador a esta sucursal…</p> : null}
     {context?.actorRole === "owner" && selectedBranchId && contextLoadState === "loaded" && !context.authorized ? <section role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">No fue posible autorizar el navegador para esta sucursal. Actualiza la página o vuelve a seleccionarla.</section> : null}
     {context?.authorized ? <>
       <section className="flex items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50 p-4"><div><p className="text-sm font-semibold text-emerald-900">{context.companyName} · {context.branchName}</p><p className="mt-1 text-xs text-emerald-800">{context.supervisorName} · Dispositivo autorizado</p></div><span className="rounded-full bg-emerald-100 px-3 py-1 text-[11px] font-semibold text-emerald-800">ACTIVO</span></section>
-      {success ? <section role="status" className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm"><div className="flex items-start gap-3"><CheckCircle2 className="mt-0.5 shrink-0 text-emerald-600" size={23} /><div><h2 className="font-semibold text-slate-950">Movimiento registrado</h2><p className="mt-1 text-sm text-slate-700">{success.employeeName} · {eventLabels[success.eventType]}</p><p className="mt-1 text-xs text-slate-500">Hora oficial: {new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeStyle: "short", timeZone: context.timezone ?? undefined }).format(new Date(success.occurredAt))}</p>{success.duplicate ? <p className="mt-1 text-xs text-slate-500">Se devolvió el registro existente por reintento.</p> : null}</div></div><button onClick={clearEmployee} className={`${buttonClass} mt-5 w-full`}><RotateCcw size={17} />Volver al escáner</button></section> : null}
-      {!success && !preview ? <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"><div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-slate-950"><video ref={videoRef} muted playsInline className="size-full object-cover" />{!cameraActive ? <div className="absolute inset-0 grid place-items-center text-center text-white"><div><CameraOff className="mx-auto mb-2 opacity-70" size={30} /><p className="text-sm">La cámara se activa solo al iniciar el escaneo.</p></div></div> : <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="size-[62%] rounded-2xl border-2 border-white/90 shadow-[0_0_0_999px_rgba(2,6,23,.35)]" /></div>}</div><p className="text-center text-sm text-slate-600">Alinea el código QR del empleado dentro del marco. Escanear no registra la asistencia.</p><button disabled={cameraStarting} onClick={() => cameraActive ? stopCamera() : void startCamera()} className={`${buttonClass} w-full`}>{cameraStarting ? <><LoaderCircle className="animate-spin" size={18} />Abriendo cámara…</> : cameraActive ? <><CameraOff size={18} />Cerrar cámara</> : <><Camera size={18} />Abrir cámara</>}</button></section> : null}
+      {success ? <section role="status" className="rounded-2xl border border-emerald-200 bg-white p-5 shadow-sm"><div className="flex items-start gap-3"><CheckCircle2 className="mt-0.5 shrink-0 text-emerald-600" size={23} /><div><h2 className="font-semibold text-slate-950">Movimiento registrado</h2><p className="mt-1 text-sm text-slate-700">{success.employeeName} · {eventLabels[success.eventType]}</p><p className="mt-1 text-xs text-slate-500">Hora oficial: {new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeStyle: "short", timeZone: context.timezone ?? undefined }).format(new Date(success.occurredAt))}</p>{success.duplicate ? <p className="mt-1 text-xs text-slate-500">Se devolvió el registro existente por reintento.</p> : null}<p className="mt-2 text-xs text-slate-500">El escáner se reactivará en unos segundos. Para volver a registrar con esta misma credencial, cierra y vuelve a abrir la cámara.</p></div></div><button onClick={returnToScannerManually} className={`${buttonClass} mt-5 w-full`}><RotateCcw size={17} />Volver al escáner ahora</button></section> : null}
+      {!preview && !success ? <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5"><div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-slate-950"><video ref={videoRef} muted playsInline className="size-full object-cover" />{!cameraActive ? <div className="absolute inset-0 grid place-items-center text-center text-white"><div><CameraOff className="mx-auto mb-2 opacity-70" size={30} /><p className="text-sm">La cámara se activa solo al iniciar el escaneo.</p></div></div> : <div className="pointer-events-none absolute inset-0 grid place-items-center"><div className="size-[62%] rounded-2xl border-2 border-white/90 shadow-[0_0_0_999px_rgba(2,6,23,.35)]" /></div>}</div><p className="text-center text-sm text-slate-600">Alinea el código QR del empleado dentro del marco. Escanear no registra la asistencia.</p><button disabled={cameraStarting} onClick={() => cameraActive ? pauseCameraManually() : void startCamera()} className={`${buttonClass} w-full`}>{cameraStarting ? <><LoaderCircle className="animate-spin" size={18} />Abriendo cámara…</> : cameraActive ? <><CameraOff size={18} />Cerrar cámara</> : <><Camera size={18} />Abrir cámara</>}</button></section> : null}
       {qrToken && context.requireEmployeePin && !success && !preview ? <form onSubmit={verifyPin} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div><h2 className="font-semibold text-slate-950">Verificación del empleado</h2><p className="mt-1 text-sm text-slate-500">Introduce el PIN para consultar los movimientos permitidos.</p></div><label className="block text-sm font-medium text-slate-700">PIN del empleado<input autoFocus inputMode="numeric" type="password" pattern="[0-9]{6,12}" minLength={6} maxLength={12} autoComplete="off" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 12))} className="mt-1.5 h-12 w-full rounded-xl border border-slate-200 px-4 text-lg tracking-[.25em]" required /></label><button disabled={busy || pin.length < 6} className={`${buttonClass} w-full`}>{busy ? <LoaderCircle className="animate-spin" size={18} /> : <ShieldCheck size={18} />}Validar PIN</button><button type="button" onClick={clearEmployee} className="w-full py-2 text-sm text-slate-500">Cancelar y borrar lectura</button></form> : null}
       {preview && !success ? <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div><p className="text-xs font-semibold uppercase tracking-wide text-blue-700">Empleado validado</p><h2 className="mt-1 text-xl font-semibold text-slate-950">{preview.employeeName}</h2></div>{preview.openSessionWarning ? <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs leading-5 text-amber-950">Hay una jornada anterior sin cierre ({preview.openSessionWarning.workDate}). {preview.openSessionWarning.scheduleVerified ? "Su fin programado ya pasó." : "No hay un fin programado histórico verificable."} Elige si registrar ahora el movimiento pendiente de esa jornada o iniciar otra. La hora anterior no se inventará y los movimientos se conservarán.</p> : null}{preview.allowedActions.length ? <><fieldset><legend className="text-sm font-medium text-slate-700">Selecciona el movimiento</legend><div className="mt-2 grid gap-2">{preview.allowedActions.map((action) => <label key={action.type} className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border px-3 ${selectedAction === action.type ? "border-blue-400 bg-blue-50" : "border-slate-200"}`}><input type="radio" name="movement" value={action.type} checked={selectedAction === action.type} onChange={() => setSelectedAction(action.type)} className="size-4 text-blue-700" /><span className="text-sm font-medium text-slate-800">{action.label}</span></label>)}</div></fieldset>{selectedAction === "break_start" ? <label className="block text-sm font-medium text-slate-700">Tipo de descanso<select value={breakRuleId} onChange={(event) => setBreakRuleId(event.target.value)} className="mt-1.5 h-12 w-full rounded-xl border border-slate-200 bg-white px-3">{preview.breakRules.map((rule) => <option key={rule.id} value={rule.id}>{rule.name} · {rule.countsAsWork ? "cuenta como trabajo" : "no computable"}</option>)}</select></label> : null}<div className="rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">Confirma que el empleado esté presente. La hora oficial se asigna en el servidor al confirmar.</div><button disabled={busy || !selected} onClick={() => void confirmMovement()} className={`${buttonClass} w-full`}>{busy ? <LoaderCircle className="animate-spin" size={18} /> : <CheckCircle2 size={18} />}Confirmar {selected?.label.toLowerCase() ?? "movimiento"}</button></> : <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">No hay movimientos válidos para este estado. Vuelve a escanear después de revisar la jornada.</p>}<button disabled={busy} onClick={clearEmployee} className="w-full py-2 text-sm text-slate-500">Cancelar y volver al escáner</button></section> : null}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-center gap-2"><Clock3 size={17} className="text-blue-700" /><h2 className="font-semibold text-slate-900">Últimos movimientos</h2></div>{context.recentMovements?.length ? <ul className="mt-3 divide-y divide-slate-100">{context.recentMovements.slice(0, 8).map((movement, index) => <li key={`${movement.occurredAt}:${index}`} className="flex justify-between gap-3 py-2.5 text-sm"><span className="truncate text-slate-800">{movement.employeeName}<span className="ml-2 text-xs text-slate-500">{eventLabels[movement.eventType]}</span></span><time className="shrink-0 text-xs text-slate-500">{new Intl.DateTimeFormat("es-MX", { timeStyle: "short", timeZone: context.timezone ?? undefined }).format(new Date(movement.occurredAt))}</time></li>)}</ul> : <p className="mt-3 text-sm text-slate-500">Aún no hay movimientos recientes registrados desde este dispositivo.</p>}</section>

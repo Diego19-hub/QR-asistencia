@@ -171,39 +171,15 @@ test("el empleado recibe solo la ayuda propia y el enlace administrativo queda f
   expect(result.setupStatus).toBe(403);
 });
 
-test("el recorrido muestra progreso pendiente y se actualiza al terminar una configuración", async ({ page }) => {
-  let read = 0;
+test("el asistente permite volver a la guía única en Inicio", async ({ page }) => {
   await page.route("**/api/help/suggestions**", async (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ suggestions: [], guides: [{ id: "branches", title: "Configurar sucursales", question: "¿Cómo configuro una sucursal?", heading: "Sucursales", href: "/admin/configuracion", steps: ["Abre Configuración y revisa las sucursales."] }], diagnostics: [], setupAvailable: true, scopeToken: "d".repeat(64) }) }));
-  await page.route("**/api/help/setup-progress", async (route) => {
-    read += 1;
-    const status = read < 3 ? "in_progress" : read === 3 ? "complete" : "unavailable";
-    const steps = read === 1 ? [
-      { id: "company", title: "Empresa", requirement: "required", status: "verified", summary: "Empresa visible." },
-      { id: "branches", title: "Sucursales", requirement: "required", status: "pending", summary: "No hay sucursales activas.", href: "/admin/configuracion", guideId: "branches" },
-      { id: "employees", title: "Empleados", requirement: "required", status: "pending", summary: "Todavía no hay empleados activos.", href: "/admin/empleados", guideId: "employees" },
-      { id: "credentials", title: "Credenciales QR", requirement: "not_applicable", status: "not_applicable", summary: "Aún no hay empleados activos." },
-    ] : [{ id: "branches", title: "Sucursales", requirement: "required", status: read === 2 ? "pending" : read === 3 ? "verified" : "unavailable", summary: read === 2 ? "Falta una sucursal." : read === 3 ? "1 sucursal activa." : "El dato no se pudo consultar.", ...(read < 4 ? { href: "/admin/configuracion", guideId: "branches" } : {}) }];
-    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ scopeToken: "d".repeat(64), progress: { status, nextStepId: read <= 2 ? "branches" : undefined, steps } }) });
-  });
   await page.goto("/login");
   await page.getByRole("button", { name: "Ayuda" }).click();
   const chat = page.getByRole("dialog", { name: "Chatbot" });
-  await chat.getByRole("button", { name: "Consultar progreso" }).click();
-  await expect(chat.getByRole("status").filter({ hasText: "Configuración en curso" })).toBeVisible();
-  await expect(chat.getByText("Todavía no hay empleados activos.")).toBeVisible();
-  await expect(chat.locator("li").filter({ hasText: "Credenciales QR" }).getByText("No aplica", { exact: true })).toHaveCount(2);
-  await expect(chat.getByText("Siguiente recomendado")).toBeVisible();
-  await expect(chat.getByRole("button", { name: "Iniciar guía existente" })).toBeVisible();
-  await chat.getByRole("button", { name: "Actualizar progreso" }).click();
-  await expect(chat.getByText("Falta una sucursal.")).toBeVisible();
-  await chat.getByRole("button", { name: "Actualizar progreso" }).click();
-  await expect(chat.getByRole("status").filter({ hasText: "Requisitos obligatorios comprobados" })).toBeVisible();
-  await expect(chat.getByText("Verificado por el servidor")).toBeVisible();
-  await chat.getByRole("button", { name: "Actualizar progreso" }).click();
-  await expect(chat.getByRole("status").filter({ hasText: "Hay información que no se pudo comprobar" })).toBeVisible();
-  await expect(chat.getByText("No disponible", { exact: true })).toBeVisible();
-  await expect(chat.getByRole("link", { name: "Abrir Configuración" })).toHaveCount(0);
-  expect(read).toBe(4);
+  const recovery = chat.getByRole("link", { name: "Abrir guía en Inicio" });
+  await expect(recovery).toHaveAttribute("href", "/admin#guia-inicial");
+  await expect(chat.getByText("La guía está en Inicio. Puedes volver a ella cuando quieras.")).toBeVisible();
+  await expect(page.getByText("Configura lo básico de tu negocio")).toHaveCount(0);
 });
 
 test("la guía interactiva permite avanzar, retroceder, repetir, pedir ayuda y abandonar sin fingir verificación", async ({ page }) => {

@@ -43,6 +43,17 @@ export function AttendanceCorrectionAgreementView(props: Props) {
   const actions = getAgreementActions({ viewer: props.viewer, proposer: props.proposer, responses: props.responses, disputed: props.disputed, applied: props.applied, superseded: props.superseded ?? false });
   const allowActions = props.proposalAvailable !== false;
   const currentEvents = props.currentEvents ?? props.originalEvents;
+  const nextStep = actions.state === "pending_owner" && props.viewer === "owner"
+    ? "Te corresponde revisar esta propuesta y aceptarla o rechazarla con un motivo."
+    : actions.state === "pending_employee" && props.viewer === "employee"
+      ? "Te corresponde revisar esta propuesta y aceptarla o rechazarla con un motivo."
+      : actions.state === "pending_owner"
+        ? "La persona propietaria debe responder."
+        : actions.state === "pending_employee"
+          ? "La persona empleada debe responder."
+          : actions.state === "pending_application"
+            ? "Ambas partes aceptaron; la resolución aún está pendiente."
+            : null;
   const stateTone = actions.state === "applied" || actions.state === "applied_superseded" ? "border-emerald-200 bg-emerald-50 text-emerald-900"
     : actions.state === "disputed" || actions.state === "superseded" || actions.state === "rejected" ? "border-amber-200 bg-amber-50 text-amber-950"
       : "border-blue-200 bg-blue-50 text-blue-950";
@@ -53,6 +64,7 @@ export function AttendanceCorrectionAgreementView(props: Props) {
       <span className={`rounded-full border px-2.5 py-1.5 text-xs font-semibold ${stateTone}`}>{stateNames[actions.state]}</span>
     </header>
     <p className="rounded-xl border border-white bg-white p-3 text-sm text-slate-700"><strong>Motivo:</strong> {props.reason || "Sin motivo disponible"}</p>
+    {nextStep ? <p role="status" className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm font-medium text-blue-950">{nextStep}</p> : null}
     <div className={`grid min-w-0 gap-3 ${props.currentEvents ? "sm:grid-cols-2 xl:grid-cols-3" : "sm:grid-cols-2"}`}>
       <Timeline title="Evidencia original" events={props.originalEvents} breaks={props.originalBreaks ?? []} />
       {props.currentEvents ? <Timeline title="Jornada efectiva vigente" events={props.currentEvents} breaks={props.currentBreaks ?? []} /> : null}

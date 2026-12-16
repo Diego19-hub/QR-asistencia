@@ -39,9 +39,9 @@ test("company PIN policy is protected by company.manage and scanner hides the fi
   assert.match(companyRoute, /require_employee_pin/);
   assert.match(companyRoute, /checkAdminCompanyPermission\(scope, "company\.manage"\)/);
   assert.match(companyRoute, /requireEmployeePin: z\.boolean\(\)\.optional\(\)/);
-  assert.match(companySettings, /Requerir PIN del empleado/);
+  assert.match(companySettings, /Solicitar PIN al registrar asistencia/);
   assert.match(scannerContextRoute, /requireEmployeePin: companySettings\.require_employee_pin === true/);
-  assert.match(scanner, /if \(context\.requireEmployeePin === false\) void loadPreview/);
+  assert.match(scanner, /if \(cameraContext\.requireEmployeePin === false\) void loadPreview\(value, "", cameraContext, operation\)/);
   assert.match(scanner, /qrToken && context\.requireEmployeePin && !success && !preview \? <form/);
   assert.match(scanner, /PIN del empleado<input[\s\S]*required/);
 });

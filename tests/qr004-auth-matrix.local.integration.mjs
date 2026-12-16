@@ -41,6 +41,10 @@ const employeeCredentialExportE2eOnly = e2eOnly && /credencial QR descarga/i.tes
 const responsiveAuditE2eOnly = e2eOnly && /QR-058 responsive/i.test(e2eGrep ?? "");
 const attendanceDossierE2eOnly = e2eOnly && (!e2eGrep || /expediente/i.test(e2eGrep) || e2eBaseOnly) && !attendancePersonalHistoryE2eOnly;
 const performanceOnly = process.argv.includes("--performance-only");
+const performanceEmployeeScenarios = (process.env.QR009_EMPLOYEE_SCENARIOS ?? "").split(",").filter(Boolean).map(Number);
+assert.ok(performanceEmployeeScenarios.every((count) => [1, 5].includes(count)), "QR009_EMPLOYEE_SCENARIOS accepts only the supported microbusiness sizes 1 and 5");
+assert.equal(new Set(performanceEmployeeScenarios).size, performanceEmployeeScenarios.length, "QR009_EMPLOYEE_SCENARIOS cannot repeat a workforce size");
+assert.ok(!performanceEmployeeScenarios.length || performanceOnly, "QR009_EMPLOYEE_SCENARIOS requires --performance-only");
 const productionUiE2e = performanceOnly;
 const supervisorDeviceRlsOnly = process.argv.includes("--supervisor-device-rls-only");
 const ownerScannerOnly = process.argv.includes("--owner-scanner-only");
@@ -1758,7 +1762,7 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
   if (browserOnly) {
     const readAttendanceSnapshot = async () => {
       const snapshot = {};
-      for (const table of ["attendance_sessions", "attendance_events"]) {
+      for (const table of ["attendance_sessions", "attendance_events", "attendance_breaks"]) {
         const result = await service.from(table).select("*").order("id");
         if (result.error) throw new Error(`could not inspect local synthetic ${table} snapshot (${result.error.code ?? "unknown"})`);
         snapshot[table] = result.data ?? [];
@@ -1809,6 +1813,8 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
       if (supervisor.error || branch.error) throw new Error("could not seed multi-company synthetic supervisor scope");
     }
 
+    let performanceBreakRuleAId = "";
+    let performanceBreakRuleBId = "";
     if (performanceOnly) {
       const perfEmployees = Array.from({ length: 500 }, (_, index) => ({
         company_id: companyA, branch_id: branchA,
@@ -1820,10 +1826,23 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         if (inserted.error) throw new Error(`could not prepare synthetic SQL benchmark rows (${inserted.error.code ?? "unknown"})`);
       }
       process.stdout.write("PASS SQL benchmark fixture: 500 synthetic employees in local company A; no attendance rows created\n");
+      if (performanceEmployeeScenarios.length) {
+        const { rows: [historyStart] } = await dbPool.query("select ((clock_timestamp() at time zone 'America/Mexico_City')::date - 60)::text as effective_from");
+        for (const [companyId, target] of [[companyA, "A"], [companyB, "B"]]) {
+          const inserted = await service.from("break_rules").insert({
+            company_id: companyId, code: `QR009_${target}_${randomUUID().slice(0, 8)}`, name: "Descanso sintético de benchmark",
+            effective_from: historyStart.effective_from, counts_as_work: false, required: false,
+          }).select("id").single();
+          if (inserted.error || !inserted.data?.id) throw new Error(`could not prepare synthetic QR-009 break rule for company ${target}`);
+          if (target === "A") performanceBreakRuleAId = inserted.data.id;
+          else performanceBreakRuleBId = inserted.data.id;
+        }
+        process.stdout.write("PASS two synthetic historical break rules prepared for optional local microbusiness scenarios\n");
+      }
     }
     const performanceAttendanceSnapshot = performanceOnly ? await readAttendanceSnapshot() : null;
     if (performanceOnly) {
-      for (const table of ["attendance_sessions", "attendance_events"]) {
+      for (const table of ["attendance_sessions", "attendance_events", "attendance_breaks"]) {
         assert.deepEqual(performanceAttendanceSnapshot[table], [], `QR-009 performance-only requires an empty local ${table} table before browsing`);
       }
     }
@@ -2141,6 +2160,16 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
         QR009_RESULTS_FILE: performanceResultsFile,
         QR009_ADMIN_USER_ID: adminA.userId,
         QR009_BRANCH_ID: branchA,
+        QR009_COMPANY_ID: companyA,
+        QR009_BASE_EMPLOYEE_ID: employeeA.employeeId,
+        ...(performanceEmployeeScenarios.length ? {
+          QR009_COMPANY_B_ID: companyB,
+          QR009_BRANCH_B_ID: branchB,
+          QR009_BASE_EMPLOYEE_B_ID: employeeB.employeeId,
+          QR009_BREAK_RULE_A_ID: performanceBreakRuleAId,
+          QR009_BREAK_RULE_B_ID: performanceBreakRuleBId,
+        } : {}),
+        ...(performanceEmployeeScenarios.length ? { QR009_EMPLOYEE_SCENARIOS: performanceEmployeeScenarios.join(",") } : {}),
       } : {}),
     };
     if (attendanceCorrectionsE2eOnly || attendanceNotificationMechanismsE2eOnly || attendanceCorrectionAgreementE2eOnly) {
@@ -2212,11 +2241,30 @@ export default async function ServerActionHarness({ searchParams }: { searchPara
     }
     if (performanceOnly) {
       const after = await readAttendanceSnapshot();
-      assert.deepEqual(after, performanceAttendanceSnapshot, "QR-009 performance-only must not create or modify attendance sessions/events");
-      for (const table of ["attendance_sessions", "attendance_events"]) {
-        assert.deepEqual(after[table], [], `QR-009 performance-only must leave local ${table} empty after browsing`);
+      if (performanceEmployeeScenarios.length) {
+        const { rows: [weekdayCount] } = await dbPool.query(`select count(*)::int as count from generate_series(
+          (clock_timestamp() at time zone 'America/Mexico_City')::date - 30,
+          (clock_timestamp() at time zone 'America/Mexico_City')::date - 1, interval '1 day') as day
+          where extract(isodow from day)<6`);
+        const expectedSessions = Number(weekdayCount.count) * performanceEmployeeScenarios.reduce((sum, count) => sum + count, 0);
+        assert.equal(after.attendance_sessions.length, expectedSessions, "QR-009 creates one synthetic complete session per employee weekday in the 30-day window");
+        assert.equal(after.attendance_events.length, expectedSessions * 4, "QR-009 synthetic sessions contain entry, break start/end, and exit events");
+        assert.equal(after.attendance_breaks.length, expectedSessions, "QR-009 synthetic sessions contain one completed break each");
+        assert.ok(after.attendance_sessions.every((session) => session.status === "closed"), "QR-009 synthetic sessions are complete");
+        assert.ok(after.attendance_sessions.every((session) => session.origin_kind === "owner_direct"), "QR-009 history uses the existing authorized Owner Direct mechanism");
+        assert.ok(after.attendance_events.every((event) => event.metadata?.source_kind === "owner_direct"), "QR-009 events retain Owner Direct provenance");
+        assert.equal(after.attendance_events.filter((event) => event.event_type === "clock_in").length, expectedSessions);
+        assert.equal(after.attendance_events.filter((event) => event.event_type === "break_start").length, expectedSessions);
+        assert.equal(after.attendance_events.filter((event) => event.event_type === "break_end").length, expectedSessions);
+        assert.equal(after.attendance_events.filter((event) => event.event_type === "clock_out").length, expectedSessions);
+        assert.ok(after.attendance_breaks.every((entry) => entry.counts_as_work === false && entry.ended_at !== null), "QR-009 breaks are closed and non-work time");
+      } else {
+        assert.deepEqual(after, performanceAttendanceSnapshot, "QR-009 performance-only without microbusiness scenarios must not create or modify attendance sessions/events");
+        for (const table of ["attendance_sessions", "attendance_events", "attendance_breaks"]) {
+          assert.deepEqual(after[table], [], `QR-009 performance-only must leave local ${table} empty after browsing`);
+        }
       }
-      process.stdout.write("PASS QR-009 performance-only preserved full local attendance snapshots; both tables remain empty\n");
+      process.stdout.write(`PASS QR-009 performance-only attendance checks: ${performanceEmployeeScenarios.length ? "synthetic Owner Direct scenarios have expected session/event counts" : "attendance tables remain empty"}\n`);
     }
     process.stdout.write(`PASS ${performanceOnly ? "QR-009 performance" : "QR-005 browser"} tests used disposable Auth identities, loopback services, and temporary reports only\n`);
   } else if (employeeCredentialRecoveryOnly) {

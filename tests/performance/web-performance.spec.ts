@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { Client } from "pg";
@@ -10,10 +10,12 @@ import type { Browser, BrowserContext, Page } from "@playwright/test";
 const qr = qr005Environment();
 const sampleCount = 5;
 const targetFile = process.env.QR009_RESULTS_FILE ?? join(tmpdir(), `qr009-runtime-${Date.now()}.json`);
-const apiPaths = new Set(["/api/dashboard/summary", "/api/reports", "/api/employee/portal", "/api/supervisor/scanner/context"]);
-const routeApiPath: Record<string, string> = { "/admin": "/api/dashboard/summary", "/admin/reportes": "/api/reports", "/scanner": "/api/supervisor/scanner/context", "/mi-qr": "/api/employee/portal" };
+const apiPaths = new Set(["/api/dashboard/summary", "/api/attendance", "/api/attendance/summary", "/api/reports", "/api/reports/export", "/api/employee/portal", "/api/supervisor/scanner/context"]);
+const routeApiPath: Record<string, string> = { "/admin": "/api/dashboard/summary", "/admin/asistencias": "/api/attendance", "/admin/reportes": "/api/reports", "/scanner": "/api/supervisor/scanner/context", "/mi-qr": "/api/employee/portal" };
+const employeeScenarioCounts = (process.env.QR009_EMPLOYEE_SCENARIOS ?? "").split(",").filter(Boolean).map(Number);
 type Metric = {
   route: string;
+  employeeCount?: number;
   profile: string;
   cache: "cold" | "repeated-no-cache";
   sample: number;
@@ -27,6 +29,7 @@ type Metric = {
   jsTransferBytes: number | null;
   jsResources: number;
   cachedJsResources: number;
+  apiRequests: Record<string, number>;
   cacheDiagnostics: {
     jsResponseCount: number; cacheServedCount: number; diskCacheCount: number; serviceWorkerCount: number;
     prefetchCacheCount: number;
@@ -67,7 +70,8 @@ async function waitForPageReady(page: Page, route: string) {
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 }
 
-async function measure(page: Page, route: string, profile: "desktop" | "mobile-emulated", cache: "cold" | "repeated-no-cache", sample: number, session: Awaited<ReturnType<typeof configureProfile>>): Promise<Metric> {
+async function measure(page: Page, route: string, profile: "desktop" | "mobile-emulated", cache: "cold" | "repeated-no-cache", sample: number, session: Awaited<ReturnType<typeof configureProfile>>, employeeCount?: number): Promise<Metric> {
+  const pathname = new URL(route, "http://localhost").pathname;
   if (cache === "cold") await session.send("Network.clearBrowserCache");
   const api: Metric["api"] = [];
   const scriptResponseIds = new Set<string>();
@@ -109,8 +113,13 @@ async function measure(page: Page, route: string, profile: "desktop" | "mobile-e
   session.on("Network.requestWillBeSent", onCdpRequest);
   session.on("Network.responseReceived", onCdpResponse);
   const requestStartedAt = new WeakMap<import("@playwright/test").Request, number>();
+  const apiRequests: Record<string, number> = {};
   const onRequest = (request: import("@playwright/test").Request) => {
-    if (apiPaths.has(new URL(request.url()).pathname)) requestStartedAt.set(request, Date.now());
+    const path = new URL(request.url()).pathname;
+    if (apiPaths.has(path)) {
+      apiRequests[path] = (apiRequests[path] ?? 0) + 1;
+      requestStartedAt.set(request, Date.now());
+    }
   };
   const onResponse = (response: import("@playwright/test").Response) => {
     const url = new URL(response.url());
@@ -119,16 +128,17 @@ async function measure(page: Page, route: string, profile: "desktop" | "mobile-e
     if (startedAt === undefined) return;
     api.push({ path: url.pathname, status: response.status(), durationMs: Math.max(0.1, Date.now() - startedAt) });
   };
-  const expectedApi = routeApiPath[route]
-    ? page.waitForResponse((response) => new URL(response.url()).pathname === routeApiPath[route], { timeout: 5_000 }).catch(() => null)
+  const expectedApi = routeApiPath[pathname]
+    ? page.waitForResponse((response) => new URL(response.url()).pathname === routeApiPath[pathname], { timeout: 5_000 }).catch(() => null)
     : null;
   page.on("request", onRequest);
   page.on("response", onResponse);
   await page.goto(route, { waitUntil: "load" });
-  await waitForPageReady(page, route);
+  await waitForPageReady(page, pathname);
+  await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => undefined);
   await page.waitForTimeout(profile === "mobile-emulated" ? 150 : 50);
   const apiResponse = expectedApi ? await expectedApi : null;
-  if (routeApiPath[route]) expect(apiResponse, `${route} should request ${routeApiPath[route]}`).not.toBeNull();
+  if (routeApiPath[pathname]) expect(apiResponse, `${route} should request ${routeApiPath[pathname]}`).not.toBeNull();
   const values = await page.evaluate(() => {
     const entries = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
     const nav = entries[0];
@@ -154,7 +164,7 @@ async function measure(page: Page, route: string, profile: "desktop" | "mobile-e
   session.off("Network.requestWillBeSent", onCdpRequest);
   session.off("Network.responseReceived", onCdpResponse);
   return {
-    route, profile, cache, sample, ...values,
+    route: pathname, ...(employeeCount === undefined ? {} : { employeeCount }), profile, cache, sample, ...values, apiRequests,
     cacheDiagnostics: {
       jsResponseCount: scriptResponseIds.size, cacheServedCount: cacheServedIds.size, diskCacheCount: diskCacheIds.size,
       serviceWorkerCount: serviceWorkerIds.size, prefetchCacheCount: prefetchCacheIds.size,
@@ -165,6 +175,106 @@ async function measure(page: Page, route: string, profile: "desktop" | "mobile-e
     },
     api,
   };
+}
+
+async function setEmployeeScenario(databaseUrl: string, companyId: string, branchId: string, baseEmployeeId: string, employeeCount: number) {
+  const client = new Client({ connectionString: databaseUrl, connectionTimeoutMillis: 5_000, statement_timeout: 15_000 });
+  await client.connect();
+  try {
+    await client.query("begin");
+    await client.query("delete from public.employees where company_id=$1 and employee_number like 'QR009-%'", [companyId]);
+    await client.query("update public.employees set active=false where company_id=$1", [companyId]);
+    const base = await client.query("update public.employees set active=true where company_id=$1 and id=$2", [companyId, baseEmployeeId]);
+    expect(base.rowCount).toBe(1);
+    const employeeIds = [baseEmployeeId];
+    for (let index = 1; index < employeeCount; index++) {
+      const inserted = await client.query("insert into public.employees(company_id,branch_id,employee_number,first_name,last_name,active) values($1,$2,$3,'Synthetic',$4,true) returning id", [companyId, branchId, `QR009-SMALL-${employeeCount}-${String(index).padStart(2, "2")}`, `Microbusiness ${index}`]);
+      employeeIds.push(inserted.rows[0].id as string);
+    }
+    const count = await client.query("select count(*)::int as count from public.employees where company_id=$1 and active=true", [companyId]);
+    expect(Number(count.rows[0]?.count)).toBe(employeeCount);
+    await client.query("commit");
+    return employeeIds;
+  } catch (error) {
+    await client.query("rollback").catch(() => undefined);
+    throw error;
+  } finally {
+    await client.end();
+  }
+}
+
+function workDatesForLast30Days() {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
+  const today = `${parts.find((part) => part.type === "year")!.value}-${parts.find((part) => part.type === "month")!.value}-${parts.find((part) => part.type === "day")!.value}`;
+  return Array.from({ length: 30 }, (_, index) => shiftDate(today, index - 30)).filter((date) => {
+    const weekday = new Date(`${date}T12:00:00Z`).getUTCDay();
+    return weekday !== 0 && weekday !== 6;
+  });
+}
+
+function shiftDate(date: string, days: number) {
+  const shifted = new Date(`${date}T12:00:00Z`);
+  shifted.setUTCDate(shifted.getUTCDate() + days);
+  return shifted.toISOString().slice(0, 10);
+}
+
+async function seedAttendanceHistory(page: Page, branchId: string, breakRuleId: string, employeeIds: string[], workDates: string[]) {
+  const items = employeeIds.flatMap((employeeId) => workDates.map((workDate) => ({
+    employeeId, workDate, ownerConfirmed: true, scheduleTemplateConfirmed: false,
+    events: [
+      { eventType: "clock_in", occurredAt: `${workDate}T09:00:00-06:00` },
+      { eventType: "break_start", occurredAt: `${workDate}T13:00:00-06:00`, breakRuleId },
+      { eventType: "break_end", occurredAt: `${workDate}T13:30:00-06:00`, breakRuleId },
+      { eventType: "clock_out", occurredAt: `${workDate}T17:00:00-06:00` },
+    ],
+  })));
+  for (let offset = 0; offset < items.length; offset += 100) {
+    const batch = items.slice(offset, offset + 100);
+    const response = await page.evaluate(async ({ branchId, requestId, items }) => fetch("/api/attendance/direct", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ branchId, requestId, items }),
+    }).then(async (result) => ({ status: result.status, body: await result.json() })), { branchId, requestId: randomUUID(), items: batch });
+    expect(response.status, "synthetic attendance must use the authorized Owner Direct API").toBe(201);
+    expect(response.body.items).toHaveLength(batch.length);
+  }
+}
+
+async function readAttendanceSnapshot(databaseUrl: string) {
+  const client = new Client({ connectionString: databaseUrl, connectionTimeoutMillis: 5_000, statement_timeout: 15_000 });
+  await client.connect();
+  try {
+    const snapshot: Record<string, unknown[]> = {};
+    for (const table of ["attendance_sessions", "attendance_events", "attendance_breaks"]) {
+      const result = await client.query(`select to_jsonb(row_data) as row from (select * from public.${table} order by id) row_data`);
+      snapshot[table] = result.rows.map((row) => row.row);
+    }
+    return snapshot;
+  } finally {
+    await client.end();
+  }
+}
+
+async function measureReportExport(page: Page, employeeCount: number, format: "pdf" | "xlsx", route: string) {
+  await page.goto(route, { waitUntil: "load" });
+  await waitForPageReady(page, "/admin/reportes");
+  const button = page.getByRole("button", { name: format === "xlsx" ? "Descargar Excel" : "PDF" });
+  await expect(button).toBeEnabled({ timeout: 20_000 });
+  const startedAt = Date.now();
+  const responsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/reports/export" && url.searchParams.get("format") === format;
+  }, { timeout: 30_000 });
+  const downloadPromise = page.waitForEvent("download", { timeout: 30_000 });
+  await button.click();
+  const [response, download] = await Promise.all([responsePromise, downloadPromise]);
+  const filePath = await download.path();
+  const bytes = filePath ? (await stat(filePath)).size : null;
+  if (filePath) {
+    const { readFile } = await import("node:fs/promises");
+    const signature = (await readFile(filePath)).subarray(0, 5).toString();
+    expect(format === "pdf" ? signature.startsWith("%PDF-") : signature.startsWith("PK")).toBe(true);
+  }
+  return { employeeCount, format, requests: 1, status: response.status(), durationMs: Date.now() - startedAt, bytes };
 }
 
 async function newGuardedContext(browser: Browser, viewport: { width: number; height: number }): Promise<BrowserContext> {
@@ -213,9 +323,22 @@ test("captura baseline web y PostgreSQL local con identidades y datos sintético
   const databaseUrl = process.env.QR009_DATABASE_URL;
   const adminId = process.env.QR009_ADMIN_USER_ID;
   const branchId = process.env.QR009_BRANCH_ID;
+  const companyId = process.env.QR009_COMPANY_ID;
+  const baseEmployeeId = process.env.QR009_BASE_EMPLOYEE_ID;
   expect(databaseUrl).toBeTruthy();
   expect(adminId).toBeTruthy();
   expect(branchId).toBeTruthy();
+  expect(employeeScenarioCounts.every((count) => [1, 5].includes(count))).toBe(true);
+  expect(new Set(employeeScenarioCounts).size).toBe(employeeScenarioCounts.length);
+  if (employeeScenarioCounts.length) {
+    expect(companyId).toBeTruthy();
+    expect(baseEmployeeId).toBeTruthy();
+    expect(process.env.QR009_COMPANY_B_ID).toBeTruthy();
+    expect(process.env.QR009_BRANCH_B_ID).toBeTruthy();
+    expect(process.env.QR009_BASE_EMPLOYEE_B_ID).toBeTruthy();
+    expect(process.env.QR009_BREAK_RULE_A_ID).toBeTruthy();
+    expect(process.env.QR009_BREAK_RULE_B_ID).toBeTruthy();
+  }
   const parsedDb = new URL(databaseUrl!);
   expect(["127.0.0.1", "localhost", "::1"].includes(parsedDb.hostname)).toBe(true);
   expect(databaseUrl).not.toMatch(/llxyziffgtqnzlguxhyt|jawdrhewabqajxnswhkn/);
@@ -281,6 +404,57 @@ test("captura baseline web y PostgreSQL local con identidades y datos sintético
       }
     }
 
+    const scenarioExports: Array<{ employeeCount: number; format: "pdf" | "xlsx"; requests: number; status: number; durationMs: number; bytes: number | null }> = [];
+    const workDates = workDatesForLast30Days();
+    const scenarioSetup = new Map<number, { page: Page; branchId: string }>();
+    let companyBContext: BrowserContext | null = null;
+    let companyBPage: Page | null = null;
+    for (const employeeCount of employeeScenarioCounts) {
+      let page = adminPage;
+      let scenarioCompanyId = companyId!;
+      let scenarioBranchId = branchId!;
+      let scenarioBaseEmployeeId = baseEmployeeId!;
+      let breakRuleId = process.env.QR009_BREAK_RULE_A_ID!;
+      if (employeeCount === 5) {
+        if (!companyBContext) {
+          companyBContext = await newGuardedContext(browser, { width: 1440, height: 900 });
+          contexts.push(companyBContext);
+          monitorSensitiveRequests(companyBContext);
+          companyBPage = await companyBContext.newPage();
+          await signIn(companyBPage, qr.fixture("ADMIN_B_EMAIL"), qr.fixture("ADMIN_B_PASSWORD"), /\/admin(?:\?.*)?$/);
+        }
+        page = companyBPage!;
+        scenarioCompanyId = process.env.QR009_COMPANY_B_ID!;
+        scenarioBranchId = process.env.QR009_BRANCH_B_ID!;
+        scenarioBaseEmployeeId = process.env.QR009_BASE_EMPLOYEE_B_ID!;
+        breakRuleId = process.env.QR009_BREAK_RULE_B_ID!;
+      }
+      const companyScenario = { page, companyId: scenarioCompanyId, branchId: scenarioBranchId, baseEmployeeId: scenarioBaseEmployeeId, breakRuleId };
+      const employeeIds = await setEmployeeScenario(databaseUrl!, companyScenario.companyId, companyScenario.branchId, companyScenario.baseEmployeeId, employeeCount);
+      await seedAttendanceHistory(companyScenario.page, companyScenario.branchId, companyScenario.breakRuleId, employeeIds, workDates);
+      scenarioSetup.set(employeeCount, { page: companyScenario.page, branchId: companyScenario.branchId });
+    }
+    const attendanceBeforeBrowsing = employeeScenarioCounts.length ? await readAttendanceSnapshot(databaseUrl!) : null;
+    for (const employeeCount of employeeScenarioCounts) {
+      const scenario = scenarioSetup.get(employeeCount)!;
+      const from = workDates[0];
+      const to = workDates[workDates.length - 1];
+      for (const profile of ["desktop", "mobile-emulated"] as const) {
+        const session = await configureProfile(scenario.page, profile);
+        const routes = ["/admin", `/admin/asistencias?period=custom&from=${from}&to=${to}&branchId=${scenario.branchId}`, `/admin/reportes?from=${from}&to=${to}&branchId=${scenario.branchId}`];
+        for (const route of routes) {
+          await measure(scenario.page, route, profile, "cold", 0, session, employeeCount);
+          for (let sample = 1; sample <= sampleCount; sample++) records.push(await measure(scenario.page, route, profile, "cold", sample, session, employeeCount));
+          await measure(scenario.page, route, profile, "repeated-no-cache", 0, session, employeeCount);
+          for (let sample = 1; sample <= sampleCount; sample++) records.push(await measure(scenario.page, route, profile, "repeated-no-cache", sample, session, employeeCount));
+        }
+      }
+      const reportRoute = `/admin/reportes?from=${from}&to=${to}&branchId=${scenario.branchId}`;
+      scenarioExports.push(await measureReportExport(scenario.page, employeeCount, "pdf", reportRoute));
+      scenarioExports.push(await measureReportExport(scenario.page, employeeCount, "xlsx", reportRoute));
+    }
+    if (attendanceBeforeBrowsing) expect(await readAttendanceSnapshot(databaseUrl!)).toEqual(attendanceBeforeBrowsing);
+
     const reportPage = adminPage;
     await reportPage.goto("/admin/reportes", { waitUntil: "load" });
     await waitForPageReady(reportPage, "/admin/reportes");
@@ -294,15 +468,16 @@ test("captura baseline web y PostgreSQL local con identidades y datos sintético
     await waitForPageReady(supervisorPage, "/scanner");
     expect(scanRequests).toEqual([]);
 
-    expect(records).toHaveLength(100);
+    const expectedBrowserSamples = 100 + employeeScenarioCounts.length * 60;
+    expect(records).toHaveLength(expectedBrowserSamples);
     const report = {
       schemaVersion: 1,
       generatedAt: new Date().toISOString(),
       baseCommit: process.env.QR009_BASE_COMMIT ?? process.env.GITHUB_SHA ?? "local-working-tree",
-      environment: { app: "Next.js production build and server, local loopback", browser: "Chromium via Playwright", syntheticOnly: true, profiles: ["desktop 1440x900", "mobile emulated 390x844, CPU 4x, RTT 40ms, 1.6Mbps down / 750Kbps up"], samplesPerRouteCacheProfile: sampleCount, browserSamplesExpected: 100 },
-      browser: { samples: records, summaries: summarize(records), interactions: { recharts, scanner: { cameraReadyMs: null, jsTransferBeforeCamera: null, jsTransferAfterCamera: null, cameraStatus: "not measured: production APP_BASE_URL origin guard rejects scanner-context POST from loopback HTTP", prohibitedAttendanceOrPinRequests: scanRequests.length } } },
+      environment: { app: "Next.js production build and server, local loopback", browser: "Chromium via Playwright", syntheticOnly: true, profiles: ["desktop 1440x900", "mobile emulated 390x844, CPU 4x, RTT 40ms, 1.6Mbps down / 750Kbps up"], samplesPerRouteCacheProfile: sampleCount, browserSamplesExpected: expectedBrowserSamples, employeeScenarios: employeeScenarioCounts },
+      browser: { samples: records, summaries: summarize(records), interactions: { recharts, reportExports: scenarioExports, scanner: { cameraReadyMs: null, jsTransferBeforeCamera: null, jsTransferAfterCamera: null, cameraStatus: "not measured: production APP_BASE_URL origin guard rejects scanner-context POST from loopback HTTP", prohibitedAttendanceOrPinRequests: scanRequests.length } } },
       postgres: sql,
-      limitations: ["No real-device INP; long-task duration is reported separately and is not TBT.", "Synthetic dataset is 500 employee rows only; no attendance sessions/events were created.", "Browser transferSize is local Chromium resource timing, not production CDN/RUM traffic.", "The production build safely rejects the scanner-context POST from loopback HTTP, so camera readiness and authorized-device API latency are not measured."],
+      limitations: ["No real-device INP; long-task duration is reported separately and is not TBT.", "The SQL fixture retains 500 employee rows. Optional one/five employee browser scenarios use separate synthetic tenants and 30 calendar days of weekday Owner Direct attendance with one unpaid 30-minute break per workday; weekends are rest days. These are unscheduled benchmark records with pending employee acknowledgement, created only in the disposable database through the authorized API.", "Browser transferSize is local Chromium resource timing, not production CDN/RUM traffic.", "The production build safely rejects the scanner-context POST from loopback HTTP, so camera readiness and authorized-device API latency are not measured."],
     };
     const destination = targetFile;
     await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
@@ -319,14 +494,15 @@ function summarize(records: Metric[]) {
     const valid = values.filter((value): value is number => value !== null && Number.isFinite(value));
     return { validSamples: valid.length, p50: valid.length ? percentile(valid, 0.5) : null, p95: valid.length ? percentile(valid, 0.95) : null };
   };
-  const keys = [...new Set(records.map((record) => `${record.route}|${record.profile}|${record.cache}`))];
+  const keys = [...new Set(records.map((record) => `${record.employeeCount ?? "legacy"}|${record.route}|${record.profile}|${record.cache}`))];
   return keys.map((key) => {
-    const [route, profile, cache] = key.split("|");
-    const samples = records.filter((record) => `${record.route}|${record.profile}|${record.cache}` === key);
+    const [employeeCountValue, route, profile, cache] = key.split("|");
+    const employeeCount = employeeCountValue === "legacy" ? undefined : Number(employeeCountValue);
+    const samples = records.filter((record) => `${record.employeeCount ?? "legacy"}|${record.route}|${record.profile}|${record.cache}` === key);
     const values = (field: "navigationMs" | "ttfbMs" | "fcpMs" | "lcpMs" | "cls" | "longTaskMs" | "transferBytes" | "jsTransferBytes" | "cachedJsResources") => samples.map((record) => record[field]);
-    const apiPathsForRoute = [...new Set(samples.flatMap((record) => record.api.map((entry) => entry.path)))];
+    const apiPathsForRoute = [...new Set(samples.flatMap((record) => [...Object.keys(record.apiRequests), ...record.api.map((entry) => entry.path)]))];
     return {
-      route, profile, cache, n: samples.length,
+      route, ...(employeeCount === undefined ? {} : { employeeCount }), profile, cache, n: samples.length,
       metrics: {
         navigationMs: metricStats(values("navigationMs")), ttfbMs: metricStats(values("ttfbMs")),
         fcpMs: metricStats(values("fcpMs")), lcpMs: metricStats(values("lcpMs")), cls: metricStats(values("cls")),
@@ -346,6 +522,10 @@ function summarize(records: Metric[]) {
         lastModifiedResponsesP50: percentile(samples.map((record) => record.cacheDiagnostics.lastModifiedResponses), 0.5),
         cacheControl: [...new Set(samples.flatMap((record) => record.cacheDiagnostics.cacheControl))].sort(),
       },
+      apiRequests: Object.fromEntries(apiPathsForRoute.map((path) => [path, {
+        total: samples.reduce((total, record) => total + (record.apiRequests[path] ?? 0), 0),
+        p50PerNavigation: percentile(samples.map((record) => record.apiRequests[path] ?? 0), 0.5),
+      }])),
       api: apiPathsForRoute.map((path) => {
         const responses = samples.flatMap((record) => record.api.filter((entry) => entry.path === path));
         return { path, responses: responses.length, statuses: [...new Set(responses.map((entry) => entry.status))].sort(), durationP50: percentile(responses.map((entry) => entry.durationMs), 0.5), durationP95: percentile(responses.map((entry) => entry.durationMs), 0.95) };
@@ -359,7 +539,7 @@ async function benchmarkPostgres(connectionString: string, userId: string, branc
   await client.connect();
   const scenarios = [];
   try {
-    for (const volume of [10, 100, 500]) {
+    for (const volume of [1, 5, 10, 100, 500]) {
       const executions: number[] = [];
       let actualRows = -1;
       let sharedHitBlocks = 0;

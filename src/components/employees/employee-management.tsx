@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
-  ArrowLeft, ArrowRight, ChevronDown, CircleAlert, Eye, Plus,
-  Search, UserPlus, Users, X,
+  ArrowLeft, ArrowRight, CalendarDays, ChevronDown, CircleAlert, Eye, Plus,
+  QrCode, Search, Send, UserPlus, Users, X,
 } from "lucide-react";
 
 import { useAdminContext } from "@/components/admin/admin-context";
@@ -21,6 +21,7 @@ type Employee = {
 type Listing = { items: Employee[]; branches: Branch[]; pagination: { page: number; pageSize: number; total: number; pages: number } };
 type EmployeeField = "employee_number" | "first_name" | "last_name" | "nss" | "personal_rfc" | "email" | "hired_on" | "branch_id";
 type FieldErrors = Partial<Record<EmployeeField, string>>;
+type CreatedEmployee = { id: string; fullName: string };
 
 const fieldClass = "mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-400 focus:ring-4 focus:ring-blue-100";
 const fieldNames: EmployeeField[] = ["employee_number", "first_name", "last_name", "nss", "personal_rfc", "email", "hired_on", "branch_id"];
@@ -63,6 +64,7 @@ export function EmployeeManagement() {
   const [formError, setFormError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [notice, setNotice] = useState("");
+  const [createdEmployee, setCreatedEmployee] = useState<CreatedEmployee | null>(null);
   const [busyEmployeeId, setBusyEmployeeId] = useState("");
   const requestKey = `${company.companyId}:${page}:${active}:${branchId}:${search.trim()}`;
   const latestRequestKey = useRef(requestKey);
@@ -116,6 +118,7 @@ export function EmployeeManagement() {
     setFieldErrors({});
     setFormDirty(false);
     setNotice("");
+    setCreatedEmployee(null);
     setCreateOpen(true);
   }
 
@@ -161,11 +164,13 @@ export function EmployeeManagement() {
         setFieldErrors(fields);
         throw new Error(Object.keys(fields).length ? "Revisa los campos indicados." : payload.error?.message ?? "No fue posible guardar el empleado.");
       }
+      const created = payload.item as Pick<Employee, "id" | "first_name" | "last_name">;
       setCreateOpen(false);
       setFormDirty(false);
       window.requestAnimationFrame(() => createButtonRef.current?.focus());
       setFormError("");
-      setNotice("El empleado se registró correctamente.");
+      setNotice("");
+      setCreatedEmployee({ id: created.id, fullName: `${created.first_name} ${created.last_name}` });
       setSearch("");
       setBranchId("");
       setActive("all");
@@ -215,6 +220,7 @@ export function EmployeeManagement() {
       <button ref={createButtonRef} type="button" onClick={(event) => openCreate(event.currentTarget)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#14264a] px-4 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"><Plus size={16} />Nuevo empleado</button>
     </section>
 
+    {createdEmployee ? <section role="status" aria-live="polite" aria-labelledby="employee-created-title" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 sm:p-5"><div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"><div><h2 id="employee-created-title" className="text-sm font-bold text-emerald-950">Empleado registrado: {createdEmployee.fullName}</h2><p className="mt-1 text-sm text-emerald-900">Puedes completar estos pasos cuando quieras.</p></div><Link href={`/admin/empleados/${createdEmployee.id}?companyId=${encodeURIComponent(company.companyId)}&returnTo=${encodeURIComponent(directoryHref)}`} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-emerald-300 bg-white px-3 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700"><Eye size={14} />Abrir expediente</Link></div><div className="mt-4 grid gap-2 sm:grid-cols-3"><Link href={`/admin/horarios?employeeId=${encodeURIComponent(createdEmployee.id)}`} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#14264a] px-3 text-xs font-semibold text-white hover:bg-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700"><CalendarDays size={15} />Asignar horario</Link><Link href={`/admin/empleados/${createdEmployee.id}?companyId=${encodeURIComponent(company.companyId)}&returnTo=${encodeURIComponent(directoryHref)}#credencial`} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#14264a] px-3 text-xs font-semibold text-white hover:bg-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700"><QrCode size={15} />Generar credencial</Link><Link href={`/admin/empleados/${createdEmployee.id}?companyId=${encodeURIComponent(company.companyId)}&returnTo=${encodeURIComponent(directoryHref)}#invitar-empleado`} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#14264a] px-3 text-xs font-semibold text-white hover:bg-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700"><Send size={15} />Invitar al empleado</Link></div></section> : null}
     {notice ? <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">{notice}</div> : null}
 
     <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_12px_rgba(24,39,75,.035)]">
@@ -237,12 +243,44 @@ export function EmployeeManagement() {
           : <div className="px-5 py-14 text-center sm:px-6 sm:py-16"><div className="mx-auto grid size-14 place-items-center rounded-2xl bg-slate-50 text-slate-400"><Users size={23} /></div><p className="mt-4 text-sm font-semibold text-slate-900">{filtersActive ? "No encontramos empleados con esos filtros" : "Tu directorio está listo para empezar"}</p><p className="mx-auto mt-1 max-w-sm text-sm leading-relaxed text-slate-600">{filtersActive ? "Prueba cambiar la búsqueda, la sucursal o el estado." : "Registra el primer expediente. No necesitas crear una cuenta de acceso para cada empleado."}</p>{filtersActive ? <button type="button" onClick={clearFilters} className="mt-4 inline-flex min-h-10 items-center rounded-lg px-3 text-xs font-semibold text-blue-700 hover:bg-blue-50">Limpiar filtros</button> : <button type="button" onClick={(event) => openCreate(event.currentTarget)} className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-xl bg-[#14264a] px-4 text-xs font-semibold text-white hover:bg-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"><UserPlus size={15} />Registrar primer empleado</button>}</div>}
     </section>
 
-    {createOpen ? <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) closeCreate(); }}><section role="dialog" aria-modal="true" aria-labelledby="create-employee-title" onKeyDown={trapDialogFocus} className="my-auto w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl sm:p-7"><div className="flex items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wider text-blue-700">Nuevo expediente</p><h2 id="create-employee-title" className="mt-1 text-xl font-bold text-slate-950">Registrar empleado</h2><p className="mt-1 text-sm text-slate-600">Los campos con * son obligatorios. Se guardará en {company.companyName}.</p></div><button type="button" onClick={closeCreate} aria-label="Cerrar" className="grid size-10 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"><X size={18} /></button></div>
-      <form onSubmit={createEmployee} onChangeCapture={() => setFormDirty(true)} className="mt-6 space-y-5">
-        <fieldset className="space-y-3"><legend className="text-xs font-bold uppercase tracking-wide text-slate-700">Datos personales</legend><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold text-slate-700">Nombre(s) *<input autoFocus required name="first_name" maxLength={100} aria-invalid={Boolean(fieldErrors.first_name)} aria-describedby={fieldErrors.first_name ? "create-first-name-error" : undefined} className={fieldClass} autoComplete="given-name" /><FieldError id="create-first-name-error" message={fieldErrors.first_name} /></label><label className="text-xs font-semibold text-slate-700">Apellidos *<input required name="last_name" maxLength={120} aria-invalid={Boolean(fieldErrors.last_name)} aria-describedby={fieldErrors.last_name ? "create-last-name-error" : undefined} className={fieldClass} autoComplete="family-name" /><FieldError id="create-last-name-error" message={fieldErrors.last_name} /></label><label className="text-xs font-semibold text-slate-700">NSS *<input required name="nss" inputMode="numeric" autoComplete="off" maxLength={11} aria-invalid={Boolean(fieldErrors.nss)} aria-describedby={fieldErrors.nss ? "create-nss-error" : "create-sensitive-hint"} className={fieldClass} /><FieldError id="create-nss-error" message={fieldErrors.nss} /></label><label className="text-xs font-semibold text-slate-700">RFC personal *<input required name="personal_rfc" autoComplete="off" maxLength={13} aria-invalid={Boolean(fieldErrors.personal_rfc)} aria-describedby={fieldErrors.personal_rfc ? "create-personal-rfc-error" : "create-sensitive-hint"} className={`${fieldClass} uppercase`} /><FieldError id="create-personal-rfc-error" message={fieldErrors.personal_rfc} /></label><p id="create-sensitive-hint" className="text-xs font-normal text-slate-500 sm:col-span-2">NSS y RFC son datos personales sensibles. Se guardan de forma protegida y no aparecen en el directorio.</p><label className="text-xs font-semibold text-slate-700 sm:col-span-2">Correo electrónico <span className="font-normal text-slate-500">(opcional)</span><input name="email" type="email" maxLength={254} aria-invalid={Boolean(fieldErrors.email)} aria-describedby={fieldErrors.email ? "create-email-error" : undefined} className={fieldClass} placeholder="nombre@empresa.mx" autoComplete="email" /><FieldError id="create-email-error" message={fieldErrors.email} /></label></div></fieldset>
-        <fieldset className="space-y-3"><legend className="text-xs font-bold uppercase tracking-wide text-slate-700">Información laboral</legend><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold text-slate-700">Identificador interno *<input required name="employee_number" maxLength={64} aria-invalid={Boolean(fieldErrors.employee_number)} aria-describedby={fieldErrors.employee_number ? "create-number-error" : undefined} className={fieldClass} placeholder="EMP-001" /><FieldError id="create-number-error" message={fieldErrors.employee_number} /></label><label className="text-xs font-semibold text-slate-700">Fecha de ingreso<input name="hired_on" type="date" aria-invalid={Boolean(fieldErrors.hired_on)} aria-describedby={fieldErrors.hired_on ? "create-hire-error" : undefined} className={fieldClass} /><FieldError id="create-hire-error" message={fieldErrors.hired_on} /></label><label className="text-xs font-semibold text-slate-700 sm:col-span-2">Sucursal <span className="font-normal text-slate-500">(opcional)</span><select name="branch_id" aria-invalid={Boolean(fieldErrors.branch_id)} aria-describedby={fieldErrors.branch_id ? "create-branch-error" : undefined} className={fieldClass}><option value="">Sin sucursal</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select><FieldError id="create-branch-error" message={fieldErrors.branch_id} /></label></div></fieldset>
-        {formError ? <div role="alert" className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><CircleAlert size={16} className="mt-0.5 shrink-0" />{formError}</div> : null}
-        <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end"><button type="button" disabled={saving} onClick={closeCreate} className="min-h-11 rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancelar</button><button type="submit" disabled={saving} className="min-h-11 rounded-xl bg-[#14264a] px-5 text-xs font-semibold text-white hover:bg-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-wait disabled:opacity-50">{saving ? "Guardando…" : "Guardar empleado"}</button></div>
-      </form></section></div> : null}
+    {createOpen ? (
+      <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) closeCreate(); }}>
+        <section role="dialog" aria-modal="true" aria-labelledby="create-employee-title" onKeyDown={trapDialogFocus} className="my-auto w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl sm:p-7">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 id="create-employee-title" className="text-xl font-bold text-slate-950">Nuevo empleado</h2>
+              <p className="mt-1 text-sm text-slate-600">Completa los campos marcados con *.</p>
+            </div>
+            <button type="button" onClick={closeCreate} aria-label="Cerrar" className="grid size-10 shrink-0 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"><X size={18} /></button>
+          </div>
+          <form onSubmit={createEmployee} onChangeCapture={() => setFormDirty(true)} className="mt-6 space-y-5">
+            <fieldset className="space-y-3">
+              <legend className="text-sm font-semibold text-slate-800">Datos personales</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="text-sm font-medium text-slate-700">Nombre(s) *<input autoFocus required name="first_name" maxLength={100} aria-invalid={Boolean(fieldErrors.first_name)} aria-describedby={fieldErrors.first_name ? "create-first-name-error" : undefined} className={fieldClass} autoComplete="given-name" /><FieldError id="create-first-name-error" message={fieldErrors.first_name} /></label>
+                <label className="text-sm font-medium text-slate-700">Apellidos *<input required name="last_name" maxLength={120} aria-invalid={Boolean(fieldErrors.last_name)} aria-describedby={fieldErrors.last_name ? "create-last-name-error" : undefined} className={fieldClass} autoComplete="family-name" /><FieldError id="create-last-name-error" message={fieldErrors.last_name} /></label>
+                <label className="text-sm font-medium text-slate-700 sm:col-span-2">Correo electrónico<input name="email" type="email" maxLength={254} aria-invalid={Boolean(fieldErrors.email)} aria-describedby={fieldErrors.email ? "create-email-error" : undefined} className={fieldClass} placeholder="nombre@empresa.mx" autoComplete="email" /><FieldError id="create-email-error" message={fieldErrors.email} /></label>
+                <label className="text-sm font-medium text-slate-700">NSS *<input required name="nss" inputMode="numeric" autoComplete="off" maxLength={11} aria-invalid={Boolean(fieldErrors.nss)} aria-describedby={fieldErrors.nss ? "create-nss-error" : "create-sensitive-hint"} className={fieldClass} /><FieldError id="create-nss-error" message={fieldErrors.nss} /></label>
+                <label className="text-sm font-medium text-slate-700">RFC personal *<input required name="personal_rfc" autoComplete="off" maxLength={13} aria-invalid={Boolean(fieldErrors.personal_rfc)} aria-describedby={fieldErrors.personal_rfc ? "create-personal-rfc-error" : "create-sensitive-hint"} className={`${fieldClass} uppercase`} /><FieldError id="create-personal-rfc-error" message={fieldErrors.personal_rfc} /></label>
+                <p id="create-sensitive-hint" className="text-xs leading-5 text-slate-500 sm:col-span-2">NSS y RFC son datos sensibles. Se guardan de forma protegida y no aparecen en el directorio.</p>
+              </div>
+            </fieldset>
+            <fieldset className="space-y-3">
+              <legend className="text-sm font-semibold text-slate-800">Datos del trabajo</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="text-sm font-medium text-slate-700">Número de empleado *<input required name="employee_number" maxLength={64} aria-invalid={Boolean(fieldErrors.employee_number)} aria-describedby={fieldErrors.employee_number ? "create-number-error" : undefined} className={fieldClass} placeholder="EMP-001" /><FieldError id="create-number-error" message={fieldErrors.employee_number} /></label>
+                <label className="text-sm font-medium text-slate-700">Fecha de ingreso<input name="hired_on" type="date" aria-invalid={Boolean(fieldErrors.hired_on)} aria-describedby={fieldErrors.hired_on ? "create-hire-error" : undefined} className={fieldClass} /><FieldError id="create-hire-error" message={fieldErrors.hired_on} /></label>
+                <label className="text-sm font-medium text-slate-700 sm:col-span-2">Sucursal<select name="branch_id" aria-invalid={Boolean(fieldErrors.branch_id)} aria-describedby={fieldErrors.branch_id ? "create-branch-error" : undefined} className={fieldClass}><option value="">Sin sucursal</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select><FieldError id="create-branch-error" message={fieldErrors.branch_id} /></label>
+              </div>
+            </fieldset>
+            {formError ? <div role="alert" className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><CircleAlert size={16} className="mt-0.5 shrink-0" />{formError}</div> : null}
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
+              <button type="button" disabled={saving} onClick={closeCreate} className="min-h-11 rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Cancelar</button>
+              <button type="submit" disabled={saving} className="min-h-11 rounded-xl bg-[#14264a] px-5 text-xs font-semibold text-white hover:bg-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-wait disabled:opacity-50">{saving ? "Guardando…" : "Guardar empleado"}</button>
+            </div>
+          </form>
+        </section>
+      </div>
+    ) : null}
   </div>;
 }

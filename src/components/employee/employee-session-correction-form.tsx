@@ -95,11 +95,14 @@ export function EmployeeSessionCorrectionForm({ sessionId, events, originalEvent
       </div>
 
       {wizard.step === 3 ? <section aria-labelledby={`correction-review-title-${sessionId}`}>
-        <h3 id={`correction-review-title-${sessionId}`} className="text-base font-bold text-slate-900">Revisa antes de enviar</h3>
+        <h3 id={`correction-review-title-${sessionId}`} className="text-base font-bold text-slate-900">Compara el registro y tu propuesta</h3>
         <p className="mt-1 text-sm text-slate-600">{scenarioLabels[wizard.scenario]} · {workDate}</p>
-        <ol aria-label="Movimientos propuestos" className="mt-3 space-y-2">{wizard.proposal.map((event, index) => <li key={`${event.event_type}-${index}`} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3 py-3 text-sm"><span className="font-semibold text-slate-700">{eventLabels[event.event_type]}</span><span className="text-right text-slate-900">{previewTime(event.occurred_at, timezone)}</span></li>)}</ol>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <section className="rounded-xl border border-slate-200 p-3"><h4 className="text-xs font-bold text-slate-800">Registro original</h4>{originalEvents.length ? <ol className="mt-2 space-y-2">{originalEvents.map((event, index) => <li key={`${event.event_type}-${index}`} className="flex justify-between gap-2 text-xs text-slate-600"><span>{eventLabels[event.event_type as CorrectionEventType] ?? "Movimiento"}</span><time>{previewTime(event.occurred_at, timezone)}</time></li>)}</ol> : <p className="mt-2 text-xs text-slate-500">No hay movimientos originales.</p>}</section>
+          <section className="rounded-xl border border-blue-200 bg-blue-50/50 p-3"><h4 className="text-xs font-bold text-blue-950">Lo que propones</h4><ol aria-label="Movimientos propuestos" className="mt-2 space-y-2">{wizard.proposal.map((event, index) => <li key={`${event.event_type}-${index}`} className="flex justify-between gap-2 text-xs text-slate-800"><span>{eventLabels[event.event_type]}</span><time>{previewTime(event.occurred_at, timezone)}</time></li>)}</ol></section>
+        </div>
         <div className="mt-3 rounded-xl border border-slate-200 p-3"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Motivo</p><p className="mt-1 whitespace-pre-wrap text-sm text-slate-800">{wizard.reason}</p></div>
-        <label className="mt-4 flex min-h-12 cursor-pointer items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm leading-5 text-blue-950"><input type="checkbox" checked={wizard.confirmed} onChange={(event) => dispatch({ type: "confirm", confirmed: event.target.checked })} className="mt-1 h-4 w-4 shrink-0 accent-blue-800" />Confirmo que revisé esta propuesta. Entiendo que los movimientos originales se conservan y que la persona propietaria y la persona empleada deberán acordar la corrección.</label>
+        <label className="mt-4 flex min-h-12 cursor-pointer items-start gap-3 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm leading-5 text-blue-950"><input type="checkbox" checked={wizard.confirmed} onChange={(event) => dispatch({ type: "confirm", confirmed: event.target.checked })} className="mt-1 h-4 w-4 shrink-0 accent-blue-800" />Revisé la propuesta. Los movimientos originales se conservan y ambas partes deben aceptarla para aplicarla.</label>
       </section> : null}
 
       {error ? <p role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">{error}</p> : null}

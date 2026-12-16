@@ -157,3 +157,112 @@ test("maps missing RPC, permission and transient database failures to sanitized 
     code: "scanner_context_failed", message: "safe fallback", status: 503,
   });
 });
+
+
+const repeatedQrGuardSource = readFileSync(new URL("../src/lib/scanner/repeated-qr-guard.ts", import.meta.url), "utf8");
+const repeatedQrGuardJs = ts.transpileModule(repeatedQrGuardSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const repeatedQrGuardModule = { exports: {} };
+new Function("require", "module", "exports", repeatedQrGuardJs)(require, repeatedQrGuardModule, repeatedQrGuardModule.exports);
+const { authorizeManualQrRearm, consumeQrScan, createRepeatedQrGuard, recordQrMovement, shouldIgnoreQrToken } = repeatedQrGuardModule.exports;
+
+const contextOperationGuardSource = readFileSync(new URL("../src/lib/scanner/context-operation-guard.ts", import.meta.url), "utf8");
+const contextOperationGuardJs = ts.transpileModule(contextOperationGuardSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const contextOperationGuardModule = { exports: {} };
+new Function("require", "module", "exports", contextOperationGuardJs)(require, contextOperationGuardModule, contextOperationGuardModule.exports);
+const { captureScannerOperation, createScannerOperationGuard, isCurrentScannerOperation, updateScannerContext } = contextOperationGuardModule.exports;
+
+test("blocks the last registered QR across repeated reads and missed decodes", () => {
+  const guard = createRepeatedQrGuard();
+  recordQrMovement("qr-a", guard);
+
+  assert.equal(shouldIgnoreQrToken("qr-a", guard), true);
+  // A missed or blurred frame does not call consumeQrScan and cannot change the guard.
+  assert.equal(shouldIgnoreQrToken("qr-a", guard), true);
+});
+
+test("accepts a different QR immediately while the last registered QR remains blocked", () => {
+  const guard = createRepeatedQrGuard();
+  recordQrMovement("qr-a", guard);
+
+  assert.equal(shouldIgnoreQrToken("qr-b", guard), false);
+  consumeQrScan("qr-b", guard);
+  recordQrMovement("qr-b", guard);
+  assert.equal(shouldIgnoreQrToken("qr-b", guard), true);
+  assert.equal(shouldIgnoreQrToken("qr-a", guard), false);
+});
+
+test("manual camera pause and reopen authorizes one repeat of the last QR", () => {
+  const guard = createRepeatedQrGuard();
+  recordQrMovement("qr-a", guard);
+  authorizeManualQrRearm(guard);
+
+  assert.equal(shouldIgnoreQrToken("qr-a", guard), false);
+  consumeQrScan("qr-a", guard);
+  assert.equal(shouldIgnoreQrToken("qr-a", guard), true);
+  recordQrMovement("qr-a", guard);
+  assert.equal(shouldIgnoreQrToken("qr-a", guard), true);
+});
+
+test("scanner uses manual pause to authorize rescan and has no absence-based QR unlock", () => {
+  const scanner = readFileSync(new URL("../src/components/scanner/mobile-scanner.tsx", import.meta.url), "utf8");
+  assert.match(scanner, /recordQrMovement\(qrToken, repeatedQrGuardRef\.current\)/);
+  assert.match(scanner, /shouldIgnoreQrToken\(value, repeatedQrGuardRef\.current\)/);
+  assert.match(scanner, /function pauseCameraManually\(\)[\s\S]*?authorizeManualQrRearm/);
+  assert.match(scanner, /cameraActive \? pauseCameraManually\(\) : void startCamera\(\)/);
+  assert.doesNotMatch(scanner, /NotFoundException|QR_ABSENCE_CONFIRMATION_MS/);
+  assert.match(scanner, /Volver al escáner ahora/);
+});
+
+test("switching branches during the success confirmation invalidates the scheduled camera resume", () => {
+  const guard = createScannerOperationGuard();
+  updateScannerContext({ companyId: "company-a", branchId: "branch-a", authorized: true }, guard);
+  const resume = captureScannerOperation(guard);
+
+  updateScannerContext({ companyId: "company-a", branchId: "branch-b", authorized: true }, guard);
+
+  assert.equal(isCurrentScannerOperation(resume, guard), false);
+  const scanner = readFileSync(new URL("../src/components/scanner/mobile-scanner.tsx", import.meta.url), "utf8");
+  assert.match(scanner, /function selectBranch\(nextBranchId: string\)[\s\S]*?invalidateScannerContext\(operationGuardRef\.current\)[\s\S]*?resetForContextChange\(\)/);
+  assert.match(scanner, /const resetForContextChange = useCallback\(\(\) => \{[\s\S]*?cancelPendingResume\(\)/);
+});
+
+test("late scanner responses are discarded after company, branch, or authorization context changes", () => {
+  const guard = createScannerOperationGuard();
+  updateScannerContext({ companyId: "company-a", branchId: "branch-a", authorized: true }, guard);
+  const oldResponse = captureScannerOperation(guard);
+
+  updateScannerContext({ companyId: "company-b", branchId: "branch-c", authorized: true }, guard);
+  assert.equal(isCurrentScannerOperation(oldResponse, guard), false);
+
+  const currentResponse = captureScannerOperation(guard);
+  updateScannerContext({ companyId: "company-b", branchId: "branch-c", authorized: false }, guard);
+  assert.equal(isCurrentScannerOperation(currentResponse, guard), false);
+
+  const scanner = readFileSync(new URL("../src/components/scanner/mobile-scanner.tsx", import.meta.url), "utf8");
+  assert.match(scanner, /if \(!isCurrentScannerOperation\(operation, operationGuardRef\.current\) \|\| !contextAuthorizedRef\.current\) return;/);
+  assert.match(scanner, /function handleOffline\(\)[\s\S]*?invalidateScannerContext\(operationGuardRef\.current\)/);
+  const confirmationResponse = scanner.slice(scanner.indexOf("const body = await readJson<{ result: Success }>(response);"));
+  assert.ok(confirmationResponse.indexOf("recordQrMovement(qrToken, repeatedQrGuardRef.current)") < confirmationResponse.indexOf("if (!isCurrentScannerOperation(operation, operationGuardRef.current) || !contextAuthorizedRef.current) return;"));
+});
+
+test("manual return opens the current authorized scanner and hides camera controls during confirmation", () => {
+  const scanner = readFileSync(new URL("../src/components/scanner/mobile-scanner.tsx", import.meta.url), "utf8");
+  assert.match(scanner, /function returnToScannerManually\(\)[\s\S]*?cancelPendingResume\(\)[\s\S]*?resumeCameraAfterRenderRef\.current = Boolean\(captureScannerOperation/);
+  assert.match(scanner, /if \(captureScannerOperation\(operationGuardRef\.current\) && contextAuthorizedRef\.current\) \{[\s\S]*?startCameraRef\.current\?\.\(\)/);
+  assert.match(scanner, /!preview && !success \? <section/);
+  assert.doesNotMatch(scanner, /\(!preview \|\| success\) \? <section/);
+});
+
+test("losing scanner authorization prevents camera resume and makes old work obsolete", () => {
+  const guard = createScannerOperationGuard();
+  updateScannerContext({ companyId: "company-a", branchId: "branch-a", authorized: true }, guard);
+  const pendingWork = captureScannerOperation(guard);
+  updateScannerContext({ companyId: "company-a", branchId: "branch-a", authorized: false }, guard);
+
+  assert.equal(captureScannerOperation(guard), null);
+  assert.equal(isCurrentScannerOperation(pendingWork, guard), false);
+});

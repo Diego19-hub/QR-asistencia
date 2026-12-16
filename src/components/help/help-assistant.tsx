@@ -20,8 +20,6 @@ type Message = {
 type DiagnosticId = "employees" | "qr_credential" | "schedules" | "branches" | "terminals" | "permissions" | "attendance" | "reports";
 type DiagnosticOption = { id: DiagnosticId; title: string; href: string };
 type DiagnosticResult = { id: DiagnosticId; title: string; status: "ok" | "issue" | "unavailable" | "needs_input"; summary: string; cause?: string; steps: string[]; href?: string; clarification?: string };
-type SetupStep = { id: string; title: string; requirement: "required" | "optional" | "not_applicable"; status: "verified" | "pending" | "unavailable" | "not_applicable"; summary: string; href?: string; guideId?: string; diagnosticId?: DiagnosticId };
-type SetupProgress = { status: "complete" | "in_progress" | "unavailable"; steps: SetupStep[]; nextStepId?: string };
 const helpRoutes: Record<string, string> = {
   "/login": "Inicio de sesión",
   "/seleccionar-empresa": "Elegir empresa",
@@ -38,6 +36,7 @@ const helpRoutes: Record<string, string> = {
   "/admin/reportes": "Reportes",
   "/admin/horas-extra": "Horas extra",
 };
+
 const pages = [
   ["/login", "Inicio de sesión"], ["/seleccionar-empresa", "Selección de empresa"], ["/admin", "Panel"],
   ["/admin/configuracion", "Configuración"], ["/admin/supervisores", "Supervisores y dispositivos"],
@@ -63,10 +62,6 @@ export function HelpAssistant() {
   const [guides, setGuides] = useState<ManualHelpGuide[]>([]);
   const [diagnostics, setDiagnostics] = useState<DiagnosticOption[]>([]);
   const [setupAvailable, setSetupAvailable] = useState(false);
-  const [setupOpen, setSetupOpen] = useState(false);
-  const [setupProgress, setSetupProgress] = useState<SetupProgress | null>(null);
-  const [setupLoading, setSetupLoading] = useState(false);
-  const [setupError, setSetupError] = useState("");
   const [diagnosticResult, setDiagnosticResult] = useState<DiagnosticResult | null>(null);
   const [runningDiagnostic, setRunningDiagnostic] = useState<DiagnosticId | null>(null);
   const [activeGuide, setActiveGuide] = useState<ManualHelpGuide | null>(null);
@@ -89,7 +84,6 @@ export function HelpAssistant() {
   const scopeToken = useRef<string | null>(null);
   const contextRequest = useRef(0);
   const diagnosticRequest = useRef(0);
-  const setupRequest = useRef(0);
 
   useEffect(() => {
     if (activePanel === "chat") {
@@ -138,8 +132,6 @@ export function HelpAssistant() {
             setQuestion("");
             setActiveGuide(null);
             setDiagnosticResult(null);
-            setSetupProgress(null);
-            setSetupError("");
             setCompletedGuideSteps([]);
             setGuideStepIndex(0);
           }
@@ -162,7 +154,6 @@ export function HelpAssistant() {
           setGuides([]);
           setDiagnostics([]);
           setSetupAvailable(false);
-          setSetupProgress(null);
           setDiagnosticResult(null);
           setActiveGuide(null);
           setCompletedGuideSteps([]);
@@ -180,8 +171,6 @@ export function HelpAssistant() {
         setGuides([]);
         setDiagnostics([]);
         setSetupAvailable(false);
-        setSetupProgress(null);
-        setSetupError("");
         setDiagnosticResult(null);
         setActiveGuide(null);
         setCompletedGuideSteps([]);
@@ -275,39 +264,6 @@ export function HelpAssistant() {
     } finally {
       if (requestId === diagnosticRequest.current) setRunningDiagnostic(null);
     }
-  }
-
-  async function loadSetupProgress() {
-    if (setupLoading) return;
-    const requestId = ++setupRequest.current;
-    setSetupLoading(true);
-    setSetupError("");
-    try {
-      const response = await fetch("/api/help/setup-progress", { cache: "no-store" });
-      const body = await response.json() as { progress?: SetupProgress; scopeToken?: string; error?: string };
-      if (!response.ok || !body.progress || !Array.isArray(body.progress.steps)) throw new Error(body.error ?? "No se pudo consultar el progreso.");
-      if (requestId !== setupRequest.current) return;
-      if (body.scopeToken && scopeToken.current && body.scopeToken !== scopeToken.current) {
-        setSetupProgress(null);
-        throw new Error("Cambió la sesión o la empresa activa. Actualiza el contexto de ayuda y vuelve a intentarlo.");
-      }
-      const steps = body.progress.steps.filter((item) => item && typeof item.id === "string" && typeof item.title === "string"
-        && ["required", "optional", "not_applicable"].includes(item.requirement)
-        && ["verified", "pending", "unavailable", "not_applicable"].includes(item.status)
-        && typeof item.summary === "string" && (item.href === undefined || Object.hasOwn(helpRoutes, item.href))
-        && (item.guideId === undefined || typeof item.guideId === "string"));
-      if (steps.length !== body.progress.steps.length || !["complete", "in_progress", "unavailable"].includes(body.progress.status)) throw new Error("La respuesta de progreso no es válida.");
-      setSetupProgress({ ...body.progress, steps });
-    } catch (reason) {
-      if (requestId === setupRequest.current) setSetupError(reason instanceof Error ? reason.message : "El progreso no está disponible.");
-    } finally {
-      if (requestId === setupRequest.current) setSetupLoading(false);
-    }
-  }
-
-  function beginSetupGuide(step: SetupStep) {
-    const guide = guides.find((item) => item.id === step.guideId && item.href === step.href);
-    if (guide) beginGuide(guide);
   }
 
   function beginGuide(guide: ManualHelpGuide) {
@@ -411,26 +367,7 @@ export function HelpAssistant() {
               <div className="flex flex-wrap gap-2">{diagnosticResult.href && Object.hasOwn(helpRoutes, diagnosticResult.href) ? <a href={diagnosticResult.href} className="inline-flex min-h-10 items-center rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-semibold text-blue-900 underline-offset-2 hover:bg-blue-100 hover:underline focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-200">Abrir {helpRoutes[diagnosticResult.href]}</a> : null}<button type="button" disabled={Boolean(runningDiagnostic)} onClick={() => void runDiagnostic(diagnosticResult.id)} className="min-h-10 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-200 disabled:opacity-60">Repetir diagnóstico</button></div>
             </section> : null}
           </details> : null}
-          {setupAvailable ? <section aria-label="Configuración inicial de empresa" className="rounded-xl border border-violet-200 bg-violet-50/70 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold text-violet-950">Configuración inicial de empresa</h3><p className="mt-1 text-sm text-slate-700">Revisa el avance real y abre una guía existente. El asistente solo consulta; no configura módulos.</p></div><button type="button" onClick={() => { setSetupOpen(true); if (!setupProgress) void loadSetupProgress(); }} disabled={setupLoading} className="min-h-10 rounded-lg border border-violet-300 bg-white px-3 text-sm font-semibold text-violet-950 hover:bg-violet-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-200 disabled:opacity-60">{setupLoading && !setupProgress ? "Consultando…" : setupProgress ? "Mostrar progreso" : "Consultar progreso"}</button></div>
-            {setupOpen ? <div className="mt-3 space-y-3">
-              {setupError ? <p role="alert" className="rounded-lg border border-rose-200 bg-white p-3 text-sm text-rose-800">{setupError}</p> : null}
-              {setupProgress ? <>
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-3"><p role="status" className="text-sm font-semibold text-slate-900">{setupProgress.status === "complete" ? "Requisitos obligatorios comprobados" : setupProgress.status === "in_progress" ? "Configuración en curso" : "Hay información que no se pudo comprobar"}</p><button type="button" onClick={() => void loadSetupProgress()} disabled={setupLoading} className="min-h-10 rounded-lg border border-violet-200 px-3 text-sm font-semibold text-violet-950 hover:bg-violet-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-200 disabled:opacity-60">{setupLoading ? "Actualizando…" : "Actualizar progreso"}</button></div>
-                <ol className="space-y-2">{setupProgress.steps.map((item, index) => {
-                  const statusText = item.status === "verified" ? "Verificado por el servidor" : item.status === "pending" ? "Pendiente" : item.status === "unavailable" ? "No disponible" : "No aplica";
-                  const requirementText = item.requirement === "required" ? "Obligatorio" : item.requirement === "optional" ? "Opcional" : "No aplica";
-                  const guide = guides.find((candidate) => candidate.id === item.guideId && candidate.href === item.href);
-                  return <li key={item.id} className={`rounded-lg border bg-white p-3 ${setupProgress.nextStepId === item.id ? "border-violet-400 ring-1 ring-violet-200" : "border-slate-200"}`}>
-                    <div className="flex flex-wrap items-center gap-2"><span className="grid size-6 place-items-center rounded-full bg-slate-100 text-xs font-bold text-slate-700">{index + 1}</span><h4 className="font-semibold text-slate-950">{item.title}</h4><span className="rounded-full bg-violet-100 px-2 py-1 text-xs font-semibold text-violet-950">{requirementText}</span><span className={`rounded-full px-2 py-1 text-xs font-semibold ${item.status === "verified" ? "bg-emerald-100 text-emerald-900" : item.status === "pending" ? "bg-amber-100 text-amber-950" : "bg-slate-100 text-slate-800"}`}>{statusText}</span>{setupProgress.nextStepId === item.id ? <span className="text-xs font-semibold text-violet-900">Siguiente recomendado</span> : null}</div>
-                    <p className="mt-2 text-sm leading-5 text-slate-700">{item.summary}</p>
-                    {item.href && Object.hasOwn(helpRoutes, item.href) ? <div className="mt-2 flex flex-wrap gap-2"><a href={item.href} className="inline-flex min-h-10 items-center rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-semibold text-blue-900 underline-offset-2 hover:bg-blue-100 hover:underline focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-blue-200">Abrir {helpRoutes[item.href]}</a>{guide ? <button type="button" onClick={() => beginSetupGuide(item)} className="min-h-10 rounded-lg border border-indigo-200 px-3 text-sm font-semibold text-indigo-950 hover:bg-indigo-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-200">Iniciar guía existente</button> : null}</div> : null}
-                  </li>;
-                })}</ol>
-                <p className="text-xs leading-5 text-slate-600">Los resultados se limitan al acceso actual de esta empresa. “No disponible” no significa que exista un problema. Los conteos y el estado se vuelven a consultar al actualizar.</p>
-              </> : !setupError ? <p role="status" className="text-sm text-slate-600">El progreso no se guarda; se consulta a partir del estado actual.</p> : null}
-            </div> : null}
-          </section> : null}
+          {setupAvailable ? <section aria-label="Guía de configuración inicial" className="rounded-xl border border-violet-200 bg-violet-50/70 p-3"><h3 className="font-semibold text-violet-950">Configuración inicial</h3><p className="mt-1 text-sm text-slate-700">La guía está en Inicio. Puedes volver a ella cuando quieras.</p><a href="/admin#guia-inicial" className="mt-2 inline-flex min-h-10 items-center rounded-lg border border-violet-300 bg-white px-3 text-sm font-semibold text-violet-950 hover:bg-violet-100 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-violet-200">Abrir guía en Inicio</a></section> : null}
           {!activeGuide && guides.length ? <details open={!messages.length} className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3">
             <summary className="cursor-pointer rounded-lg font-semibold text-indigo-950 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-200">Guías paso a paso <span className="font-normal text-indigo-800">({guides.length})</span></summary>
             <p className="my-2 text-sm leading-5 text-slate-700">Elige un procedimiento. El asistente no ejecuta cambios.</p>

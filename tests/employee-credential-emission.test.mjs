@@ -22,6 +22,7 @@ test("issued QR is rendered as an employee credential with all delivery actions"
   assert.match(exportCard, /Descargar PNG/);
   assert.match(exportCard, /Descargar PDF/);
   assert.match(exportCard, /Imprimir/);
+  assert.match(exportCard, /Guarda una copia digital en PNG o PDF, o imprime la tarjeta/);
   assert.match(exportCard, /employeeNumber/);
   assert.match(exportCard, /companyName/);
   assert.match(exportCard, /CARD_WIDTH = 1500/);
@@ -113,10 +114,11 @@ test("portal overview returns status only; QR material is fetched on demand from
   assert.doesNotMatch(employeePortal, /import QRCode from ["']qrcode["']/);
   assert.equal((employeePortal.match(/await import\(["']qrcode["']\)/g) ?? []).length, 2);
   assert.match(employeePortal, /QRCode\.toDataURL\(body\.token/);
-  assert.match(employeePortal, /Aún no tienes una credencial QR/);
-  assert.match(employeePortal, /Esta credencial fue revocada/);
-  assert.match(employeePortal, /se emitió antes de habilitar su recuperación segura/);
-  assert.match(employeePortal, /Mostrar el QR no registra asistencia ni solicita un PIN/);
+  assert.match(employeePortal, /Aún no tienes una credencial activa/);
+  assert.match(employeePortal, /Esta credencial está revocada/);
+  assert.match(employeePortal, /No podemos mostrar el QR/);
+  assert.match(employeePortal, /El supervisor leerá el código para registrar tu asistencia/);
+  assert.doesNotMatch(employeePortal, /Mostrar el QR no registra asistencia ni solicita un PIN/);
 });
 
 test("main QR migration owns ciphertext storage and issuance; later migration only clears it on revocation", () => {

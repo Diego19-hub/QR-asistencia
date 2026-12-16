@@ -203,6 +203,7 @@ export function CredentialCardExport({ qrDataUrl, getActiveQrDataUrl, employeeNa
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
       {cardUrl ? <Image data-testid="employee-credential-card" src={cardUrl} alt={`Credencial QR de ${employeeName}`} width={CARD_WIDTH} height={CARD_HEIGHT} className="h-auto w-full" unoptimized /> : <div className="aspect-[85.6/54] animate-pulse bg-slate-100" aria-label="Preparando credencial" />}
     </div>
+    <p className="text-xs leading-5 text-slate-600">Guarda una copia digital en PNG o PDF, o imprime la tarjeta.</p>
     {error ? <p role="alert" className="text-sm text-rose-700">{error}</p> : null}
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
       <button type="button" disabled={busy || !cardUrl} onClick={() => void save("png")} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50"><Download size={15} />Descargar PNG</button>

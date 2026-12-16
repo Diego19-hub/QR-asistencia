@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { LoaderCircle, MessageSquareWarning, RefreshCw, Send } from "lucide-react";
 import { AttendanceCorrectionAgreementView } from "@/components/attendance/attendance-correction-agreement-view";
 import { agreementOutcomeMessage } from "@/lib/attendance/correction-agreement-presentation";
@@ -170,10 +171,15 @@ export function EmployeeAdjustments({ companyId, targetAdjustmentId, onApplied }
       const currentEvents = item.agreement?.basedOnResolutionId ? originalEvents : null;
       const currentBreaks = item.agreement?.basedOnResolutionId ? item.evidence.original_values?.breaks ?? [] : null;
       const noOriginalSession = item.evidence.original_values?.source_kind === "no_original_session";
+      const sessionId = String(item.evidence.original_values?.session?.id ?? "");
+      const attendanceHref = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)
+        ? `/mi-qr?tab=historial#attendance-session-${encodeURIComponent(sessionId)}`
+        : null;
       const proposedEvents = item.proposedEvents ?? [];
       return <article key={item.adjustmentId} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="font-bold text-slate-950">Solicitud del {timestamp(item.requestedAt)}</h3><p className="mt-1 text-xs text-slate-600">Estado de registro: {item.agreement?.resolution ? "Acuerdo bilateral aplicado" : item.reviewStatus === "approved" ? "Revisión administrativa histórica favorable · no aplicada" : item.reviewStatus === "rejected" ? "Revisión administrativa histórica desfavorable · no aplicada" : item.reviewStatus === "pending" ? "En espera del acuerdo bilateral" : item.reviewStatus}</p></div><span className="rounded-full border border-slate-300 px-3 py-1.5 text-xs font-semibold">Impacto: {impactNames[item.impactClassification] ?? "Indeterminada"}</span></div>
         <p className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-700"><strong>Motivo:</strong> {item.reason}{item.reasonTruncated ? "…" : ""}</p>
+        {attendanceHref ? <Link href={attendanceHref} className="inline-flex min-h-10 items-center text-sm font-semibold text-blue-800 underline underline-offset-2">Volver al registro de asistencia</Link> : null}
         {item.agreement ? <AttendanceCorrectionAgreementView viewer="employee" proposer={item.agreement.proposerParty} version={item.agreement.proposalVersion} responses={item.agreement.responses} applied={Boolean(item.agreement.resolution)} superseded={Boolean(item.agreement.superseded) || staleIds.has(item.adjustmentId)} disputed={Boolean(item.dispute)} originalEvents={sourceEvents.map(toEvent)} originalBreaks={sourceBreaks.map(toBreak)} currentEvents={currentEvents?.map(toEvent) ?? null} currentBreaks={currentBreaks?.map(toBreak) ?? null} proposedEvents={(proposedEvents ?? []).map(toEvent)} proposalAvailable={item.proposalDetailsAvailable} employee="Tu jornada" workDate={String(item.evidence.original_values?.session?.local_work_date ?? new Date(item.requestedAt).toLocaleDateString("en-CA"))} branch={item.branchName ?? "Sucursal de la jornada"} author={item.agreement.proposerParty === "owner" ? "Persona propietaria" : item.agreement.proposerParty === "employee" ? "Persona empleada" : "Supervisor"} reason={item.reason} onAccept={() => void respondToProposal(item, "accepted")} onReject={() => void respondToProposal(item, "rejected")} onProposeAnother={item.evidence.original_values?.session?.id ? () => { const sessionId = String(item.evidence.original_values?.session?.id); router.push(`/mi-qr?tab=historial#attendance-session-${encodeURIComponent(sessionId)}`); } : undefined} busy={busy} /> : null}
         {item.review?.reviewedAt ? <p className="mt-2 text-xs text-slate-600">Revisada {timestamp(item.review.reviewedAt)}{item.review.reviewNote ? ` · Nota: ${item.review.reviewNote}` : ""}. Esta revisión no cambia el resultado laboral.</p> : null}
         {noOriginalSession ? <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs font-medium text-amber-950">Jornada declarada mediante solicitud · no hay sesión ni movimientos originales de escaneo. La propuesta no se presenta como registro QR.</p> : null}

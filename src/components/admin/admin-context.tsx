@@ -2,7 +2,7 @@
 
 import { createContext, useContext, type ReactNode } from "react";
 
-export type CompanyOption = { membershipId: string; companyId: string; companyName: string; role: "owner" };
+export type CompanyOption = { membershipId: string; companyId: string; companyName: string; role: "owner" | "supervisor" | "employee" };
 type AdminContextValue = { company: CompanyOption; companies: CompanyOption[]; setCompanyId: (companyId: string) => void };
 
 const AdminContext = createContext<AdminContextValue | null>(null);

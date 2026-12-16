@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -72,4 +73,19 @@ test("effective-time summary truncates only after accumulating sub-minute unpaid
     { started_at: "2026-12-09T11:00:00Z", ended_at: "2026-12-09T11:00:20Z", counts_as_work: false },
   ];
   assert.equal(effectiveMinutes(events, breaks), 479);
+});
+
+
+test("correction views compare original and proposed records and link back to the attendance", () => {
+  const employeeForm = readFileSync(new URL("../src/components/employee/employee-session-correction-form.tsx", import.meta.url), "utf8");
+  const employeeRequests = readFileSync(new URL("../src/components/employee/employee-adjustments.tsx", import.meta.url), "utf8");
+  const agreementView = readFileSync(new URL("../src/components/attendance/attendance-correction-agreement-view.tsx", import.meta.url), "utf8");
+
+  assert.match(employeeForm, /Compara el registro y tu propuesta/);
+  assert.match(employeeForm, /Registro original/);
+  assert.match(employeeForm, /Lo que propones/);
+  assert.match(employeeRequests, /Volver al registro de asistencia/);
+  assert.match(employeeRequests, /attendance-session-\$\{encodeURIComponent\(sessionId\)\}/);
+  assert.match(agreementView, /const nextStep =/);
+  assert.match(agreementView, /Te corresponde revisar esta propuesta/);
 });

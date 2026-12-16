@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 
 import { useAdminContext } from "@/components/admin/admin-context";
+import { OwnerSetupGuide } from "@/components/admin/owner-setup-guide";
 import { formatInTimeZone } from "@/lib/datetime";
 
 type DashboardData = {
@@ -108,6 +109,8 @@ export function Dashboard() {
         <Link href="/admin/empleados" className="inline-flex h-11 items-center gap-2 rounded-xl bg-[#14264a] px-4 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2">Ver empleados<ArrowRight size={15} /></Link>
       </div>
     </section>
+
+    <OwnerSetupGuide key={company.companyId} />
 
     {failed ? <div role="alert" className="flex flex-col gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-start gap-3"><CircleAlert className="mt-0.5 shrink-0" size={18} /><div><p className="font-semibold">No se pudo cargar la información</p><p className="mt-1 text-rose-700">{error}</p></div></div><button type="button" onClick={() => { setLoadedKey(""); setRetry((value) => value + 1); }} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 self-start rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-800 hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 sm:self-auto"><RotateCw size={14} />Reintentar</button></div> : null}
 

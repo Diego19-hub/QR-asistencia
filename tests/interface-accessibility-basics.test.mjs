@@ -25,14 +25,18 @@ test("administration, login and employee portal use a scoped readable text scale
   assert.doesNotMatch(css, /\.readable-interface\s+(?:h[1-6]|\.text-(?:xl|[2-6]xl))/);
 });
 
-test("larger text retains horizontal navigation, employee sections scroll internally, and invitation actions wrap", async () => {
+test("employee navigation stays fixed to four clear options and keeps secondary sections available", async () => {
   const admin = await readFile(new URL("../src/components/admin/admin-shell.tsx", import.meta.url), "utf8");
   const employee = await readFile(new URL("../src/components/employee/employee-portal.tsx", import.meta.url), "utf8");
   const invitations = await readFile(new URL("../src/components/admin/user-access-management.tsx", import.meta.url), "utf8");
   assert.match(admin, /overflow-x-auto/);
-  assert.match(employee, /nav aria-label="Navegación móvil" className="[^\"]*touch-pan-x[^\"]*overflow-x-auto/);
-  assert.match(employee, /flex min-h-16 min-w-16 shrink-0 flex-col/);
-  assert.match(employee, /aria-label=\{label\} title=\{label\}/);
+  assert.match(employee, /nav aria-label="Navegación móvil" className="[^\"]*grid grid-cols-4/);
+  assert.doesNotMatch(employee, /nav aria-label="Navegación móvil"[^\n]*overflow-x-auto|nav aria-label="Navegación móvil"[^\n]*touch-pan-x/);
+  for (const label of ["Inicio", "Mi jornada", "Mi QR"]) assert.ok(employee.includes(`label: "${label}"`), `${label} is a primary option`);
+  assert.match(employee, /<span>Más<\/span>/);
+  for (const section of ["Horario", "Asistencias"]) assert.ok(employee.includes(`>${section}</button>`), `${section} remains accessible under Mi jornada`);
+  for (const section of ["Historial laboral", "Solicitudes y disputas", "Notificaciones", "Horas extra"]) assert.ok(employee.includes(`label: "${section}"`), `${section} remains available under Más`);
+  assert.match(employee, /aria-expanded=\{moreOpen\}/);
   assert.match(invitations, /min-h-10 h-auto[\s\S]*?text-\[11px\]/);
 });
 

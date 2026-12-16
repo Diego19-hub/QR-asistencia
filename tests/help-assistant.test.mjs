@@ -201,7 +201,7 @@ test("el catálogo expone únicamente diagnósticos con una ruta autorizada", as
   assert.match(source, /MAX_DAYS, MAX_ROWS/);
 });
 
-test("el onboarding reutiliza diagnósticos read-only, vuelve a filtrar enlaces y no persiste progreso", async () => {
+test("la guía inicial tiene una sola presentación y el asistente permite recuperarla", async () => {
   const progress = await readFile(new URL("../src/lib/help/setup-progress.ts", import.meta.url), "utf8");
   const route = await readFile(new URL("../src/app/api/help/setup-progress/route.ts", import.meta.url), "utf8");
   const widgetSource = await readFile(new URL("../src/components/help/help-assistant.tsx", import.meta.url), "utf8");
@@ -218,9 +218,13 @@ test("el onboarding reutiliza diagnósticos read-only, vuelve a filtrar enlaces 
   assert.match(route, /isAllowedRequestOrigin\(request\)/);
   assert.match(route, /no-store, private/);
   assert.match(route, /context\.access\.role !== "owner"/);
-  assert.match(widgetSource, /Actualizar progreso/);
-  assert.match(widgetSource, /Verificado por el servidor/);
-  assert.match(widgetSource, /No disponible/);
+  assert.match(widgetSource, /href="\/admin#guia-inicial"/);
+  assert.match(widgetSource, /Abrir guía en Inicio/);
+  assert.doesNotMatch(widgetSource, /initialSetupSteps|setupProgress|setupOpen|Guía opcional de configuración inicial/);
+  const ownerGuide = await readFile(new URL("../src/components/admin/owner-setup-guide.tsx", import.meta.url), "utf8");
+  assert.match(ownerGuide, /fetch\("\/api\/help\/setup-progress"/);
+  assert.match(ownerGuide, /guia-inicial/);
+  assert.match(ownerGuide, /qr-owner-setup-dismissed:\$\{company\.companyId\}/);
 });
 
 test("regresión: administrar horarios encuentra instrucciones y tolera sinónimos y una falta menor", () => {
