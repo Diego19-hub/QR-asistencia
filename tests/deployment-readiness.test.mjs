@@ -49,7 +49,7 @@ test("manual QR-070 diagnostics run only credential recovery/export with strict 
 test("manual Linux PIN pgTAP diagnostic runs only the isolated disposable database test", async () => {
   const workflow = await readFile(new URL("../.github/workflows/qr0675-focused-e2e.yml", import.meta.url), "utf8");
   const pinCase = workflow.split("pin-setup-pgtap)")[1]?.split(";;")[0] ?? "";
-  assert.match(workflow, /runs-on: ubuntu-latest/);
+  assert.match(workflow, /runs-on: ubuntu-24.04/);
   assert.match(workflow, /- pin-setup-pgtap/);
   assert.match(workflow, /if: inputs\.suite != 'pin-setup-pgtap'/, "PIN pgTAP does not provision a browser");
   assert.deepEqual([...pinCase.matchAll(/npm run ([^\s]+)/g)].map((match) => match[1]), [
